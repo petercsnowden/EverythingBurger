@@ -778,3 +778,9 @@ body {
         --rect-top: 213.5vw;
     }
 }
+
+@media (min-width: 1024px) {
+    :root {
+        --explosion-left: 19vw;  /* was 17vw */
+    }
+}

@@ -296,7 +296,7 @@ document.querySelectorAll('.single-flip__card').forEach(card => {
             autoRaf: true,
             smoothWheel: true,
             syncTouch: false,
-            lerp: 0.1,
+            lerp: 0.6,
             anchors: true,
             stopInertiaOnNavigate: true
         });
