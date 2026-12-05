@@ -725,3 +725,56 @@ body {
     transform: scale(1.08);
     outline: none;
 }
+
+/* Laptop and desktop: shrink the collage and add side margins */
+@media (min-width: 1024px) {
+    :root {
+        --page-scale: 0.75;          /* smaller number = bigger margins */
+        --footer-text-size: 2vw;     /* keeps contact info from shrinking */
+    }
+
+    .hero {
+        zoom: var(--page-scale);
+    }
+
+    .hero .hero-layer {
+        margin-left: calc(100vw * (1 - var(--page-scale)) / (2 * var(--page-scale)));
+    }
+
+    .site-footer {
+        width: 100%;
+    }
+}
+
+@media (min-width: 1024px) {
+    /* Stick to the left edge of the screen */
+    .hero .tree-creature,
+    .hero .shop-sign {
+        margin-left: 0;
+    }
+
+    /* Larger shop sign */
+    .hero .shop-sign {
+        width: calc(var(--shop-sign-width) * 1.3);  /* 30% larger */
+    }
+}
+
+/* Wider checkerboard: original squares keep their size and position */
+.hero .checker-board {
+    width: calc(var(--checker-width) * 2861 / 1781);
+    left: calc(var(--checker-left) - var(--checker-width) * 1080 / 1781);
+}
+
+@media (min-width: 1024px) {
+    :root {
+        /* Lower red circle: larger, same center */
+        --circle-hand-size: 140vw;
+        --circle-hand-left: -22.25vw;
+        --circle-hand-top: 127.75vw;
+
+        /* Yellow shape: extended left along the same slant */
+        --rect-width: 186vw;
+        --rect-left: -29.7vw;
+        --rect-top: 213.5vw;
+    }
+}
