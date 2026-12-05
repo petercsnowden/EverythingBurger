@@ -812,3 +812,155 @@ body {
         object-position: right top;
     }
 }
+
+/* ===== Product options layout: paste at the END of product.css ===== */
+.product-form { gap: 1.25rem; }
+.product-form [data-material-field] { order: 1; }
+.product-form [data-color-field]    { order: 2; }
+.product-form [data-size-field]     { order: 3; }
+.product-controls                   { order: 4; margin-top: 0.25rem; }
+.product-msg                        { order: 5; }
+/* the order rules above must not override [hidden] */
+.product-form [hidden] { display: none; }
+
+/* Material: two equal cards */
+[data-material-options] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+}
+.product-option__btn--material {
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    gap: 0.2em;
+    padding: 0.6em 0.5em;
+    font-size: calc(var(--product-field-size) * 0.85);
+}
+.product-option__btn--material .product-option__note { font-weight: 400; }
+
+/* Color: round swatches, selected name shown beside the "Color" label */
+[data-color-field] { position: relative; }
+[data-color-options] {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 2.5rem);
+    gap: 0.5rem;
+}
+.product-option__btn--color,
+.product-option__btn--color:hover,
+.product-option__btn--color:focus-visible,
+.product-option__btn--color.is-active,
+.product-option__btn--color.is-unavailable {
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    opacity: 1;
+    text-decoration: none;
+}
+.product-option__btn--color .product-option__chip {
+    width: 2.1rem;
+    height: 2.1rem;
+    border: 2.5px solid var(--color-black);
+}
+.product-option__btn--color.is-active .product-option__chip {
+    border-color: var(--color-black);
+    box-shadow: 0 0 0 3px var(--color-white), 0 0 0 5.5px var(--color-black);
+}
+.product-option__btn--color:hover .product-option__chip { transform: scale(1.1); }
+.product-option__btn--color:focus-visible { outline: 2px dashed var(--color-black); outline-offset: 3px; }
+
+/* names stay readable to screen readers */
+.product-option__btn--color .product-option__text,
+.product-option__btn--color .product-option__note {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.product-option__btn--color.is-active .product-option__text,
+.product-option__btn--color:hover .product-option__text {
+    top: 0;
+    right: 0;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    font-size: var(--product-field-size);
+    font-weight: 400;
+    line-height: 1.2;
+    color: var(--color-black);
+}
+/* hovered name covers the selected one */
+.product-option__btn--color:hover .product-option__text {
+    z-index: 1;
+    min-width: 11em;
+    text-align: right;
+    background: var(--color-cream);
+}
+/* unavailable: faded with a slash */
+.product-option__btn--color.is-unavailable { position: static; }
+.product-option__btn--color.is-unavailable .product-option__chip {
+    opacity: 1;
+    border-color: #777;
+    background-image: linear-gradient(135deg, transparent 45%, #333 45% 55%, transparent 55%);
+}
+
+/* Size: same height and border as the other controls, label inline */
+.product-size-field { flex-direction: row; align-items: center; justify-content: space-between; gap: 1rem; }
+.product-size { width: auto; min-width: 11rem; justify-content: space-between; }
+
+/* Organic blob swatches: five shapes and tilts, staggered so they look random */
+.product-option__btn--color .product-option__chip { border-radius: 58% 42% 55% 45% / 48% 56% 44% 52%; rotate: -8deg; }
+.product-option__btn--color:nth-child(5n+2) .product-option__chip { border-radius: 43% 57% 41% 59% / 55% 45% 55% 45%; rotate: 11deg; translate: 0 2px; }
+.product-option__btn--color:nth-child(5n+3) .product-option__chip { border-radius: 52% 48% 62% 38% / 42% 60% 40% 58%; rotate: 4deg; translate: 1px -2px; }
+.product-option__btn--color:nth-child(5n+4) .product-option__chip { border-radius: 39% 61% 48% 52% / 57% 46% 54% 43%; rotate: -14deg; }
+.product-option__btn--color:nth-child(5n)   .product-option__chip { border-radius: 60% 40% 46% 54% / 53% 39% 61% 47%; rotate: 17deg; translate: -1px 1px; }
+
+/* Add to cart in the display font */
+.product-add {
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: 0.03em;
+}
+
+/* Hand-drawn swatches: smooth, slightly uneven outlines */
+.product-option__btn--color { --blob: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M94.9 47.2C94.7 58.3 88.6 77.2 79.3 84.5C70.1 91.8 50.8 92.6 39.3 91.0C27.9 89.4 15.5 84.6 10.7 75.0C5.8 65.4 4.2 45.1 10.0 33.5C15.8 21.9 33.5 8.3 45.3 5.7C57.1 3.0 72.3 10.6 80.5 17.5C88.8 24.4 95.1 36.0 94.9 47.2Z' /%3E%3C/svg%3E"); --line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M94.9 47.2C94.7 58.3 88.6 77.2 79.3 84.5C70.1 91.8 50.8 92.6 39.3 91.0C27.9 89.4 15.5 84.6 10.7 75.0C5.8 65.4 4.2 45.1 10.0 33.5C15.8 21.9 33.5 8.3 45.3 5.7C57.1 3.0 72.3 10.6 80.5 17.5C88.8 24.4 95.1 36.0 94.9 47.2Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='11'/%3E%3C/svg%3E"); --ring: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M94.9 47.2C94.7 58.3 88.6 77.2 79.3 84.5C70.1 91.8 50.8 92.6 39.3 91.0C27.9 89.4 15.5 84.6 10.7 75.0C5.8 65.4 4.2 45.1 10.0 33.5C15.8 21.9 33.5 8.3 45.3 5.7C57.1 3.0 72.3 10.6 80.5 17.5C88.8 24.4 95.1 36.0 94.9 47.2Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='5'/%3E%3C/svg%3E"); }
+.product-option__btn--color:nth-child(5n+2) { --blob: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M97.2 46.9C98.1 58.8 90.5 75.5 81.7 83.2C72.9 90.8 56.7 96.2 44.6 93.0C32.5 89.8 14.8 74.6 9.2 63.9C3.5 53.3 5.5 38.9 10.6 29.3C15.6 19.8 28.6 9.5 39.6 6.5C50.5 3.6 66.7 4.8 76.3 11.5C85.9 18.3 96.3 35.0 97.2 46.9Z' /%3E%3C/svg%3E"); --line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M97.2 46.9C98.1 58.8 90.5 75.5 81.7 83.2C72.9 90.8 56.7 96.2 44.6 93.0C32.5 89.8 14.8 74.6 9.2 63.9C3.5 53.3 5.5 38.9 10.6 29.3C15.6 19.8 28.6 9.5 39.6 6.5C50.5 3.6 66.7 4.8 76.3 11.5C85.9 18.3 96.3 35.0 97.2 46.9Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='11'/%3E%3C/svg%3E"); --ring: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M97.2 46.9C98.1 58.8 90.5 75.5 81.7 83.2C72.9 90.8 56.7 96.2 44.6 93.0C32.5 89.8 14.8 74.6 9.2 63.9C3.5 53.3 5.5 38.9 10.6 29.3C15.6 19.8 28.6 9.5 39.6 6.5C50.5 3.6 66.7 4.8 76.3 11.5C85.9 18.3 96.3 35.0 97.2 46.9Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='5'/%3E%3C/svg%3E"); }
+.product-option__btn--color:nth-child(5n+3) { --blob: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M91.8 54.7C91.1 66.0 84.1 79.1 74.8 85.0C65.5 90.8 47.2 92.8 35.9 89.7C24.6 86.5 11.6 76.7 7.1 66.0C2.7 55.4 4.1 35.5 9.1 25.8C14.2 16.1 26.0 9.3 37.6 7.9C49.2 6.5 69.8 9.6 78.8 17.4C87.9 25.1 92.5 43.4 91.8 54.7Z' /%3E%3C/svg%3E"); --line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M91.8 54.7C91.1 66.0 84.1 79.1 74.8 85.0C65.5 90.8 47.2 92.8 35.9 89.7C24.6 86.5 11.6 76.7 7.1 66.0C2.7 55.4 4.1 35.5 9.1 25.8C14.2 16.1 26.0 9.3 37.6 7.9C49.2 6.5 69.8 9.6 78.8 17.4C87.9 25.1 92.5 43.4 91.8 54.7Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='11'/%3E%3C/svg%3E"); --ring: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M91.8 54.7C91.1 66.0 84.1 79.1 74.8 85.0C65.5 90.8 47.2 92.8 35.9 89.7C24.6 86.5 11.6 76.7 7.1 66.0C2.7 55.4 4.1 35.5 9.1 25.8C14.2 16.1 26.0 9.3 37.6 7.9C49.2 6.5 69.8 9.6 78.8 17.4C87.9 25.1 92.5 43.4 91.8 54.7Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='5'/%3E%3C/svg%3E"); }
+.product-option__btn--color:nth-child(5n+4) { --blob: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M95.6 46.3C95.6 57.7 85.5 77.5 76.7 85.8C67.9 94.0 54.2 99.0 42.8 95.8C31.4 92.6 13.6 77.2 8.3 66.4C3.0 55.6 6.5 40.8 11.0 31.2C15.5 21.5 24.1 10.8 35.2 8.5C46.2 6.2 67.0 11.1 77.1 17.4C87.2 23.7 95.7 34.9 95.6 46.3Z' /%3E%3C/svg%3E"); --line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M95.6 46.3C95.6 57.7 85.5 77.5 76.7 85.8C67.9 94.0 54.2 99.0 42.8 95.8C31.4 92.6 13.6 77.2 8.3 66.4C3.0 55.6 6.5 40.8 11.0 31.2C15.5 21.5 24.1 10.8 35.2 8.5C46.2 6.2 67.0 11.1 77.1 17.4C87.2 23.7 95.7 34.9 95.6 46.3Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='11'/%3E%3C/svg%3E"); --ring: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M95.6 46.3C95.6 57.7 85.5 77.5 76.7 85.8C67.9 94.0 54.2 99.0 42.8 95.8C31.4 92.6 13.6 77.2 8.3 66.4C3.0 55.6 6.5 40.8 11.0 31.2C15.5 21.5 24.1 10.8 35.2 8.5C46.2 6.2 67.0 11.1 77.1 17.4C87.2 23.7 95.7 34.9 95.6 46.3Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='5'/%3E%3C/svg%3E"); }
+.product-option__btn--color:nth-child(5n+5) { --blob: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M95.2 50.3C95.2 63.0 86.0 82.1 76.1 89.0C66.3 95.9 47.6 95.9 36.3 91.8C25.0 87.8 12.5 74.6 8.2 64.8C4.0 55.1 5.5 42.8 10.9 33.4C16.3 23.9 29.7 11.6 40.6 8.2C51.5 4.8 67.2 6.0 76.3 13.1C85.4 20.1 95.2 37.7 95.2 50.3Z' /%3E%3C/svg%3E"); --line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M95.2 50.3C95.2 63.0 86.0 82.1 76.1 89.0C66.3 95.9 47.6 95.9 36.3 91.8C25.0 87.8 12.5 74.6 8.2 64.8C4.0 55.1 5.5 42.8 10.9 33.4C16.3 23.9 29.7 11.6 40.6 8.2C51.5 4.8 67.2 6.0 76.3 13.1C85.4 20.1 95.2 37.7 95.2 50.3Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='11'/%3E%3C/svg%3E"); --ring: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M95.2 50.3C95.2 63.0 86.0 82.1 76.1 89.0C66.3 95.9 47.6 95.9 36.3 91.8C25.0 87.8 12.5 74.6 8.2 64.8C4.0 55.1 5.5 42.8 10.9 33.4C16.3 23.9 29.7 11.6 40.6 8.2C51.5 4.8 67.2 6.0 76.3 13.1C85.4 20.1 95.2 37.7 95.2 50.3Z' fill='none' stroke='black' stroke-linejoin='round' stroke-width='5'/%3E%3C/svg%3E"); }
+
+.product-option__btn--color .product-option__chip,
+.product-option__btn--color.is-active .product-option__chip {
+    position: relative;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    -webkit-mask: var(--blob) center / 100% 100% no-repeat;
+    mask: var(--blob) center / 100% 100% no-repeat;
+}
+.product-option__btn--color .product-option__chip::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--line) center / 100% 100% no-repeat;
+}
+.product-option__btn--color.is-unavailable .product-option__chip::after { opacity: 0.45; }
+/* selected: a drawn ring around a slightly smaller blob */
+.product-option__btn--color.is-active { background: var(--ring) center / 100% 100% no-repeat; }
+.product-option__btn--color.is-active .product-option__chip { width: 1.75rem; height: 1.75rem; }
+
+/* outline only on the selected color */
+.product-option__btn--color:not(.is-active) .product-option__chip::after { background: none; }
+
+/* unavailable: a hand-drawn cut through the blob, in the page color */
+.product-option__btn--color.is-unavailable .product-option__chip { background-image: none; }
+.product-option__btn--color.is-unavailable .product-option__chip::after {
+    opacity: 1;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M8 88C28 74 40 57 54 47S78 27 94 11' fill='none' stroke='%23ffe49f' stroke-width='10' stroke-linecap='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+}

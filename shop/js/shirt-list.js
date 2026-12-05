@@ -30,6 +30,18 @@
 
         var images = data && data.getImages ? data.getImages(item) : (item.images || []);
 
+        /* Pick a random color; front and back come from the same one. */
+        var material = data.getMaterialOptions(item)[0];
+        var colors = data.getColorOptions(item).filter(function (color) {
+            return data.isVariantAvailable(item, { color: color.id, material: material && material.id });
+        });
+        
+        if (colors.length) {
+            var picked = colors[Math.floor(Math.random() * colors.length)];
+            images = data.resolveVariant(item, { color: picked.id, material: material && material.id }).images;
+            tile.href += "&color=" + encodeURIComponent(picked.id);
+        }
+
         if (images[0]) {
             var img1 = document.createElement("img");
             img1.className = "shirt-tile__img shirt-tile__img--1";

@@ -411,3 +411,18 @@ body {
         margin-bottom: clamp(1.5rem, 6vw, 3rem);
     }
 }
+
+/* Bigger tiles: 3 across on laptop, 1 on mobile */
+:root {
+    --grid-columns: 3;
+    --grid-width: min(94vw, 90rem);
+    --tile-label-size: clamp(1rem, 1.8vw, 1.5rem);
+}
+
+@media (max-width: 799px) {
+    :root {
+        --grid-columns: 1;
+        --grid-width: min(92vw, 32rem);
+        --tile-label-size: 1.15rem;
+    }
+}
