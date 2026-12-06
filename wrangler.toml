@@ -1,20 +1,22 @@
+
 name = "everything-burger"
 main = "backend/worker/index.js"
 compatibility_date = "2026-08-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Custom domain configuration
+routes = [
+  { pattern = "shop.everythingburger.studio", custom_domain = true }
+]
 
 [assets]
 directory = "dist"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
-
 html_handling = "none"
 
-
 [vars]
-PUBLIC_BASE_URL = "https://everythingburger.studio"
-routes = [{ pattern = "everythingburger.studio", custom_domain = true }]
+PUBLIC_BASE_URL = "https://shop.everythingburger.studio"
 CURRENCY = "usd"
 SHIPPING_CENTS = "500"
 MAX_QTY_PER_LINE = "20"

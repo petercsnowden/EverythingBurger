@@ -2,7 +2,7 @@
     "use strict";
 
     var STUDIO_ORIGIN = "https://everythingburger.studio";
-    var SHOP_ORIGIN = "https://everything-burger.petercsnowden.workers.dev";
+    var SHOP_ORIGIN = "https://shop.everythingburger.studio";
 
     function isLocalHost() {
         var host = window.location.hostname;
@@ -15,9 +15,10 @@
             /\.github\.io$/i.test(host);
     }
 
-    function isWorkerHost(host) {
-        return /\.workers\.dev$/i.test(host);
-    }
+    function isShopHost(host) {
+    return host === "shop.everythingburger.studio" ||
+        /\.workers\.dev$/i.test(host);
+}
 
     function bounceToCanonicalHost() {
         if (isLocalHost()) {
@@ -33,7 +34,7 @@
             return;
         }
 
-        if (isWorkerHost(host) && path.indexOf("/shop/") !== 0 && path.indexOf("/api/") !== 0) {
+        if (isShopHost(host) && path.indexOf("/shop/") !== 0 && path.indexOf("/api/") !== 0) {
             window.location.replace(STUDIO_ORIGIN + rest);
         }
     }
