@@ -86,7 +86,7 @@
                 blue: { ec: [5, 6] },
                 orange: { sw: [7, 8] },
                 green: { sw: [9, 10] },
-                black: { sw: [11, 10], ec: [7, 8] }
+                black: { sw: [11, 12], ec: [7, 8] }
             })
         }),
         shirt({
