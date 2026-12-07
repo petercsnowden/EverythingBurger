@@ -30,7 +30,12 @@ const SOURCES = [
         category: "shirts"
     },
     { file: "shop/prints/prints-data.js", global: "SHOP_PRINTS", category: "prints" },
-    { file: "shop/more/more-data.js", global: "SHOP_MORE", category: "more" }
+    {
+    file: "shop/more/more-data.js",
+    deps: ["shop/shirts/shirts-catalog.js"],
+    global: "SHOP_MORE",
+    category: "more"
+}
 ];
 
 function readGlobalArray(source) {
