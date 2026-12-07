@@ -19,7 +19,7 @@
     "use strict";
 
     var FOLDER = "assets/shop/mockups/more clothing/";
-    var EXT = ".png"
+    var EXT = ".webp"
     var PALETTE = window.SHOP_SHIRT_CATALOG.PALETTE;
 
     function design(folder, stem) {
