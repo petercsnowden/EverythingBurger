@@ -7,22 +7,26 @@ import RAPIER from './lib/rapier.es.js';
  *  - chairs and small props (bottles, cans) are dynamic bodies whose collider is the convex hull of their mesh
  */
 const G_PLAYER = 0x0001FFFB;   // collides with everything except small props (they'd just get in the way of walking)
-const G_SMALL  = 0x0004FFFE;   // small props: collide with furniture, chairs and each other, but not with the visitor
+const G_SMALL  = 0x0004FFF6;   // small props: collide with furniture, chairs and each other, but not with the visitor
+const G_CHAIR  = 0x0002FFF7;   // chairs: collide with everything except the visitor-only blockers below
+const G_PLAYER_ONLY = 0x00080001;   // invisible blockers that stop the visitor walking into furniture (nothing else sees them)
+const G_RAY    = 0x0010FFF7;   // pick rays ignore those blockers
 
-export async function createPhysics({ THREE, chairNodes = [], propNodes = [], obstacles, room, floorTop = 0, ceilingY, playerStart }) {
+export async function createPhysics({ THREE, chairNodes = [], propNodes = [], statics = [], obstacles = [], playerBoxes = [], room, floorTop = 0, ceilingY, playerStart }) {
     await RAPIER.init();
 
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     world.timestep = 1 / 60;
 
     /* ---------- static shell ---------- */
-    const fixedBox = (minX, maxX, minY, maxY, minZ, maxZ, friction = 0.8) => {
+    const fixedBox = (minX, maxX, minY, maxY, minZ, maxZ, friction = 0.8, groups) => {
         const hx = (maxX - minX) / 2, hy = (maxY - minY) / 2, hz = (maxZ - minZ) / 2;
         if (hx <= 0 || hy <= 0 || hz <= 0) return;
         world.createCollider(
             RAPIER.ColliderDesc.cuboid(hx, hy, hz)
                 .setTranslation(minX + hx, minY + hy, minZ + hz)
-                .setFriction(friction),
+                .setFriction(friction)
+                .setCollisionGroups(groups ?? 0xFFFFFFFF),
         );
     };
     const T = 1;                                   // wall thickness (outside the room)
@@ -34,6 +38,47 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], ob
     fixedBox(room.minX - T, room.maxX + T, y0, y1, room.minZ - T, room.minZ);                           // -z wall
     fixedBox(room.minX - T, room.maxX + T, y0, y1, room.maxZ, room.maxZ + T);                           // +z wall
     for (const o of obstacles) fixedBox(o.minX, o.maxX, Math.max(o.minY ?? floorTop, floorTop), o.maxY ?? ceilingY, o.minZ, o.maxZ);
+
+    // The visitor is stopped by simple blocks around furniture (so you can't wander into an open shelf);
+    // chairs and props use the exact shapes below instead.
+    for (const o of playerBoxes) fixedBox(o.minX, o.maxX, Math.max(o.minY ?? floorTop, floorTop), o.maxY ?? ceilingY, o.minZ, o.maxZ, 0.8, G_PLAYER_ONLY);
+
+    /* ---------- furniture: collision follows the real mesh, so things can rest on a mattress or in a seat ---------- */
+    const MAX_TRIMESH_TRIS = 30000;     // anything denser (the mannequin head) just gets a box
+    const _v = new THREE.Vector3();
+    let staticTris = 0;
+    function addStaticNode(node) {
+        node.updateWorldMatrix(true, true);
+        const verts = [], idx = [];
+        let base = 0;
+        node.traverse(o => {
+            if (!o.isMesh || !o.geometry || o.visible === false) return;
+            const pos = o.geometry.attributes.position;
+            if (!pos) return;
+            const index = o.geometry.index;
+            const tris = (index ? index.count : pos.count) / 3;
+            if (tris > MAX_TRIMESH_TRIS) {
+                const bb = new THREE.Box3().setFromObject(o);
+                fixedBox(bb.min.x, bb.max.x, Math.max(bb.min.y, floorTop), bb.max.y, bb.min.z, bb.max.z);
+                return;
+            }
+            for (let i = 0; i < pos.count; i++) {
+                _v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+                verts.push(_v.x, _v.y, _v.z);
+            }
+            if (index) for (let i = 0; i < index.count; i++) idx.push(base + index.getX(i));
+            else for (let i = 0; i < pos.count; i++) idx.push(base + i);
+            base += pos.count;
+            staticTris += tris;
+        });
+        if (idx.length >= 3) {
+            const flags = RAPIER.TriMeshFlags ? RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES : undefined;
+            world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(idx), flags).setFriction(0.8));
+        }
+    }
+    const tStatic = performance.now();
+    for (const node of statics) addStaticNode(node);
+    console.log(`physics: ${statics.length} furniture meshes, ${staticTris} triangles, ${Math.round(performance.now() - tStatic)} ms`);
 
     /* ---------- player ---------- */
     const RADIUS = 0.25, HALF = 0.6;               // capsule: 1.7 m tall
@@ -75,7 +120,106 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], ob
     const items = [];                      // exported as `chairs` (kept for older callers)
     const itemByHandle = new Map();
 
+    /* A chair isn't convex (it has a seat to sit in), so its collider is a pile of boxes that follows its shape:
+       the mesh is dropped into a voxel grid and neighbouring filled cells are merged into larger boxes. */
+    function voxelBoxes(node, cell) {
+        node.updateWorldMatrix(true, true);
+        const bb = new THREE.Box3().setFromObject(node);
+        const min = bb.min;
+        const nx = Math.ceil((bb.max.x - min.x) / cell) + 1, ny = Math.ceil((bb.max.y - min.y) / cell) + 1, nz = Math.ceil((bb.max.z - min.z) / cell) + 1;
+        const occ = new Uint8Array(nx * ny * nz);
+        const at = (x, y, z) => x + nx * (z + nz * y);
+        const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+        const mark = (x, y, z) => {
+            const ix = Math.min(nx - 1, Math.max(0, Math.floor((x - min.x) / cell)));
+            const iy = Math.min(ny - 1, Math.max(0, Math.floor((y - min.y) / cell)));
+            const iz = Math.min(nz - 1, Math.max(0, Math.floor((z - min.z) / cell)));
+            occ[at(ix, iy, iz)] = 1;
+        };
+        node.traverse(o => {
+            if (!o.isMesh || !o.geometry || o.visible === false) return;
+            const pos = o.geometry.attributes.position, index = o.geometry.index;
+            if (!pos) return;
+            const w = new Float32Array(pos.count * 3);
+            for (let i = 0; i < pos.count; i++) {
+                _v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+                w[i * 3] = _v.x; w[i * 3 + 1] = _v.y; w[i * 3 + 2] = _v.z;
+            }
+            const triCount = (index ? index.count : pos.count) / 3;
+            for (let t = 0; t < triCount; t++) {
+                const ia = index ? index.getX(t * 3) : t * 3, ib = index ? index.getX(t * 3 + 1) : t * 3 + 1, ic = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+                A.set(w[ia * 3], w[ia * 3 + 1], w[ia * 3 + 2]); B.set(w[ib * 3], w[ib * 3 + 1], w[ib * 3 + 2]); C.set(w[ic * 3], w[ic * 3 + 1], w[ic * 3 + 2]);
+                const L = Math.max(A.distanceTo(B), A.distanceTo(C), B.distanceTo(C));
+                const n = Math.min(80, Math.max(1, Math.ceil(L / (cell * 0.5))));
+                for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
+                    const u = i / n, vv = j / n;
+                    mark(A.x + (B.x - A.x) * u + (C.x - A.x) * vv, A.y + (B.y - A.y) * u + (C.y - A.y) * vv, A.z + (B.z - A.z) * u + (C.z - A.z) * vv);
+                }
+            }
+        });
+        const seen = new Uint8Array(occ.length), boxes = [];
+        const free = (x, y, z) => { const i = at(x, y, z); return occ[i] && !seen[i]; };
+        for (let y = 0; y < ny; y++) for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+            if (!free(x, y, z)) continue;
+            let w = 1; while (x + w < nx && free(x + w, y, z)) w++;
+            let d = 1;
+            grow: while (z + d < nz) { for (let k = 0; k < w; k++) if (!free(x + k, y, z + d)) break grow; d++; }
+            let h = 1;
+            up: while (y + h < ny) { for (let dz = 0; dz < d; dz++) for (let k = 0; k < w; k++) if (!free(x + k, y + h, z + dz)) break up; h++; }
+            for (let yy = 0; yy < h; yy++) for (let zz = 0; zz < d; zz++) for (let xx = 0; xx < w; xx++) seen[at(x + xx, y + yy, z + zz)] = 1;
+            boxes.push({
+                minX: min.x + x * cell, maxX: min.x + (x + w) * cell,
+                minY: Math.max(min.y + y * cell, floorTop + 0.01), maxY: min.y + (y + h) * cell,
+                minZ: min.z + z * cell, maxZ: min.z + (z + d) * cell,
+            });
+        }
+        return boxes.filter(b => b.maxY - b.minY > 0.005);
+    }
+
+    function addChairBody(node, mass) {
+        let boxes = [];
+        for (const cell of [0.04, 0.055, 0.075, 0.1]) {       // coarser until it's a sensible number of boxes
+            boxes = voxelBoxes(node, cell);
+            if (boxes.length <= 450) break;
+        }
+        if (!boxes.length) return null;
+        const all = new THREE.Box3();
+        for (const b of boxes) all.expandByPoint(_v.set(b.minX, b.minY, b.minZ)).expandByPoint(_v.set(b.maxX, b.maxY, b.maxZ));
+        const c = all.getCenter(new THREE.Vector3());
+        const body = world.createRigidBody(
+            RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setLinearDamping(0.6).setAngularDamping(2.5).enabledRotations(false, true, false).setCanSleep(true),
+        );
+        const each = mass / boxes.length;
+        let first = null;
+        for (const b of boxes) {
+            const col = world.createCollider(
+                RAPIER.ColliderDesc.cuboid((b.maxX - b.minX) / 2, (b.maxY - b.minY) / 2, (b.maxZ - b.minZ) / 2)
+                    .setTranslation((b.minX + b.maxX) / 2 - c.x, (b.minY + b.maxY) / 2 - c.y, (b.minZ + b.maxZ) / 2 - c.z)
+                    .setMass(each).setFriction(0.7).setRestitution(0.05).setCollisionGroups(G_CHAIR),
+                body,
+            );
+            first ??= col;
+        }
+        console.log(`physics: ${node.name} -> ${boxes.length} boxes`);
+        const sz = all.getSize(new THREE.Vector3());
+        return { body, collider: first, center: c, radius: 0.25 * (sz.x + sz.z), halfY: sz.y / 2 };
+    }
+
     function addItem(node, { mass, small }) {
+        if (!small) {
+            const made = addChairBody(node, mass);
+            if (made) {
+                const item = {
+                    node, body: made.body, collider: made.collider, small: false, mass, center: made.center.clone(), startY: made.center.y, synced: false,
+                    radius: made.radius, halfY: made.halfY,
+                    world0: node.matrixWorld.clone(),
+                    parentInv: node.parent ? node.parent.matrixWorld.clone().invert() : new THREE.Matrix4(),
+                };
+                items.push(item);
+                for (let i = 0; i < made.body.numColliders(); i++) itemByHandle.set(made.body.handle, item);
+                return item;
+            }
+        }
         node.updateWorldMatrix(true, true);
         const raw = [];
         node.traverse(o => {
@@ -105,10 +249,10 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], ob
         }
         desc.setMass(mass);
         if (small) desc.setFriction(0.45).setRestitution(0.18).setCollisionGroups(G_SMALL);
-        else desc.setFriction(0.7).setRestitution(0.05);
+        else desc.setFriction(0.7).setRestitution(0.05).setCollisionGroups(G_CHAIR);
 
         const bd = RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setCanSleep(true);
-        if (small) bd.setLinearDamping(0.15).setAngularDamping(0.5).setSleeping(true);          // starts asleep so a tidy shelf stays tidy
+        if (small) bd.setLinearDamping(0.15).setAngularDamping(0.5).setSleeping(true).setCcdEnabled(true);          // starts asleep so a tidy shelf stays tidy
         else bd.setLinearDamping(0.6).setAngularDamping(2.5).enabledRotations(false, true, false);   // chairs stay upright
         const body = world.createRigidBody(bd);
         const collider = world.createCollider(desc, body);
@@ -158,13 +302,35 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], ob
 
     function pickChair(origin, dir, maxDist = 2.4) {
         const ray = new RAPIER.Ray(origin, dir);
-        const hit = world.castRay(ray, maxDist, true, undefined, undefined, playerCollider);
-        if (!hit) return null;
-        const body = hit.collider.parent();
-        const chair = body && itemByHandle.get(body.handle);
-        if (!chair) return null;
-        const toi = hit.timeOfImpact ?? hit.toi ?? 0;
-        return { chair, dist: toi, point: { x: origin.x + dir.x * toi, y: origin.y + dir.y * toi, z: origin.z + dir.z * toi } };
+        const hit = world.castRay(ray, maxDist, true, undefined, G_RAY, playerCollider);
+        const toi = hit ? (hit.timeOfImpact ?? hit.toi ?? 0) : maxDist;
+        const body = hit && hit.collider.parent();
+        const direct = body && itemByHandle.get(body.handle);
+        const at = t => ({ x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: origin.z + dir.z * t });
+        if (direct) return { chair: direct, dist: toi, point: at(toi) };
+
+        // Aim assist for chairs: their frames are open, so a ray can slip between the bars. Treat each chair as
+        // a loose upright cylinder, as long as nothing solid is in front of it.
+        let best = null;
+        for (const it of items) {
+            if (it.small) continue;
+            const p = it.body.translation();
+            const ox = origin.x - p.x, oz = origin.z - p.z;
+            const a = dir.x * dir.x + dir.z * dir.z;
+            if (a < 1e-6) continue;
+            const b = ox * dir.x + oz * dir.z, c = ox * ox + oz * oz - it.radius * it.radius;
+            const disc = b * b - a * c;
+            if (disc < 0) continue;
+            const sq = Math.sqrt(disc);
+            let tIn = Math.max(0, (-b - sq) / a), tOut = (-b + sq) / a;          // where the ray is inside the circle
+            const ylo = p.y - it.halfY, yhi = p.y + it.halfY;                     // ...and inside the height band
+            if (Math.abs(dir.y) > 1e-6) {
+                const ta = (ylo - origin.y) / dir.y, tb = (yhi - origin.y) / dir.y;
+                tIn = Math.max(tIn, Math.min(ta, tb)); tOut = Math.min(tOut, Math.max(ta, tb));
+            } else if (origin.y < ylo || origin.y > yhi) continue;
+            if (tIn <= tOut && tIn < toi && (!best || tIn < best.dist)) best = { chair: it, dist: tIn, point: at(tIn) };
+        }
+        return best;
     }
 
     function grab(origin, dir) {

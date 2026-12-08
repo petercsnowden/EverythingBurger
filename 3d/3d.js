@@ -15,10 +15,11 @@ const CHAIRS = [                 // nodes in the .glb that become rigid bodies (
 ];
 const CEILING_Y = 2.39;        // underside of the ceiling in this model (metres)
 const WALK_SPEED = 1.8;          // m/s
-const RUN_MULT = 2.0;
+const KNEEL_DROP = 0.65;         // metres the eyes drop while Shift is held (1.6 m standing -> about 0.95 m kneeling)
+const KNEEL_SPEED = 0.55;        // walking speed multiplier while kneeling
 const LOOK_SPEED = 0.0024;       // radians per pixel (divided by the zoom, so aiming stays fine)
 const BASE_FOV = 70;
-const ZOOM_MAX = 4;
+const ZOOM_MAX = 8;              // the most you can zoom in (4 = 4x). Raise this number to zoom in further.
 
 /* Photo quality: output scale, how many samples to gather, and how deep the light paths go. */
 const QUALITIES = [
@@ -36,8 +37,9 @@ const FAN_LIGHT = {
     glow: 4,                 // emissive strength of the visible bowl (kept modest: less noise in photos)
 };
 const SUN = {
-    color: 0xffc47a,         // warm late-afternoon gold
-    intensity: 14,
+    color: 0xffa04a,         // deep warm amber
+    intensity: 34,
+    softness: 1.3,           // degrees: apparent size of the sun disc. Bigger = softer stripe edges (the real sun is about 0.5)
     elevation: 17.25,           // degrees above the horizon. The blinds are tilted shut against a high sun, so a
                              // low, late-afternoon sun is what slips through the slats (about 20 degrees or less). Swinging the azimuth makes the sun steeper as the blinds see it, so the
                              // elevation is a little lower to keep that same slat angle.
@@ -45,6 +47,10 @@ const SUN = {
     aimAt: [3.0, 0.65, -0.85], // the point in the room the sun points at (also centres the live-view shadow map)
     distance: 30,
 };
+/* Halation: the warm red-orange glow film shows around very bright spots (the window, the fan bowl, sun on
+   the bed). It is baked into every photo. threshold = how bright something must be to glow (0-1, lower = more
+   glows), strength = how strong the glow is (0 turns it off). */
+const HALATION = { threshold: 0.78, strength: 0.75 };
 const SKY = { top: '#a9cfec', bottom: '#f6ddb0', intensity: 0.55 };
 const SHADOWS = true;            // sun shadows in the live view (the photo always has real shadows)
 
@@ -74,7 +80,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = SHADOWS;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;      // with shadow.radius below, this gives adjustable soft edges
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.05, 100);
@@ -104,6 +110,7 @@ const sun = new THREE.DirectionalLight(SUN.color, SUN.intensity);
     sc.updateProjectionMatrix();
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.02;
+    sun.shadow.radius = SUN.softness * 2.5;      // live-view edge softness, in shadow-map texels
 }
 scene.add(sun, sun.target);
 
@@ -151,6 +158,34 @@ function getTracer() {
         tracerPromise.then(t => { tracer = t; }, () => {});
     }
     return tracerPromise;
+}
+
+// A real sun disc isn't a point, so its shadows have soft edges. The path tracer's sun is a perfect point,
+// so for a photo we split it into several slightly offset suns (each carrying an equal share of the light).
+const SUN_PARTS = 7;
+let sunParts = [];
+function softenSun(on) {
+    if (!on) {
+        sunParts.forEach(l => scene.remove(l));
+        sunParts = [];
+        sun.intensity = SUN.intensity;
+        return;
+    }
+    if (sunParts.length || SUN.softness <= 0) return;
+    sun.intensity = SUN.intensity / SUN_PARTS;
+    const toSun = sun.position.clone().sub(sun.target.position).normalize();
+    const u = new THREE.Vector3().crossVectors(toSun, Math.abs(toSun.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize();
+    const v = new THREE.Vector3().crossVectors(toSun, u);
+    const R = Math.tan(THREE.MathUtils.degToRad(SUN.softness) / 2);
+    for (let i = 1; i < SUN_PARTS; i++) {
+        const r = R * Math.sqrt(i / (SUN_PARTS - 1)), a = i * 2.39996;
+        const l = new THREE.DirectionalLight(SUN.color, SUN.intensity / SUN_PARTS);
+        l.position.copy(sun.target.position).addScaledVector(toSun.clone().addScaledVector(u, Math.cos(a) * r).addScaledVector(v, Math.sin(a) * r).normalize(), SUN.distance);
+        l.target = sun.target;
+        l.castShadow = false;
+        scene.add(l);
+        sunParts.push(l);
+    }
 }
 
 function applyQuality() {
@@ -225,7 +260,7 @@ async function onLoaded(gltf) {
     try {
         const { createPhysics } = await import('./physics.js');
         phys = await createPhysics({
-            THREE, chairNodes, propNodes, obstacles, room: roomBox, floorTop: 0, ceilingY: CEILING_Y,
+            THREE, chairNodes, propNodes, statics: staticNodes, obstacles: solidBoxes, playerBoxes: obstacles.filter(o => !solidBoxes.includes(o)), room: roomBox, floorTop: 0, ceilingY: CEILING_Y,
             playerStart: { x: player.pos.x, z: player.pos.z },
         });
         if (chairNodes.length || propNodes.length) $('reset-chairs').classList.remove('hidden');
@@ -236,7 +271,7 @@ async function onLoaded(gltf) {
     try { await makeSky(); }
     catch (e) { console.warn('Sky texture unavailable (photos will be off):', e); photosSupported = false; scene.background = new THREE.Color('#bcd7e8'); }
 
-    window.__room = { obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum };
+    window.__room = { obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation };
     $('hud').classList.remove('hidden');
     if (isTouch) { $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden'); }
     applyQuality();
@@ -286,7 +321,13 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 addEventListener('keydown', e => {
-    if (albumOpen) { if (e.code === 'Escape') albumBack(); e.preventDefault(); return; }
+    if (albumOpen) {
+        if (e.code === 'Escape') albumBack();
+        else if (e.code === 'ArrowLeft') albumStep(-1);
+        else if (e.code === 'ArrowRight') albumStep(1);
+        e.preventDefault();
+        return;
+    }
     if (e.code === 'KeyL' && !e.repeat && !$('hud').classList.contains('hidden') && photo.state === 'idle') { openAlbum(); return; }
     if ((e.code === 'KeyP' || e.code === 'KeyR') && !e.repeat) { takePhoto(); return; }
     if (photo.state !== 'idle') {
@@ -375,6 +416,20 @@ function look(dx, dy) {
     player.pitch = THREE.MathUtils.clamp(player.pitch - dy * LOOK_SPEED / zoom, -1.45, 1.45);
 }
 
+/* ------------------------------------------------------------------ kneel (hold Shift) */
+let kneel = 0;                                   // 0 = standing, 1 = fully kneeling
+function updateKneel(dt) {
+    const want = (entered || isTouch) && (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 1 : 0;
+    kneel += (want - kneel) * (1 - Math.exp(-9 * dt));
+    if (Math.abs(want - kneel) < 0.001) kneel = want;
+}
+function syncCamera() {
+    camera.position.copy(player.pos);
+    camera.position.y -= kneel * KNEEL_DROP;
+    camera.rotation.set(player.pitch, player.yaw, 0);
+    camera.updateMatrixWorld();
+}
+
 /* ------------------------------------------------------------------ zoom */
 let zoom = 1, zoomTarget = 1;
 function zoomBy(k) { zoomTarget = THREE.MathUtils.clamp(zoomTarget * k, 1, ZOOM_MAX); }
@@ -400,7 +455,9 @@ canvas.addEventListener('wheel', e => {
 /* ------------------------------------------------------------------ collision: stay inside the room shell */
 const PAD = 0.3;          // distance kept from the outer walls
 const BODY = 0.22;        // body radius around furniture
-const obstacles = [];     // floor-standing furniture footprints (XZ boxes)
+const obstacles = [];     // floor-standing furniture footprints (XZ boxes): only used if physics fails to load
+const staticNodes = [];   // furniture meshes that get exact collision in the physics world
+const solidBoxes = [];    // extra hand-placed solid boxes for the physics world
 
 /* Bottles, cans and jars sitting on the dresser become small rigid bodies you can knock about or pick up. */
 const PROP_NAME = /^(can\d*|Glass\d*|Circle\d+|Warheads\d*|Bottle)/i;
@@ -418,9 +475,6 @@ function findProps(root) {
     return out;
 }
 
-// Furniture that has things standing on it is split into its parts, so the top surface sits at the right height.
-const SPLIT_FURNITURE = new Set(['Dresser']);
-
 let roomBox = null;
 function buildObstacles(root, exclude = new Set()) {
     const b = new THREE.Box3(), size = new THREE.Vector3();
@@ -431,26 +485,20 @@ function buildObstacles(root, exclude = new Set()) {
     roomBox = { minX: rb.min.x, maxX: rb.max.x, minZ: rb.min.z, maxZ: rb.max.z };
     for (const child of root.children) {
         if (exclude.has(child)) continue;
-        if (SPLIT_FURNITURE.has(child.name) && child.children.length) {
-            for (const part of child.children) {
-                b.setFromObject(part);
-                b.getSize(size);
-                if (b.isEmpty() || size.y < 0.05) continue;
-                obstacles.push({ minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, minY: b.min.y, maxY: b.max.y });
-            }
-            continue;
-        }
         b.setFromObject(child);
         b.getSize(size);
         const shell = size.x > 2.5 && size.z > 2.5;             // walls / floor / trim
         const wallHung = b.min.y > floorY + 1.0;               // posters, fan, shelves up high
-        const flat = size.y < 0.35;                            // rugs, papers
+        const flat = size.y < 0.35 && b.min.y < 0.3;           // rugs and papers on the floor (a desk top is flat too, but it's up at table height)
         const tiny = size.x < 0.25 && size.z < 0.25;
         if (shell || wallHung || flat || tiny) continue;
         obstacles.push({ minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, minY: b.min.y, maxY: b.max.y });
+        staticNodes.push(child);
     }
     // The closet alcove in the door-side corner isn't walkable space (found from a top-down view of this model).
-    obstacles.push({ minX: 3.33, maxX: roomBox.maxX + 1, minZ: 0.95, maxZ: roomBox.maxZ + 1, minY: 0, maxY: CEILING_Y });
+    const alcove = { minX: 3.33, maxX: roomBox.maxX + 1, minZ: 0.95, maxZ: roomBox.maxZ + 1, minY: 0, maxY: CEILING_Y };
+    obstacles.push(alcove);
+    solidBoxes.push(alcove);
 }
 
 function clampToRoom(p) {
@@ -527,10 +575,10 @@ async function takePhoto() {
         t.pausePathTracing = false;
 
         // Freeze the room exactly as it is right now and hand it to the path tracer.
-        camera.position.copy(player.pos);
-        camera.rotation.set(player.pitch, player.yaw, 0);
+        syncCamera();
         camera.updateMatrixWorld(true);
         scene.updateMatrixWorld(true);
+        softenSun(true);
         const t0 = performance.now();
         t.setScene(scene, camera);                          // first photo builds the BVH (blocks for a few seconds); later ones just refit it
         console.log(`photo: scene ${photo.firstBuild ? 'built' : 'refreshed'} in ${Math.round(performance.now() - t0)} ms`);
@@ -585,6 +633,7 @@ function finishPhoto() {
     const view = $('photo-view');
     view.width = canvas.width; view.height = canvas.height;
     view.getContext('2d').drawImage(canvas, 0, 0);          // must happen in this same task, right after the draw
+    applyHalation(view);
     photo.state = 'done';
     $('photo-ui').classList.add('done');
     $('photo-card').classList.remove('hidden');
@@ -604,6 +653,52 @@ function finishPhoto() {
     const card = $('photo-card'); card.style.animation = 'none'; void card.offsetWidth; card.style.animation = '';
     setPhotoText(`Done · ${Math.floor(t.samples)} samples`);
     console.log(`photo: ${Math.floor(t.samples)} samples in ${((performance.now() - photo.startedAt) / 1000).toFixed(1)} s`);
+}
+
+// Halation: pick out the brightest parts of the picture, tint them red-orange, blur them wide, and add the
+// result back on top (the way light scatters in film). Works on any 2D canvas, in place.
+function applyHalation(cv, { threshold = HALATION.threshold, strength = HALATION.strength } = {}) {
+    if (!(strength > 0)) return;
+    const W = cv.width, H = cv.height;
+    const mk = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(2, w); c.height = Math.max(2, h); const x = c.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; return c; };
+    // 1. the glow source: bright pixels only, tinted (strong red, some green, hardly any blue), on a small copy
+    const k = Math.min(1, 480 / Math.max(W, H));
+    const base = mk(Math.round(W * k), Math.round(H * k));
+    const bx = base.getContext('2d', { willReadFrequently: true });
+    bx.drawImage(cv, 0, 0, base.width, base.height);
+    const img = bx.getImageData(0, 0, base.width, base.height), d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+        const l = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+        let m = (l - threshold) / (1 - threshold);
+        m = m < 0 ? 0 : m > 1 ? 1 : m;
+        m = m * m * (3 - 2 * m);                         // smooth ramp, so the glow fades in rather than switching on
+        d[i] = 255 * m; d[i + 1] = 255 * m * 0.30; d[i + 2] = 255 * m * 0.08; d[i + 3] = 255;
+    }
+    bx.putImageData(img, 0, 0);
+    // 2. blur it wide: shrink it step by step, then grow it back adding each size (small + large glow together)
+    const levels = [base];
+    for (let i = 1; i <= 5; i++) {
+        const p = levels[i - 1], c = mk(p.width >> 1, p.height >> 1);
+        c.getContext('2d').drawImage(p, 0, 0, c.width, c.height);
+        levels.push(c);
+    }
+    let acc = levels[5];
+    for (let i = 4; i >= 0; i--) {
+        const c = mk(levels[i].width, levels[i].height), x = c.getContext('2d');
+        x.drawImage(acc, 0, 0, c.width, c.height);
+        x.globalCompositeOperation = 'lighter';
+        x.globalAlpha = i === 0 ? 0.35 : 0.6;            // keep the tight core gentle; the wide haze does the work
+        x.drawImage(levels[i], 0, 0);
+        acc = c;
+    }
+    // 3. add it over the photo
+    const ctx = cv.getContext('2d');
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = Math.min(1, strength);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(acc, 0, 0, W, H);
+    ctx.restore();
 }
 
 // The saved picture is the whole polaroid: the photo inside a cream frame with the wide chin.
@@ -637,6 +732,7 @@ async function savePhoto() {
 function exitPhoto() {
     if (photo.state === 'idle') return;
     if (tracer) tracer.pausePathTracing = true;
+    softenSun(false);
     photo.state = 'idle';
     document.body.classList.remove('photo-on');
     $('photo-ui').classList.add('hidden');
@@ -653,6 +749,7 @@ function exitPhoto() {
 // still works for the rest of the visit, held in memory.
 const album = { mem: [], dbp: null };
 let albumOpen = false, albumUrls = [], albumCurrent = null, albumIntroWasOpen = false;
+let albumItems = [], albumIndex = 0;
 
 function albumDB() {
     if (!album.dbp) album.dbp = new Promise((res, rej) => {
@@ -715,6 +812,7 @@ async function renderAlbum() {
     const list = await albumList();
     const grid = $('album-grid');
     grid.textContent = '';
+    albumItems = [];
     $('album-empty').classList.toggle('hidden', list.length > 0);
     list.forEach((rec, i) => {
         const url = URL.createObjectURL(rec.blob);
@@ -727,10 +825,36 @@ async function renderAlbum() {
         img.src = url;
         img.alt = `Photo taken ${new Date(rec.id).toLocaleString()}`;
         b.append(img);
-        b.addEventListener('click', () => { albumCurrent = rec; $('album-img').src = url; $('album-view').classList.remove('hidden'); });
+        albumItems.push({ rec, url });
+        b.addEventListener('click', () => albumShow(i));
         grid.append(b);
     });
     $('album-count').textContent = list.length ? ` (${list.length})` : '';
+}
+
+// The big-picture view: step through the photos with the side arrows, the left/right keys, or a swipe.
+function albumShow(i) {
+    const n = albumItems.length;
+    if (!n) return;
+    albumIndex = ((i % n) + n) % n;                 // wraps around at either end
+    const it = albumItems[albumIndex];
+    albumCurrent = it.rec;
+    $('album-img').src = it.url;
+    $('album-pos').textContent = `${albumIndex + 1} of ${n}`;
+    $('album-prev').classList.toggle('hidden', n < 2);
+    $('album-next').classList.toggle('hidden', n < 2);
+    $('album-view').classList.remove('hidden');
+}
+function albumStep(d) { if (!$('album-view').classList.contains('hidden')) albumShow(albumIndex + d); }
+$('album-prev').addEventListener('click', e => { albumStep(-1); e.currentTarget.blur(); });
+$('album-next').addEventListener('click', e => { albumStep(1); e.currentTarget.blur(); });
+{
+    let sx = null;
+    const img = $('album-img');
+    img.addEventListener('pointerdown', e => { sx = e.clientX; });
+    img.addEventListener('pointerup', e => { if (sx != null && Math.abs(e.clientX - sx) > 50) albumStep(e.clientX < sx ? 1 : -1); sx = null; });
+    img.addEventListener('pointercancel', () => { sx = null; });
+    img.draggable = false;
 }
 
 function albumBack() {            // Esc / "Back to album": close the big picture first, then the album itself
@@ -783,7 +907,7 @@ function step(dt) {
     if (entered || isTouch) {
         if (f || s) {
             tmp.set(s, f); if (tmp.length() > 1) tmp.normalize();
-            const speed = WALK_SPEED * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_MULT : 1);
+            const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED) * kneel);
             fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
             right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
             const dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
@@ -812,10 +936,9 @@ function frame() {
     const dt = Math.min(clock.getDelta(), 0.1);
     step(dt);
     updateZoom(dt);
+    updateKneel(dt);
 
-    camera.position.copy(player.pos);
-    camera.rotation.set(player.pitch, player.yaw, 0);
-    camera.updateMatrixWorld();
+    syncCamera();
     camera.getWorldDirection(aim);
 
     if (phys) {

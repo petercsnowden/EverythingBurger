@@ -255,5 +255,23 @@ body.photo-on #stage { cursor: default; }
 }
 .album-thumb:hover, .album-thumb:focus-visible { transform: rotate(0deg) scale(1.05); outline: none; }
 .album-thumb img { display: block; width: 100%; height: auto; border-radius: 3px; }
-#album-view { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 16px; background: rgba(13,13,13,.93); }
-#album-img { display: block; max-width: min(92vw, 1100px); max-height: calc(100vh - 110px); width: auto; height: auto; border-radius: 4px; box-shadow: 0 14px 34px rgba(0,0,0,.5); }
+#album-view { position: fixed; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center; gap: clamp(8px, 2vw, 24px); padding: 16px; background: rgba(13,13,13,.93); }
+.album-stage { display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 0; }
+#album-img { display: block; max-width: min(calc(100vw - 150px), 1100px); max-height: calc(100vh - 150px); width: auto; height: auto; border-radius: 4px; box-shadow: 0 14px 34px rgba(0,0,0,.5); -webkit-user-drag: none; }
+#album-pos { font-family: var(--display); font-size: 18px; letter-spacing: .04em; color: var(--cream); }
+.album-arrow {
+    flex: none;
+    width: clamp(44px, 6vw, 60px); height: clamp(44px, 6vw, 60px);
+    padding: 0 0 6px;
+    font-family: var(--display); font-size: 40px; line-height: 1;
+    background: var(--blue); color: var(--black);
+    border: 2px solid var(--black); border-radius: 50%;
+    cursor: pointer;
+    transition: transform .15s ease, background .15s ease;
+}
+.album-arrow:hover, .album-arrow:focus-visible { background: var(--cream); transform: scale(1.08); outline: none; }
+
+/* Numbers and the + / - signs use the body font (the display font draws them oddly). */
+#album-count, #album-pos, #zoom-val, #zoom-in, #zoom-out, .keys b.sym { font-family: var(--body); }
+.hud-btns .zoom button { font-weight: 700; }
+.keys b.sym { font-weight: 700; }
