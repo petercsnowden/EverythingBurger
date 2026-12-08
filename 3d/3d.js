@@ -1,0 +1,837 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+
+/* The room is drawn with ordinary real-time rendering. The path tracer is only loaded and run
+   when you press "Take photo", so walking around costs nothing extra and the page starts fast. */
+
+/* ------------------------------------------------------------------ config */
+const MODEL_URL = './models/room.glb';
+const EYE_HEIGHT = 1.6;          // metres above the model's lowest point (see floorY)
+const CHAIRS = [                 // nodes in the .glb that become rigid bodies (mass in kg)
+    { name: 'Chair',   mass: 10 },   // wicker armchair by the door
+    { name: 'chair_a', mass: 8 },    // desk chair with the blanket
+];
+const CEILING_Y = 2.39;        // underside of the ceiling in this model (metres)
+const WALK_SPEED = 1.8;          // m/s
+const RUN_MULT = 2.0;
+const LOOK_SPEED = 0.0024;       // radians per pixel (divided by the zoom, so aiming stays fine)
+const BASE_FOV = 70;
+const ZOOM_MAX = 4;
+
+/* Photo quality: output scale, how many samples to gather, and how deep the light paths go. */
+const QUALITIES = [
+    { name: 'low',    scale: 0.5,  samples: 40,  bounces: 4, transmissive: 6  },
+    { name: 'medium', scale: 0.75, samples: 96,  bounces: 6, transmissive: 8  },
+    { name: 'high',   scale: 1.0,  samples: 256, bounces: 8, transmissive: 10 },
+];
+
+/* Lighting. The room is lit by the ceiling fan's light fixture, by sunshine through the window
+   on the -x wall, and by a soft sky. Tweak these to taste. */
+const FAN_LIGHT = {
+    color: 0xffe3bd,
+    intensity: 300,          // luminance of the panel (the fixture is small, so this looks big)
+    size: 0.30,              // metres, square panel under the fan
+    glow: 4,                 // emissive strength of the visible bowl (kept modest: less noise in photos)
+};
+const SUN = {
+    color: 0xffc47a,         // warm late-afternoon gold
+    intensity: 14,
+    elevation: 17.25,           // degrees above the horizon. The blinds are tilted shut against a high sun, so a
+                             // low, late-afternoon sun is what slips through the slats (about 20 degrees or less). Swinging the azimuth makes the sun steeper as the blinds see it, so the
+                             // elevation is a little lower to keep that same slat angle.
+    azimuth: -10,            // degrees; 0 = straight in from the window (+x), negative swings toward -z, the collage wall
+    aimAt: [3.0, 0.65, -0.85], // the point in the room the sun points at (also centres the live-view shadow map)
+    distance: 30,
+};
+const SKY = { top: '#a9cfec', bottom: '#f6ddb0', intensity: 0.55 };
+const SHADOWS = true;            // sun shadows in the live view (the photo always has real shadows)
+
+/* ------------------------------------------------------------------ helpers */
+const $ = id => document.getElementById(id);
+const canvas = $('stage');
+const isTouch = matchMedia('(pointer: coarse)').matches;
+const params = new URLSearchParams(location.search);
+
+function fatal(msg) {
+    $('loader').classList.add('hidden');
+    $('fatal-text').textContent = msg;
+    $('fatal').classList.remove('hidden');
+}
+
+/* ------------------------------------------------------------------ renderer */
+let renderer;
+try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (e) {
+    fatal('This page needs WebGL2, and your browser could not start it.');
+    throw e;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = SHADOWS;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.05, 100);
+camera.rotation.order = 'YXZ';
+
+/* ------------------------------------------------------------------ lights */
+RectAreaLightUniformsLib.init();
+
+// The ceiling fan's light: a small downward-facing panel just under the fixture (positioned once the model loads).
+const fanLight = new THREE.RectAreaLight(FAN_LIGHT.color, FAN_LIGHT.intensity, FAN_LIGHT.size, FAN_LIGHT.size);
+fanLight.rotation.x = -Math.PI / 2;      // face down
+fanLight.position.set(3.0, CEILING_Y - 0.4, -0.39);
+scene.add(fanLight);
+
+// Sunshine coming in through the window.
+const sun = new THREE.DirectionalLight(SUN.color, SUN.intensity);
+{
+    const el = THREE.MathUtils.degToRad(SUN.elevation), az = THREE.MathUtils.degToRad(SUN.azimuth);
+    const travel = new THREE.Vector3(Math.cos(el) * Math.cos(az), -Math.sin(el), Math.cos(el) * Math.sin(az));  // direction the light moves
+    sun.target.position.set(...SUN.aimAt);
+    sun.position.copy(sun.target.position).addScaledVector(travel, -SUN.distance);
+    sun.castShadow = SHADOWS;
+    sun.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1024 : 2048);
+    const sc = sun.shadow.camera;
+    sc.left = -4.5; sc.right = 4.5; sc.top = 4.5; sc.bottom = -4.5;
+    sc.near = SUN.distance - 12; sc.far = SUN.distance + 12;
+    sc.updateProjectionMatrix();
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
+}
+scene.add(sun, sun.target);
+
+// Faint fill so the live view isn't pitch black where light only arrives by bounce. The path tracer
+// ignores hemisphere lights (it bounces real light instead), so photos are unaffected.
+const fill = new THREE.HemisphereLight(0xfff3df, 0x9a8a78, 0.35);
+scene.add(fill);
+
+/* ------------------------------------------------------------------ photo mode (path tracer, loaded on demand) */
+let qualityIndex = THREE.MathUtils.clamp(Number(params.get('q') ?? (isTouch ? 0 : 1)) || 0, 0, QUALITIES.length - 1);
+let tracer = null;
+let tracerPromise = null;
+let photosSupported = true;
+let sky = null;
+
+// Sky: a soft gradient that lights the room, the glass and the view out of the window.
+async function makeSky() {
+    let mod;
+    try { mod = await import('three-gpu-pathtracer/textures/GradientEquirectTexture.js'); }
+    catch { mod = await import('three-gpu-pathtracer'); }
+    sky = new mod.GradientEquirectTexture();
+    sky.topColor.set(SKY.top);
+    sky.bottomColor.set(SKY.bottom);
+    sky.update();
+    scene.environment = sky;
+    scene.environmentIntensity = SKY.intensity;
+    scene.background = sky;
+}
+
+function getTracer() {
+    if (!tracerPromise) {
+        tracerPromise = (async () => {
+            const PT = await import('three-gpu-pathtracer');
+            const t = new PT.WebGLPathTracer(renderer);
+            t.renderDelay = 0;                 // start accumulating at once
+            t.minSamples = 1;
+            t.fadeDuration = 0;
+            t.rasterizeScene = false;          // never draw the raster scene underneath: the live view stays frozen until the first sample lands
+            t.dynamicLowRes = false;
+            t.filterGlossyFactor = 0.4;
+            t.multipleImportanceSampling = true;
+            t.textureSize.set(1024, 1024);
+            return t;
+        })();
+        tracerPromise.then(t => { tracer = t; }, () => {});
+    }
+    return tracerPromise;
+}
+
+function applyQuality() {
+    $('quality').textContent = `Photo quality: ${QUALITIES[qualityIndex].name}`;
+}
+
+/* ------------------------------------------------------------------ load model */
+const draco = new DRACOLoader().setDecoderPath('./lib/draco/');
+const loader = new GLTFLoader().setDRACOLoader(draco);
+let mixer = null;
+let bounds = new THREE.Box3();
+let floorY = 0;
+
+loader.load(
+    MODEL_URL,
+    gltf => onLoaded(gltf).catch(e => { console.error(e); fatal('Something went wrong while setting up the room.'); }),
+    e => {
+        const pct = e.total ? e.loaded / e.total : 0;
+        $('bar-fill').style.width = `${Math.round(pct * 100)}%`;
+        $('loader-text').textContent = e.total ? `Loading room… ${Math.round(pct * 100)}%` : 'Loading room…';
+    },
+    err => { console.error(err); fatal('The room failed to load. Try refreshing the page.'); }
+);
+
+let phys = null;
+
+async function onLoaded(gltf) {
+    const root = gltf.scene;
+    scene.add(root);
+
+    root.traverse(o => {
+        if (!o.isMesh) return;
+        o.frustumCulled = true;
+        const m = o.material;
+        if (m && m.emissiveIntensity > 12) m.emissiveIntensity = 12;   // very hot bulbs cause fireflies when ray traced
+        const glass = !!(m && m.transmission > 0);
+        if (glass) {
+            // Glass: real refraction in the live view; thickness helps three's transmission pass.
+            m.thickness = m.thickness || 0.02;
+            m.envMapIntensity = 1;
+        }
+        o.castShadow = !glass;          // live-view sun shadows (glass bottles would cast solid ones)
+        o.receiveShadow = true;
+    });
+
+    root.updateMatrixWorld(true);
+    bounds = new THREE.Box3().setFromObject(root);
+    floorY = bounds.min.y;
+
+    // The ceiling fan's light: put the panel right under the fixture, and keep the visible bowl from blowing out.
+    const fan = root.getObjectByName('fan_body');
+    if (fan) {
+        const fb = new THREE.Box3().setFromObject(fan);
+        const c = fb.getCenter(new THREE.Vector3());
+        fanLight.position.set(c.x, fb.min.y - 0.03, c.z);
+        fan.traverse(o => { if (o.isMesh && o.material?.name === 'glow') { o.material = o.material.clone(); o.material.emissiveIntensity = FAN_LIGHT.glow; } });
+    } else {
+        console.warn('fan_body not found: using the default fan light position');
+    }
+
+    // Animations (fan blades, floating star) run in the live view. A photo freezes them at the moment you press the button.
+    if (gltf.animations?.length) {
+        mixer = new THREE.AnimationMixer(root);
+        gltf.animations.forEach(c => mixer.clipAction(c).play());
+    }
+
+    const chairNodes = CHAIRS.map(c => ({ node: root.getObjectByName(c.name), mass: c.mass })).filter(c => c.node);
+    const propNodes = findProps(root);
+    buildObstacles(root, new Set([...chairNodes, ...propNodes].map(c => c.node)));
+    console.log(`collision boxes: ${obstacles.length}, chairs: ${chairNodes.length}, props: ${propNodes.length}`);
+    placeStart();
+    try {
+        const { createPhysics } = await import('./physics.js');
+        phys = await createPhysics({
+            THREE, chairNodes, propNodes, obstacles, room: roomBox, floorTop: 0, ceilingY: CEILING_Y,
+            playerStart: { x: player.pos.x, z: player.pos.z },
+        });
+        if (chairNodes.length || propNodes.length) $('reset-chairs').classList.remove('hidden');
+    } catch (e) {
+        console.warn('Physics unavailable, falling back to simple collision:', e);
+    }
+
+    try { await makeSky(); }
+    catch (e) { console.warn('Sky texture unavailable (photos will be off):', e); photosSupported = false; scene.background = new THREE.Color('#bcd7e8'); }
+
+    window.__room = { obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum };
+    $('hud').classList.remove('hidden');
+    if (isTouch) { $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden'); }
+    applyQuality();
+    refreshAlbumCount();
+    if (!photosSupported) { $('photo-btn').disabled = true; $('photo-btn').textContent = 'Photos unavailable'; }
+    $('bar-fill').style.width = '100%';
+    $('loader').classList.add('hidden');
+    $('intro').classList.remove('hidden');
+    if (params.has('enter')) enter();
+    // Quietly fetch the path tracer's code while the visitor reads the intro, so the first photo starts sooner.
+    if (photosSupported && !params.has('nopreload')) setTimeout(() => { import('three-gpu-pathtracer').catch(() => {}); }, 2000);
+}
+
+/* ------------------------------------------------------------------ navigation */
+const player = { pos: new THREE.Vector3(), yaw: 0, pitch: 0 };
+const keys = new Set();
+let pointerLocked = false;
+let entered = false;
+let dragId = null;
+
+function placeStart() {
+    // Just inside the door, looking across the room at the dresser and the glass bottles.
+    player.pos.set(3.0, floorY + EYE_HEIGHT, 1.45);
+    player.yaw = 0.93;
+    player.pitch = -0.05;
+    const q = params.get('pos');
+    if (q) {
+        const [x, z, yaw, pitch] = q.split(',').map(Number);
+        player.pos.set(x, floorY + EYE_HEIGHT, z);
+        player.yaw = yaw || 0;
+        player.pitch = pitch || 0;
+    }
+}
+
+function enter() {
+    $('intro').classList.add('hidden');
+    entered = true;
+    if (!isTouch && !params.has('nolock')) {
+        try { canvas.requestPointerLock?.(); } catch { /* drag-to-look still works */ }
+    }
+}
+$('enter').addEventListener('click', enter);
+
+document.addEventListener('pointerlockchange', () => {
+    pointerLocked = document.pointerLockElement === canvas;
+    if (!pointerLocked && entered && !isTouch && photo.state === 'idle' && !albumOpen) $('intro').classList.remove('hidden'), entered = false;
+});
+
+addEventListener('keydown', e => {
+    if (albumOpen) { if (e.code === 'Escape') albumBack(); e.preventDefault(); return; }
+    if (e.code === 'KeyL' && !e.repeat && !$('hud').classList.contains('hidden') && photo.state === 'idle') { openAlbum(); return; }
+    if ((e.code === 'KeyP' || e.code === 'KeyR') && !e.repeat) { takePhoto(); return; }
+    if (photo.state !== 'idle') {
+        if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Backspace') exitPhoto();
+        e.preventDefault();
+        return;
+    }
+    if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.code === 'PageUp') { zoomBy(1.25); e.preventDefault(); return; }
+    if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.code === 'PageDown') { zoomBy(1 / 1.25); e.preventDefault(); return; }
+    if (e.code === 'Digit0' || e.code === 'Numpad0') { zoomTarget = 1; return; }
+    if (e.code === 'KeyE' && !e.repeat && phys && entered) {
+        camera.getWorldDirection(aim);
+        phys.grab(camera.position, aim);
+    }
+    keys.add(e.code);
+    if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+});
+addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyE') phys?.release(); });
+addEventListener('blur', () => { keys.clear(); phys?.release(); });
+const aim = new THREE.Vector3();
+
+canvas.addEventListener('mousemove', e => {
+    if (pointerLocked) look(e.movementX, e.movementY);
+});
+
+// Drag to look (mouse when not locked) / right-thumb look on touch.
+const touchState = { l: null, r: null };
+canvas.addEventListener('pointerdown', e => {
+    if (photo.state !== 'idle' || albumOpen) return;
+    if (pointerLocked && e.button === 0 && phys) { camera.getWorldDirection(aim); phys.shove(camera.position, aim); return; }
+    if (!entered && !isTouch) return;
+    if (e.pointerType === 'touch') {
+        const side = e.clientX < innerWidth / 2 ? 'l' : 'r';
+        if (touchState[side]) return;
+        touchState[side] = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, lx: e.clientX, ly: e.clientY };
+        placeStick(side, e.clientX, e.clientY);
+    } else if (!pointerLocked) {
+        dragId = e.pointerId;
+        canvas.classList.add('looking');
+    }
+    canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch') {
+        for (const side of ['l', 'r']) {
+            const t = touchState[side];
+            if (!t || t.id !== e.pointerId) continue;
+            if (side === 'r') { look((e.clientX - t.lx) * 1.4, (e.clientY - t.ly) * 1.4); t.lx = e.clientX; t.ly = e.clientY; }
+            t.dx = e.clientX - t.x; t.dy = e.clientY - t.y;
+            moveStick(side, t);
+        }
+    } else if (dragId === e.pointerId) {
+        look(e.movementX, e.movementY);
+    }
+});
+const endPointer = e => {
+    if (dragId === e.pointerId) { dragId = null; canvas.classList.remove('looking'); }
+    for (const side of ['l', 'r']) {
+        if (touchState[side]?.id === e.pointerId) { touchState[side] = null; resetStick(side); }
+    }
+};
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+
+function stickEl(side) { return $(side === 'l' ? 'stick-l' : 'stick-r'); }
+function placeStick(side, x, y) {
+    const el = stickEl(side);
+    el.style.left = `${x - 60}px`; el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.top = `${y - 60}px`;
+}
+function moveStick(side, t) {
+    const r = 44, d = Math.hypot(t.dx, t.dy) || 1, k = Math.min(1, r / d);
+    stickEl(side).firstElementChild.style.transform = `translate(${t.dx * k}px, ${t.dy * k}px)`;
+}
+function resetStick(side) {
+    const el = stickEl(side);
+    el.firstElementChild.style.transform = '';
+    el.style.top = ''; el.style.bottom = ''; el.style.left = ''; el.style.right = '';
+    if (side === 'l') el.style.left = 'max(28px, env(safe-area-inset-left))';
+    else el.style.right = 'max(28px, env(safe-area-inset-right))';
+    el.style.bottom = 'max(28px, env(safe-area-inset-bottom))';
+}
+
+function look(dx, dy) {
+    if (photo.state !== 'idle') return;
+    player.yaw -= dx * LOOK_SPEED / zoom;
+    player.pitch = THREE.MathUtils.clamp(player.pitch - dy * LOOK_SPEED / zoom, -1.45, 1.45);
+}
+
+/* ------------------------------------------------------------------ zoom */
+let zoom = 1, zoomTarget = 1;
+function zoomBy(k) { zoomTarget = THREE.MathUtils.clamp(zoomTarget * k, 1, ZOOM_MAX); }
+function updateZoom(dt) {
+    if (Math.abs(zoom - zoomTarget) < 0.0005) { if (zoom !== zoomTarget) { zoom = zoomTarget; applyZoom(); } return; }
+    zoom += (zoomTarget - zoom) * (1 - Math.exp(-14 * dt));
+    applyZoom();
+}
+function applyZoom() {
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(BASE_FOV) / 2) / zoom));
+    camera.updateProjectionMatrix();
+    const t = `${zoomTarget.toFixed(1)}\u00d7`;
+    if ($('zoom-val').textContent !== t) $('zoom-val').textContent = t;
+}
+$('zoom-in').addEventListener('click', e => { zoomBy(1.25); e.currentTarget.blur(); });
+$('zoom-out').addEventListener('click', e => { zoomBy(1 / 1.25); e.currentTarget.blur(); });
+canvas.addEventListener('wheel', e => {
+    if (photo.state !== 'idle' || albumOpen) return;
+    e.preventDefault();
+    zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12);
+}, { passive: false });
+
+/* ------------------------------------------------------------------ collision: stay inside the room shell */
+const PAD = 0.3;          // distance kept from the outer walls
+const BODY = 0.22;        // body radius around furniture
+const obstacles = [];     // floor-standing furniture footprints (XZ boxes)
+
+/* Bottles, cans and jars sitting on the dresser become small rigid bodies you can knock about or pick up. */
+const PROP_NAME = /^(can\d*|Glass\d*|Circle\d+|Warheads\d*|Bottle)/i;
+function findProps(root) {
+    const b = new THREE.Box3(), s = new THREE.Vector3(), out = [];
+    for (const c of root.children) {
+        if (!PROP_NAME.test(c.name)) continue;
+        b.setFromObject(c);
+        if (b.isEmpty()) continue;
+        b.getSize(s);
+        const onFurniture = b.min.y > 0.7 && b.min.y < 1.3;
+        const small = s.y < 0.35 && Math.max(s.x, s.z) < 0.3 && Math.min(s.x, s.z) > 0.03;
+        if (onFurniture && small) out.push({ node: c, mass: /^can/i.test(c.name) ? 0.35 : 0.45 });
+    }
+    return out;
+}
+
+// Furniture that has things standing on it is split into its parts, so the top surface sits at the right height.
+const SPLIT_FURNITURE = new Set(['Dresser']);
+
+let roomBox = null;
+function buildObstacles(root, exclude = new Set()) {
+    const b = new THREE.Box3(), size = new THREE.Vector3();
+    // The real room interior comes from the wall meshes (the full model also contains decorations outside).
+    const rb = new THREE.Box3();
+    for (const n of ['Roomwalls', 'Roomwalls001']) { const o = root.getObjectByName(n); if (o) rb.expandByObject(o); }
+    if (rb.isEmpty()) rb.copy(bounds);
+    roomBox = { minX: rb.min.x, maxX: rb.max.x, minZ: rb.min.z, maxZ: rb.max.z };
+    for (const child of root.children) {
+        if (exclude.has(child)) continue;
+        if (SPLIT_FURNITURE.has(child.name) && child.children.length) {
+            for (const part of child.children) {
+                b.setFromObject(part);
+                b.getSize(size);
+                if (b.isEmpty() || size.y < 0.05) continue;
+                obstacles.push({ minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, minY: b.min.y, maxY: b.max.y });
+            }
+            continue;
+        }
+        b.setFromObject(child);
+        b.getSize(size);
+        const shell = size.x > 2.5 && size.z > 2.5;             // walls / floor / trim
+        const wallHung = b.min.y > floorY + 1.0;               // posters, fan, shelves up high
+        const flat = size.y < 0.35;                            // rugs, papers
+        const tiny = size.x < 0.25 && size.z < 0.25;
+        if (shell || wallHung || flat || tiny) continue;
+        obstacles.push({ minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, minY: b.min.y, maxY: b.max.y });
+    }
+    // The closet alcove in the door-side corner isn't walkable space (found from a top-down view of this model).
+    obstacles.push({ minX: 3.33, maxX: roomBox.maxX + 1, minZ: 0.95, maxZ: roomBox.maxZ + 1, minY: 0, maxY: CEILING_Y });
+}
+
+function clampToRoom(p) {
+    p.x = THREE.MathUtils.clamp(p.x, roomBox.minX + PAD, roomBox.maxX - PAD);
+    p.z = THREE.MathUtils.clamp(p.z, roomBox.minZ + PAD, roomBox.maxZ - PAD);
+    // Push out of furniture along the axis of least penetration.
+    for (const o of obstacles) {
+        const l = p.x - (o.minX - BODY), r = (o.maxX + BODY) - p.x;
+        const t = p.z - (o.minZ - BODY), d = (o.maxZ + BODY) - p.z;
+        if (l <= 0 || r <= 0 || t <= 0 || d <= 0) continue;
+        const m = Math.min(l, r, t, d);
+        if (m === l) p.x = o.minX - BODY; else if (m === r) p.x = o.maxX + BODY;
+        else if (m === t) p.z = o.minZ - BODY; else p.z = o.maxZ + BODY;
+    }
+}
+
+/* ------------------------------------------------------------------ photo mode */
+// idle -> preparing -> developing -> done -> idle
+const photo = { state: 'idle', blobPromise: null, q: null, batch: 1, lastNow: 0, startedAt: 0, stop: false, introWasOpen: false, firstBuild: true };
+const nextFrames = n => new Promise(r => { const f = () => (--n <= 0 ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+const setPhotoText = t => { const el = $('photo-text'); if (el.textContent !== t) el.textContent = t; };
+
+$('photo-btn').addEventListener('click', e => { takePhoto(); e.currentTarget.blur(); });
+$('photo-back').addEventListener('click', e => { exitPhoto(); e.currentTarget.blur(); });
+$('photo-finish').addEventListener('click', e => { photo.stop = true; e.currentTarget.blur(); });
+$('photo-save').addEventListener('click', e => { savePhoto(); e.currentTarget.blur(); });
+$('photo-album').addEventListener('click', e => { exitPhoto(); openAlbum(); e.currentTarget.blur(); });
+$('album-btn').addEventListener('click', e => { openAlbum(); e.currentTarget.blur(); });
+$('album-close').addEventListener('click', e => { closeAlbum(); e.currentTarget.blur(); });
+$('album-viewclose').addEventListener('click', e => { albumBack(); e.currentTarget.blur(); });
+$('album-dl').addEventListener('click', e => { if (albumCurrent) downloadBlob(albumCurrent.blob, albumCurrent.id); e.currentTarget.blur(); });
+$('album-del').addEventListener('click', async e => { e.currentTarget.blur(); if (!albumCurrent) return; await albumDelete(albumCurrent.id); albumBack(); renderAlbum(); });
+$('reset-chairs').addEventListener('click', e => { phys?.resetChairs(); e.currentTarget.blur(); });
+$('quality').addEventListener('click', e => {
+    qualityIndex = (qualityIndex + 1) % QUALITIES.length;
+    applyQuality(); e.currentTarget.blur();
+});
+
+async function takePhoto() {
+    if (photo.state !== 'idle' || albumOpen || !photosSupported || $('hud').classList.contains('hidden')) return;
+    photo.state = 'preparing';
+    photo.stop = false;
+    photo.batch = 1;
+    photo.q = QUALITIES[qualityIndex];
+    phys?.release();
+    keys.clear();
+    touchState.l = touchState.r = null; resetStick('l'); resetStick('r');
+    if (document.pointerLockElement) document.exitPointerLock();
+    photo.introWasOpen = !$('intro').classList.contains('hidden');
+    document.body.classList.add('photo-on');
+    $('photo-ui').classList.remove('hidden', 'done');
+    $('photo-card').classList.add('hidden');
+    $('photo-save').classList.add('hidden');
+    $('photo-album').classList.add('hidden');
+    $('photo-finish').classList.add('hidden');
+    $('photo-back').textContent = 'Cancel';
+    $('photo-fill').style.width = '0%';
+    setPhotoText(photo.firstBuild ? 'Setting up the camera… (a few seconds, first photo only)' : 'Setting up the camera…');
+    await nextFrames(2);                                    // let the message paint before the heavy work
+    if (photo.state !== 'preparing') return;                // cancelled
+
+    try {
+        const t = await getTracer();
+        if (photo.state !== 'preparing') return;
+        const q = photo.q;
+        t.bounces = q.bounces;
+        t.transmissiveBounces = q.transmissive;
+        t.renderScale = q.scale * Math.min(1, 1.5 / renderer.getPixelRatio());
+        // Tiles keep each GPU call short (about 0.35 megapixels) so the page stays responsive.
+        const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+        const px = size.x * size.y * t.renderScale * t.renderScale;
+        const n = THREE.MathUtils.clamp(Math.round(Math.sqrt(px / 350000)), 1, 4);
+        t.tiles.set(n, n);
+        t.pausePathTracing = false;
+
+        // Freeze the room exactly as it is right now and hand it to the path tracer.
+        camera.position.copy(player.pos);
+        camera.rotation.set(player.pitch, player.yaw, 0);
+        camera.updateMatrixWorld(true);
+        scene.updateMatrixWorld(true);
+        const t0 = performance.now();
+        t.setScene(scene, camera);                          // first photo builds the BVH (blocks for a few seconds); later ones just refit it
+        console.log(`photo: scene ${photo.firstBuild ? 'built' : 'refreshed'} in ${Math.round(performance.now() - t0)} ms`);
+        photo.firstBuild = false;
+    } catch (e) {
+        console.error(e);
+        photosSupported = false;
+        $('photo-btn').disabled = true; $('photo-btn').textContent = 'Photos unavailable';
+        setPhotoText('Ray tracing isn’t available on this device.');
+        $('photo-back').textContent = 'Back to room';
+        photo.state = 'failed';
+        return;
+    }
+    if (photo.state !== 'preparing') return;
+    photo.startedAt = performance.now();
+    photo.lastNow = photo.startedAt;
+    photo.state = 'developing';
+    $('photo-finish').classList.remove('hidden');
+}
+
+function developStep(now) {
+    const t = tracer;
+    if (!t) return;
+    const target = photo.q.samples;
+    const frameMs = now - photo.lastNow;
+    photo.lastNow = now;
+
+    if (t.isCompiling) { setPhotoText('Compiling the ray tracer… (first photo only)'); photo.startedAt = now; return; }
+
+    // Use the GPU's headroom: do more tiles per frame while frames are short, fewer when they stretch.
+    if (frameMs < 20) photo.batch = Math.min(photo.batch + 1, 24);
+    else if (frameMs > 45) photo.batch = Math.max(1, Math.floor(photo.batch * 0.7));
+
+    for (let i = 0; i < photo.batch; i++) {
+        t.renderSample();
+        if (t.samples >= target || (photo.stop && t.samples >= 1)) break;
+    }
+
+    const done = t.samples >= target || (photo.stop && t.samples >= 1);
+    const n = Math.floor(t.samples);
+    $('photo-fill').style.width = `${Math.min(100, (t.samples / target) * 100)}%`;
+    const secs = (now - photo.startedAt) / 1000;
+    const left = t.samples > 1 && secs > 1 ? Math.ceil((target - t.samples) / (t.samples / secs)) : null;
+    setPhotoText(n < 1 ? 'Developing photo…' : `Developing photo… ${n} / ${target}${left != null ? ` · about ${left}s left` : ''}`);
+    if (done) finishPhoto();
+}
+
+function finishPhoto() {
+    const t = tracer;
+    t.pausePathTracing = true;
+    t.renderSample();                                       // redraw the final accumulation without adding to it
+    const view = $('photo-view');
+    view.width = canvas.width; view.height = canvas.height;
+    view.getContext('2d').drawImage(canvas, 0, 0);          // must happen in this same task, right after the draw
+    photo.state = 'done';
+    $('photo-ui').classList.add('done');
+    $('photo-card').classList.remove('hidden');
+    $('photo-finish').classList.add('hidden');
+    $('photo-save').classList.remove('hidden');
+    $('photo-album').classList.remove('hidden');
+    $('photo-back').textContent = 'Back to room';
+    const finalSamples = Math.floor(t.samples);
+    photo.blobPromise = framedBlob();
+    photo.blobPromise.then(async blob => {
+        if (!blob) return;
+        await albumAdd(blob);
+        refreshAlbumCount();
+        if (photo.state === 'done') setPhotoText(`Done · ${finalSamples} samples · saved to your album`);
+    });
+    const v = $('photo-view'); v.style.animation = 'none'; void v.offsetWidth; v.style.animation = '';   // replay the develop effect
+    const card = $('photo-card'); card.style.animation = 'none'; void card.offsetWidth; card.style.animation = '';
+    setPhotoText(`Done · ${Math.floor(t.samples)} samples`);
+    console.log(`photo: ${Math.floor(t.samples)} samples in ${((performance.now() - photo.startedAt) / 1000).toFixed(1)} s`);
+}
+
+// The saved picture is the whole polaroid: the photo inside a cream frame with the wide chin.
+async function framedBlob() {
+    const src = $('photo-view');
+    const W = src.width, H = src.height;
+    const side = Math.round(W * 0.045), chin = Math.round(W * 0.15);
+    const out = document.createElement('canvas');
+    out.width = W + side * 2; out.height = H + side + chin;
+    const c = out.getContext('2d');
+    const g = c.createLinearGradient(0, 0, out.width, out.height);
+    g.addColorStop(0, '#fffefa'); g.addColorStop(1, '#f3eee0');
+    c.fillStyle = g; c.fillRect(0, 0, out.width, out.height);
+    c.drawImage(src, side, side);
+    c.strokeStyle = 'rgba(0,0,0,.25)'; c.lineWidth = 2; c.strokeRect(side - 1, side - 1, W + 2, H + 2);
+    return new Promise(res => out.toBlob(res, 'image/png'));
+}
+
+function downloadBlob(blob, id = Date.now()) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `room-polaroid-${new Date(id).toISOString().replace(/[:.]/g, '-').slice(0, 19)}.png`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function savePhoto() {
+    const blob = await photo.blobPromise;
+    if (blob) downloadBlob(blob);
+}
+
+function exitPhoto() {
+    if (photo.state === 'idle') return;
+    if (tracer) tracer.pausePathTracing = true;
+    photo.state = 'idle';
+    document.body.classList.remove('photo-on');
+    $('photo-ui').classList.add('hidden');
+    $('photo-ui').classList.remove('done');
+    if (photo.introWasOpen) $('intro').classList.remove('hidden');
+    clock.getDelta();                                       // don't count the photo's time as one giant step
+    if (entered && !isTouch && !params.has('nolock')) {
+        try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag-to-look still works */ }
+    }
+}
+
+/* ------------------------------------------------------------------ photo album (kept in this browser) */
+// Photos are stored in IndexedDB. If the browser blocks it (private windows, for example), the album
+// still works for the rest of the visit, held in memory.
+const album = { mem: [], dbp: null };
+let albumOpen = false, albumUrls = [], albumCurrent = null, albumIntroWasOpen = false;
+
+function albumDB() {
+    if (!album.dbp) album.dbp = new Promise((res, rej) => {
+        try {
+            const r = indexedDB.open('everything-burger-room', 1);
+            r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' });
+            r.onsuccess = () => res(r.result);
+            r.onerror = () => rej(r.error);
+        } catch (e) { rej(e); }
+    });
+    return album.dbp;
+}
+async function albumTx(mode, fn) {
+    try {
+        const db = await albumDB();
+        return await new Promise((res, rej) => {
+            const t = db.transaction('photos', mode);
+            const req = fn(t.objectStore('photos'));
+            t.oncomplete = () => res(req?.result ?? true);
+            t.onerror = t.onabort = () => rej(t.error);
+        });
+    } catch { return undefined; }
+}
+async function albumAdd(blob) {
+    const rec = { id: Date.now(), blob };
+    if (!(await albumTx('readwrite', s => s.put(rec)))) album.mem.push(rec);
+}
+async function albumList() {
+    const rows = await albumTx('readonly', s => s.getAll());
+    const list = Array.isArray(rows) ? rows : album.mem;
+    return [...list].sort((a, b) => b.id - a.id);
+}
+async function albumDelete(id) {
+    album.mem = album.mem.filter(r => r.id !== id);
+    await albumTx('readwrite', s => s.delete(id));
+}
+async function refreshAlbumCount() {
+    const n = (await albumList()).length;
+    $('album-count').textContent = n ? ` (${n})` : '';
+}
+
+async function openAlbum() {
+    if (albumOpen || photo.state !== 'idle' || $('hud').classList.contains('hidden')) return;
+    albumOpen = true;
+    phys?.release();
+    keys.clear();
+    touchState.l = touchState.r = null; resetStick('l'); resetStick('r');
+    if (document.pointerLockElement) document.exitPointerLock();
+    albumIntroWasOpen = !$('intro').classList.contains('hidden');
+    document.body.classList.add('album-on');
+    $('album-view').classList.add('hidden');
+    $('album-ui').classList.remove('hidden');
+    $('album-ui').scrollTop = 0;
+    await renderAlbum();
+}
+
+async function renderAlbum() {
+    albumUrls.forEach(u => URL.revokeObjectURL(u));
+    albumUrls = [];
+    const list = await albumList();
+    const grid = $('album-grid');
+    grid.textContent = '';
+    $('album-empty').classList.toggle('hidden', list.length > 0);
+    list.forEach((rec, i) => {
+        const url = URL.createObjectURL(rec.blob);
+        albumUrls.push(url);
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'album-thumb';
+        b.style.setProperty('--tilt', `${(((i * 37) % 7) - 3) * 0.6}deg`);
+        const img = new Image();
+        img.src = url;
+        img.alt = `Photo taken ${new Date(rec.id).toLocaleString()}`;
+        b.append(img);
+        b.addEventListener('click', () => { albumCurrent = rec; $('album-img').src = url; $('album-view').classList.remove('hidden'); });
+        grid.append(b);
+    });
+    $('album-count').textContent = list.length ? ` (${list.length})` : '';
+}
+
+function albumBack() {            // Esc / "Back to album": close the big picture first, then the album itself
+    if (!$('album-view').classList.contains('hidden')) { $('album-view').classList.add('hidden'); albumCurrent = null; return; }
+    closeAlbum();
+}
+function closeAlbum() {
+    if (!albumOpen) return;
+    albumOpen = false;
+    albumCurrent = null;
+    document.body.classList.remove('album-on');
+    $('album-ui').classList.add('hidden');
+    $('album-view').classList.add('hidden');
+    albumUrls.forEach(u => URL.revokeObjectURL(u));
+    albumUrls = [];
+    if (albumIntroWasOpen) $('intro').classList.remove('hidden');
+    clock.getDelta();
+    if (entered && !isTouch && !params.has('nolock')) {
+        try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag-to-look still works */ }
+    }
+}
+
+/* ------------------------------------------------------------------ resize */
+function resize() {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight, false);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    if (photo.state === 'developing' && tracer) tracer.updateCamera();     // restart the photo at the new size
+}
+addEventListener('resize', resize);
+
+/* ------------------------------------------------------------------ main loop */
+const clock = new THREE.Clock();
+const fwd = new THREE.Vector3(), right = new THREE.Vector3();
+const tmp = new THREE.Vector2();
+
+function step(dt) {
+    if (photo.state !== 'idle') return;
+    let f = 0, s = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) s += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) s -= 1;
+    if (touchState.l) {
+        const r = 44;
+        f -= THREE.MathUtils.clamp(touchState.l.dy / r, -1, 1);
+        s += THREE.MathUtils.clamp(touchState.l.dx / r, -1, 1);
+    }
+    if (entered || isTouch) {
+        if (f || s) {
+            tmp.set(s, f); if (tmp.length() > 1) tmp.normalize();
+            const speed = WALK_SPEED * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_MULT : 1);
+            fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+            right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+            const dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
+            const dz = (fwd.z * tmp.y + right.z * tmp.x) * speed * dt;
+            if (phys) {
+                const p = phys.movePlayer(dx, dz, dt);
+                player.pos.x = p.x; player.pos.z = p.z;
+            } else {
+                player.pos.x += dx; player.pos.z += dz;
+                clampToRoom(player.pos);
+            }
+        }
+    }
+}
+
+function frame() {
+    requestAnimationFrame(frame);
+    const now = performance.now();
+
+    if (photo.state !== 'idle') {                // a photo is being taken or shown: the live view stays frozen
+        if (photo.state === 'developing') developStep(now);
+        return;
+    }
+    if (albumOpen) return;                       // the album is open: the room waits
+
+    const dt = Math.min(clock.getDelta(), 0.1);
+    step(dt);
+    updateZoom(dt);
+
+    camera.position.copy(player.pos);
+    camera.rotation.set(player.pitch, player.yaw, 0);
+    camera.updateMatrixWorld();
+    camera.getWorldDirection(aim);
+
+    if (phys) {
+        phys.step(dt, camera.position, aim);
+        updatePrompt();
+    }
+    if (mixer) mixer.update(dt);
+    renderer.render(scene, camera);
+}
+
+const promptEl = $('prompt');
+let promptShown = false;
+function updatePrompt() {
+    let show = false;
+    if (entered && !phys.grabbed) show = !!phys.pickChair(camera.position, aim);
+    else if (entered && phys.grabbed) show = false;
+    if (show !== promptShown) { promptShown = show; promptEl.classList.toggle('hidden', !show); }
+}
+frame();
