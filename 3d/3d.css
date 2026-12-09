@@ -17,7 +17,7 @@
     --black: #000;
     --display: "Damsterdam", cursive;
     --body: "Averia Serif Libre", Georgia, serif;
-}
+} 
 
 *, *::before, *::after { box-sizing: border-box; }
 

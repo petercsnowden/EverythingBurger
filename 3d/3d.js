@@ -22,7 +22,7 @@ const MUSEUM = {
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
     door: { x: -56, z: 7.08, y: 5.69, range: 1.6 },   // the "My bedroom" door: walk up to it and look at it to leave
     fallLimit: 12,             // fall this far below the start and you are put back at the door
-};
+}; 
 const ROOM_DOOR = { x: 2.72, z: 2.0, range: 1.5 };   // the bedroom door (centre of its frame in the +z wall)
 const EYE_ABOVE_FEET = 1.41;     // eye height over the floor in the museum (the bedroom uses EYE_HEIGHT)
 const MODEL_URL = IS_MUSEUM ? MUSEUM.model : './models/room.glb';
