@@ -19,13 +19,12 @@ const KNEEL_DROP = 0.65;         // metres the eyes drop while Shift is held (1.
 const KNEEL_SPEED = 0.55;        // walking speed multiplier while kneeling
 const LOOK_SPEED = 0.0024;       // radians per pixel (divided by the zoom, so aiming stays fine)
 const BASE_FOV = 70;
-const ZOOM_MAX = 4;              // the most you can zoom in (4 = 4x). Raise this number to zoom in further.
+const ZOOM_MAX = 8;              // the most you can zoom in (4 = 4x). Raise this number to zoom in further.
 
 /* Photo quality: output scale, how many samples to gather, and how deep the light paths go. */
 const QUALITIES = [
     { name: 'low',    scale: 0.5,  samples: 40,  bounces: 4, transmissive: 6  },
-    { name: 'medium', scale: 0.75, samples: 96,  bounces: 6, transmissive: 8  },
-    { name: 'high',   scale: 1.0,  samples: 256, bounces: 8, transmissive: 10 },
+    { name: 'high',   scale: 1.0,  samples: 100, bounces: 8, transmissive: 10 },
 ];
 
 /* Lighting. The room is lit by the ceiling fan's light fixture, by sunshine through the window
