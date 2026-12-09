@@ -20,9 +20,9 @@ const MUSEUM = {
     blocks: /^block[1-6]$/i,   // the six stacked blocks that get physics
     blockMass: 30,             // kg each
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
-    door: { x: -56, z: 7.08, y: 5.69, range: 1.6 },   // the "My bedroom" door: walk up to it and look at it to leave
+    door: { x: -56, z: 7.08, y: 5.69, range: 2.6 },   // the "My bedroom" door: walk up to it (within this many metres) and look at it to go back
     fallLimit: 12,             // fall this far below the start and you are put back at the door
-}; 
+};
 const ROOM_DOOR = { x: 2.72, z: 2.0, range: 1.5 };   // the bedroom door (centre of its frame in the +z wall)
 const EYE_ABOVE_FEET = 1.41;     // eye height over the floor in the museum (the bedroom uses EYE_HEIGHT)
 const MODEL_URL = IS_MUSEUM ? MUSEUM.model : './models/room.glb';
@@ -42,8 +42,7 @@ const ZOOM_MAX = 4;              // the most you can zoom in (4 = 4x). Raise thi
 /* Photo quality: output scale, how many samples to gather, and how deep the light paths go. */
 const QUALITIES = [
     { name: 'low',    scale: 0.5,  samples: 40,  bounces: 4, transmissive: 6  },
-    { name: 'medium', scale: 0.75, samples: 96,  bounces: 6, transmissive: 8  },
-    { name: 'high',   scale: 1.0,  samples: 256, bounces: 8, transmissive: 10 },
+    { name: 'high',   scale: 1.0,  samples: 100, bounces: 8, transmissive: 10 },
 ];
 
 /* Lighting. The room is lit by the ceiling fan's light fixture, by sunshine through the window
@@ -69,20 +68,36 @@ const SUN = {
    the bed). It is baked into every photo. threshold = how bright something must be to glow (0-1, lower = more
    glows), strength = how strong the glow is (0 turns it off). */
 const HALATION = { threshold: 0.78, strength: 0.75 };
-/* Depth of field (photos only). Each setting is the opening of the lens in millimetres: bigger opening = shallower
-   focus = softer background. The photo focuses on whatever the crosshair points at when you press the button.
-   (Cycle the settings with the Blur button, or add ?blur=0..3 to the page address.) */
-const APERTURES = [
-    { name: 'off',    lens: 0   },
-    { name: 'soft',   lens: 50  },
-    { name: 'medium', lens: 120 },
-    { name: 'strong', lens: 250 },
-];
+/* Aperture (photos only). The lens opening: a smaller f-number = wider opening = shallower focus = softer background.
+   The slider in the camera panel (C) glides smoothly from F_WIDE to F_NARROW, and its last stretch is pin-sharp
+   (no blur). The photo focuses on whatever the crosshair points at when you press the button (or the distance you set
+   with the focus buttons). Add ?blur=0..1 to the page address to start at a position (1+ = pin-sharp). */
+const LENS_AT_F1 = 336;                       // lens opening (mm) at f/1 -> f/2.8 is 120 mm
+const F_WIDE = 1.4, F_NARROW = 22;
+const APERTURE_MAX = 1.1;                     // slider range: 0 ... 1 is F_WIDE ... F_NARROW, above 1 is pin-sharp
+const fNumber = t => F_WIDE * Math.pow(F_NARROW / F_WIDE, Math.min(t, 1));
+const apertureName = t => t > 1 ? 'pin-sharp' : `f/${fNumber(t).toFixed(fNumber(t) < 10 ? 1 : 0)}`;
+const apertureLens = t => t > 1 ? 0 : LENS_AT_F1 / fNumber(t);
+const DEFAULT_APERTURE = Math.log(2.8 / F_WIDE) / Math.log(F_NARROW / F_WIDE);     // f/2.8 (the old "medium")
+/* ISO: brightness of PHOTOS (400 = normal; the live view is not affected) and the film grain baked into them
+   (GRAIN_PER_STOP brightness levels of grain for every doubling above 400). The slider glides from ISO 100 to 6400. */
+const ISO_MIN = 100, ISO_MAX = 6400, ISO_BASE = 400;
+const ISO_STOPS = Math.log2(ISO_MAX / ISO_MIN);               // slider range, in doublings above ISO_MIN
+const DEFAULT_ISO = Math.log2(ISO_BASE / ISO_MIN);
+const isoValue = st => ISO_MIN * Math.pow(2, st);
+const GRAIN_PER_STOP = 7;
 const BOKEH = { blades: 0, rotation: 0 };   // blades: 0 = round bokeh; 5-8 = polygon-shaped bokeh like a real aperture
-const DOF_SAMPLE_BOOST = 1.3;               // blur makes the picture noisier, so gather a few more samples when it's on
+const DOF_SAMPLE_BOOST = 1.3;
+// How blurry things look depends on how far away you focus: the same lens blurs far less when focused 20 m away
+// than 2 m away. In the bedroom that's fine, but in the big museum it would make the blur vanish, so there the lens
+// opening grows with the focus distance (relative to DOF_REF_DISTANCE) to keep the same look at any distance.
+// (Add ?dofscale=1 to the page address to try this in the bedroom too.)
+const DOF_REF_DISTANCE = 2;
+const DOF_SCALES_WITH_DISTANCE = IS_MUSEUM || new URLSearchParams(location.search).has('dofscale');               // blur makes the picture noisier, so gather a few more samples when it's on
 
-/* Denoiser for photos (see denoise.js). strength: 0.5 gentle ... 2 heavy. keepGrain: how much of the original
-   grain stays in, so the picture doesn't look plastic. Add ?denoise=0 to the page address to switch it off. */
+/* Denoiser for photos (see denoise.js). It runs on every photo. strength: 0.5 gentle ... 2 heavy. keepGrain: how much
+   of the original grain stays in, so the picture doesn't look plastic. (Add ?denoise=0 to the page address to switch
+   it off for testing.) */
 const DENOISE = { strength: 1.2, keepGrain: 0.1 };
 const SKY = { top: '#a9cfec', bottom: '#f6ddb0', intensity: 0.55 };
 const SHADOWS = true;            // sun shadows in the live view (the photo always has real shadows)
@@ -92,6 +107,25 @@ const $ = id => document.getElementById(id);
 const canvas = $('stage');
 const isTouch = matchMedia('(pointer: coarse)').matches;
 const params = new URLSearchParams(location.search);
+
+// The blur / denoise / focus controls are created here if a page's HTML doesn't have them yet, so an older
+// museum.html (or any other page using this script) still gets them.
+(function ensureHudControls() {
+    const row = document.querySelector('#hud .hud-btns');
+    if (!row) return;
+    const mk = (tag, id, text) => { const e = document.createElement(tag); e.id = id; if (tag === 'button') e.type = 'button'; if (text) e.textContent = text; return e; };
+    let ref = $('quality');
+    const put = el => { if (ref) ref.after(el); else row.append(el); ref = el; };
+    if (!$('aperture')) put(mk('button', 'aperture', 'Camera'));
+    if (!$('focus-group')) {
+        const g = mk('div', 'focus-group');
+        g.className = 'zoom focus hidden';
+        g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Photo focus distance');
+        g.append(mk('button', 'focus-near', 'Near'), mk('button', 'focus-val', 'Focus: auto'), mk('button', 'focus-far', 'Far'));
+        const pb = $('photo-btn');
+        if (pb) pb.before(g); else row.append(g);
+    }
+})();
 
 function fatal(msg) {
     $('loader').classList.add('hidden');
@@ -173,7 +207,9 @@ scene.add(fill);
 
 /* ------------------------------------------------------------------ photo mode (path tracer, loaded on demand) */
 let qualityIndex = THREE.MathUtils.clamp(Number(params.get('q') ?? (isTouch ? 0 : 1)) || 0, 0, QUALITIES.length - 1);
-let apertureIndex = THREE.MathUtils.clamp(Number(params.get('blur') ?? 2), 0, APERTURES.length - 1) | 0;
+let apertureT = THREE.MathUtils.clamp(Number(params.get('blur') ?? DEFAULT_APERTURE), 0, APERTURE_MAX);
+let isoStops = DEFAULT_ISO;
+const blurOn = () => apertureLens(apertureT) > 0;
 let denoiseOn = params.get('denoise') !== '0';
 let PT = null;                 // the path tracer module, once loaded
 let tracer = null;
@@ -248,47 +284,72 @@ function softenSun(on) {
 function focusDistanceAtCrosshair() {
     const dir = new THREE.Vector3();
     camera.getWorldDirection(dir);
-    const rc = new THREE.Raycaster(camera.position.clone(), dir, 0.05, 60);
+    const rc = new THREE.Raycaster(camera.position.clone(), dir, 0.05, FOCUS.reach);
     for (const h of rc.intersectObjects(scene.children, true)) {
         if (h.object.isMesh && h.object.visible) return h.distance;
     }
-    return 6;                                              // nothing hit (looking out of the window): focus a little way off
+    return FOCUS.fallback;                                 // nothing hit (looking out of the window, or across the open museum): focus some way off
 }
 
 /* ---- the player's focus control ----
    Auto (the default): a photo focuses on whatever the crosshair points at.
    Manual: [ and ] (or the Near / Far buttons) set the distance yourself; G or the label goes back to auto.
    While you adjust it, surfaces at the focus distance glow a faint cyan so you can see what will be sharp. */
-const FOCUS = { min: 0.3, max: 12, step: 1.08 };
+const FOCUS = { min: 0.3, max: IS_MUSEUM ? 150 : 12, step: 1.08, reach: IS_MUSEUM ? 300 : 60, fallback: IS_MUSEUM ? 60 : 6 };   // metres: how far you can set it, how far the crosshair looks, and the distance used when it hits nothing
 let focusManual = null;                       // metres, or null = auto
-const focusUniforms = { uFocus: { value: 2 }, uFocusAmt: { value: 0 } };
+let focusTarget = null;                       // where the focus is gliding to (metres)
+let focusHold = 0;                            // -1 / 0 / +1: a Near / Far button or [ ] key is being held
+const FOCUS_GLIDE = 14;                       // how quickly the focus catches up with where you asked (bigger = snappier)
+const FOCUS_HOLD_RATE = 2.4;                  // holding Near / Far changes the distance by this factor every second
+const focusUniforms = { uFocus: { value: 2 }, uFocusAmt: { value: 0 }, uFocusBoil: { value: 0 } };
+let focusAidClock = 0;
 let focusAidTime = 0;                         // seconds the glow stays up after the last adjustment
 
+let focusPanelSync = null;                    // set by the camera panel so its focus slider follows the buttons
 function updateFocusLabel() {
+    focusPanelSync?.();
     const el = $('focus-val');
     if (!el) return;
     const t = focusManual == null ? 'Focus: auto' : `Focus: ${focusManual.toFixed(1)} m`;
     if (el.textContent !== t) el.textContent = t;
 }
 function nudgeFocus(k) {
-    if (apertureIndex === 0) return;
-    if (focusManual == null) focusManual = focusDistanceAtCrosshair();          // start from what's in the crosshair
-    focusManual = THREE.MathUtils.clamp(focusManual * k, FOCUS.min, FOCUS.max);
-    focusUniforms.uFocus.value = focusManual;
-    focusAidTime = 1.8;
-    updateFocusLabel();
+    if (!blurOn()) return;
+    if (focusManual == null) focusManual = focusTarget = THREE.MathUtils.clamp(focusDistanceAtCrosshair(), FOCUS.min, FOCUS.max);   // start from what's in the crosshair
+    if (focusUniforms.uFocus.value !== focusManual) focusUniforms.uFocus.value = focusManual;
+    focusTarget = THREE.MathUtils.clamp((focusTarget ?? focusManual) * k, FOCUS.min, FOCUS.max);
+    focusAidTime = 1.8;                                                           // (the distance itself glides there in updateFocusAid)
+}
+// Hold Near / Far (or [ / ]) and the focus slides smoothly; a quick tap still moves it one small step.
+let focusHoldSince = 0;
+function focusHoldStart(dir) { if (!blurOn() || focusHold === dir) return; focusHold = dir; focusHoldSince = performance.now(); if (focusManual == null) nudgeFocus(1); }
+function focusHoldEnd(dir, tapStep) {
+    if (focusHold !== dir) return;
+    focusHold = 0;
+    if (performance.now() - focusHoldSince < 140) nudgeFocus(dir > 0 ? tapStep : 1 / tapStep);
 }
 function toggleFocusAuto() {
-    if (apertureIndex === 0) return;
-    if (focusManual == null) { focusManual = THREE.MathUtils.clamp(focusDistanceAtCrosshair(), FOCUS.min, FOCUS.max); focusUniforms.uFocus.value = focusManual; focusAidTime = 1.8; }
-    else { focusManual = null; focusAidTime = 0; }
+    if (!blurOn()) return;
+    if (focusManual == null) { focusManual = focusTarget = THREE.MathUtils.clamp(focusDistanceAtCrosshair(), FOCUS.min, FOCUS.max); focusUniforms.uFocus.value = focusManual; focusAidTime = 1.8; }
+    else { focusManual = focusTarget = null; focusHold = 0; focusAidTime = 0; }
     updateFocusLabel();
 }
 function updateFocusAid(dt) {
+    if (focusManual != null && focusTarget != null) {
+        if (focusHold) { focusTarget = THREE.MathUtils.clamp(focusTarget * Math.pow(FOCUS_HOLD_RATE, focusHold * dt), FOCUS.min, FOCUS.max); focusAidTime = 1.8; }
+        if (Math.abs(Math.log(focusTarget / focusManual)) > 1e-4) {              // glide (in log space, so near and far feel the same)
+            focusManual = focusManual * Math.pow(focusTarget / focusManual, 1 - Math.exp(-FOCUS_GLIDE * dt));
+            focusUniforms.uFocus.value = focusManual;
+        }
+        updateFocusLabel();
+    }
     focusAidTime = Math.max(0, focusAidTime - dt);
-    focusUniforms.uFocusAmt.value = Math.min(1, focusAidTime / 0.5);            // fades out over the last half second
+    focusUniforms.uFocusAmt.value = focusAidTime > 0 ? 1 : 0;                   // the line is either there or it isn't (no fading gradient)
+    focusAidClock += dt;
+    focusUniforms.uFocusBoil.value = Math.floor(focusAidClock * 6) * 1.7;       // the wobble re-rolls about 6 times a second, like a hand-drawn line
 }
-// Adds the glow to every standard material (the path tracer ignores this: it only affects the live view).
+// Draws the focus line on every standard material: an orange contour wherever a surface is at the focus distance.
+// (The path tracer ignores this: it only affects the live view.)
 function installFocusAid(root) {
     root.traverse(o => {
         if (!o.isMesh) return;
@@ -300,13 +361,21 @@ function installFocusAid(root) {
                 prev?.call(m, shader, r);
                 shader.uniforms.uFocus = focusUniforms.uFocus;
                 shader.uniforms.uFocusAmt = focusUniforms.uFocusAmt;
+                shader.uniforms.uFocusBoil = focusUniforms.uFocusBoil;
                 shader.fragmentShader = shader.fragmentShader
-                    .replace('#include <common>', '#include <common>\nuniform float uFocus;\nuniform float uFocusAmt;')
+                    .replace('#include <common>', '#include <common>\nuniform float uFocus;\nuniform float uFocusAmt;\nuniform float uFocusBoil;')
                     .replace('#include <dithering_fragment>', `#include <dithering_fragment>
-                    {
+                    if ( uFocusAmt > 0.0 ) {
                         float focusD = length( vViewPosition );
-                        float focusBand = exp( -pow( ( focusD - uFocus ) / max( 0.05, uFocus * 0.05 ), 2.0 ) );
-                        gl_FragColor.rgb = mix( gl_FragColor.rgb, vec3( 0.30, 0.90, 1.0 ), clamp( focusBand * uFocusAmt * 0.6, 0.0, 0.6 ) );
+                        float px = max( fwidth( focusD ), 0.0001 );                      // how much the distance changes across one pixel
+                        vec2 fc = gl_FragCoord.xy;
+                        float n1 = 0.5 * sin( fc.x * 0.047 + fc.y * 0.031 + uFocusBoil ) + 0.5 * sin( fc.y * 0.071 - fc.x * 0.023 + uFocusBoil * 1.3 );
+                        float n2 = sin( fc.x * 0.083 + fc.y * 0.059 - uFocusBoil * 0.7 );
+                        float wander = n1 * px * 1.6;                                   // the line drifts about a pixel or two sideways
+                        float width = px * ( 1.9 + 0.6 * n2 );                          // and its thickness varies a little, like a marker
+                        float e = abs( focusD - uFocus + wander );
+                        float focusLine = 1.0 - smoothstep( width - px * 0.7, width, e ); // hard edge, anti-aliased
+                        gl_FragColor.rgb = mix( gl_FragColor.rgb, vec3( 1.0, 0.376, 0.192 ), focusLine );
                     }`);
             };
             m.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|focusaid';
@@ -329,7 +398,8 @@ function makePhotoCamera(lensMm) {
     c.apertureBlades = BOKEH.blades;
     c.apertureRotation = BOKEH.rotation;
     c.anamorphicRatio = 1;
-    c.bokehSize = lensMm;                                  // lens opening in mm (sets the f-stop from the current zoom)
+    const k = DOF_SCALES_WITH_DISTANCE ? Math.max(1, c.focusDistance / DOF_REF_DISTANCE) : 1;
+    c.bokehSize = lensMm * k;                              // lens opening in mm (sets the f-stop from the current zoom)
     return c;
 }
 
@@ -337,9 +407,8 @@ function applyQuality() {
     // (each control is optional: a page that doesn't have a button simply skips it)
     const setText = (id, t) => { const el = $(id); if (el) el.textContent = t; };
     setText('quality', `Photo quality: ${QUALITIES[qualityIndex].name}`);
-    setText('aperture', `Blur: ${APERTURES[apertureIndex].name}`);
-    setText('denoise-btn', `Denoise: ${denoiseOn ? 'on' : 'off'}`);
-    $('focus-group')?.classList.toggle('hidden', apertureIndex === 0);    // focus only matters when blur is on
+    setText('aperture', camText());
+    $('focus-group')?.classList.toggle('hidden', !blurOn());    // focus only matters when blur is on
     updateFocusLabel();
 }
 
@@ -396,6 +465,223 @@ function setupMuseum(root) {
     const blockFloor = blocks.length ? Math.min(...blocks.map(k => new THREE.Box3().setFromObject(k.node).min.y)) : M.spawn.y;
     console.log(`museum: ${statics.length} solid parts, ${blocks.length} blocks, barrier ${boundary ? 'yes' : 'NO'}, dome ${skyDome.length}`);
     return { boundary, blocks, statics, blockFloor };
+}
+
+/* ------------------------------------------------------------------ museum lighting (code settings, no panel)
+   These are the museum's light levels. Change a number here and reload. (Overall brightness is no longer here:
+   it's the ISO setting in the camera panel.) Add ?lights to a bedroom page address to apply them there too.
+     sky      brightness of the glowing dome (the big light)        skyWarm / sunWarm   -1 cool ... 0 neutral ... +1 warm
+     sun      sun brightness (x the model's own sun, or absolute if the model has none and one is added)
+     sunElev / sunAz   height and compass direction of the added sun (only used when the model has no sun)
+     lights   multiplier for the lamps in the model            fill   the soft fill light */
+const LIGHTS = { sky: MUSEUM.skyGlow, skyWarm: 0, sun: null, sunWarm: 0.5, sunElev: 30, sunAz: 200, lights: 1, fill: MUSEUM.fill };
+let sunLight = null, sunFound = false, sunBase = 1, sunBaseColor = new THREE.Color(1, 1, 1);
+const lightBase = [];                            // the model's other lights and their original brightness
+
+function warmTint(w) {                           // -1 cool ... 0 neutral ... +1 warm
+    return w >= 0 ? new THREE.Color(1, 1 - 0.35 * w, 1 - 0.75 * w) : new THREE.Color(1 + 0.30 * w, 1 + 0.12 * w, 1);
+}
+
+function applyLights() {
+    const lt = LIGHTS;
+    const sky = warmTint(lt.skyWarm);
+    for (const d of skyDome) {
+        d.basic.color.copy(sky).multiplyScalar(lt.sky);
+        d.emissive.emissiveIntensity = lt.sky;
+        d.emissive.emissive.copy(sky);
+    }
+    fill.intensity = lt.fill;
+    for (const b of lightBase) b.light.intensity = b.base * lt.lights;
+    if (sunLight) {
+        const tint = warmTint(lt.sunWarm);
+        const amount = lt.sun ?? (sunFound ? 1 : 0);
+        if (sunFound) {
+            sunLight.intensity = sunBase * amount;
+            sunLight.color.copy(sunBaseColor).multiply(tint);
+        } else {
+            sunLight.intensity = amount;
+            sunLight.color.copy(tint);
+            const el = THREE.MathUtils.degToRad(lt.sunElev), az = THREE.MathUtils.degToRad(lt.sunAz);
+            sunLight.position.copy(sunLight.target.position).add(new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).multiplyScalar(200));
+            sunLight.updateMatrixWorld(true);
+        }
+    }
+}
+
+function setupLights(root) {
+    // Find the sun: a model light with "sun" in its name; otherwise we add a directional one (off unless LIGHTS.sun is set).
+    const found = [];
+    root.traverse(o => { if (o.isLight) found.push(o); });
+    console.log('lights in the model:', found.map(l => `${l.name || '(unnamed)'} [${l.type}] ${l.intensity.toPrecision(3)}`));
+    sunLight = found.find(l => /sun/i.test(l.name)) || null;
+    sunFound = !!sunLight;
+    if (sunLight) { sunBase = sunLight.intensity || 1; sunBaseColor = sunLight.color.clone(); }
+    else {
+        sunLight = new THREE.DirectionalLight(0xffffff, 0);
+        sunLight.name = 'Sun (added)';
+        sunLight.castShadow = false;
+        sunLight.target.position.set(MUSEUM.spawn.x, MUSEUM.spawn.y, MUSEUM.spawn.z);
+        scene.add(sunLight, sunLight.target);
+    }
+    for (const l of found) if (l !== sunLight) lightBase.push({ light: l, base: l.intensity });
+    applyLights();
+}
+
+/* ------------------------------------------------------------------ camera panel
+   Press C (or the Camera button) for the camera settings:
+     Aperture - the f-stop. Small numbers (f/1.4) open the lens wide: only the focus distance is sharp and the rest
+                melts into blur. Big numbers (f/16) keep more in focus. The last stop is "pin-sharp" (no blur).
+     ISO      - sensitivity. Higher = brighter picture (the live view too), and photos get film grain. 400 is normal.
+   Settings are remembered in this browser. */
+const CAM_KEY = 'everythingBurger.camera';
+let camPanelAvailable = false, camPanelOpen = false;
+
+function camText() {
+    return `Camera: ${apertureName(apertureT)} · ISO ${Math.round(isoValue(isoStops))}`;
+}
+
+function applyCamera() {
+    applyQuality();
+}
+
+function saveCamera() {
+    try { localStorage.setItem(CAM_KEY, JSON.stringify({ ap: apertureT, isoSt: isoStops })); } catch { /* storage unavailable */ }
+}
+
+// Film grain baked into photos: none at ISO 400 and below, a lot at ISO 6400.
+function applyGrain(cv, iso = isoValue(isoStops)) {
+    const stops = Math.log2(iso / ISO_BASE);
+    if (stops <= 0) return;
+    const sigma = GRAIN_PER_STOP * stops;                // standard deviation, in 0-255 brightness levels
+    const ctx = cv.getContext('2d');
+    const img = ctx.getImageData(0, 0, cv.width, cv.height), d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+        const u = Math.random() || 1e-9, v = Math.random();
+        const g = Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307 * v) * sigma;
+        const lum = (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) / 255;
+        const k = g * (0.35 + 0.65 * 4 * lum * (1 - lum) + 0.0);   // strongest in the mid-tones, like film
+        d[i] += k; d[i + 1] += k; d[i + 2] += k;
+    }
+    ctx.putImageData(img, 0, 0);
+}
+
+function toggleCameraPanel(force) {
+    if (!camPanelAvailable) return;
+    const open = force ?? !camPanelOpen;
+    if (open === camPanelOpen) return;
+    camPanelOpen = open;
+    $('cam-panel').classList.toggle('hidden', !open);
+    if (open) {
+        keys.clear();
+        if (document.pointerLockElement) document.exitPointerLock();
+    } else if (entered && !isTouch && !params.has('nolock')) {
+        try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag-to-look still works */ }
+    }
+}
+
+function setupCameraPanel() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(CAM_KEY) || 'null');
+        if (saved) {
+            if (!params.has('blur') && Number.isFinite(saved.ap)) apertureT = THREE.MathUtils.clamp(saved.ap, 0, APERTURE_MAX);
+            if (Number.isFinite(saved.isoSt)) isoStops = THREE.MathUtils.clamp(saved.isoSt, 0, ISO_STOPS);
+        }
+    } catch { /* no saved settings */ }
+
+    const style = document.createElement('style');
+    style.textContent = `
+    #cam-panel { position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 22; width: min(340px, calc(100vw - 28px)); max-height: calc(100vh - 90px); overflow-y: auto; padding: 14px 16px 12px; background: var(--cream, #FFE49F); color: #000; border: 3px solid #000; border-radius: 18px; box-shadow: 6px 6px 0 var(--orange, #FF6031); font-family: var(--body, Georgia, serif); }
+    #cam-panel.hidden { display: none; }
+    #cam-panel h3 { margin: 0 0 4px; font: 400 24px var(--display, cursive); }
+    #cam-panel .lp-note { margin: 0 0 10px; font-size: 12px; opacity: .75; }
+    #cam-panel label { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; align-items: center; font-size: 13px; margin: 7px 0 0; }
+    #cam-panel label output { font-weight: 700; min-width: 4.4em; text-align: right; }
+    #cam-panel input[type=range] { grid-column: 1 / 3; width: 100%; accent-color: var(--orange, #FF6031); }
+    #cam-panel .lp-hint { display: flex; justify-content: space-between; font-size: 11px; opacity: .65; grid-column: 1 / 3; }
+    #cam-panel .lp-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    #cam-panel .lp-btns button { font: 400 15px var(--display, cursive); letter-spacing: .03em; padding: 5px 14px; background: var(--blue, #95D4F0); color: #000; border: 2px solid #000; border-radius: 999px; cursor: pointer; }
+    body.photo-on #cam-panel, body.album-on #cam-panel { display: none !important; }`;
+    document.head.append(style);
+
+    const panel = document.createElement('div');
+    panel.id = 'cam-panel'; panel.className = 'hidden';
+    panel.innerHTML = `<h3>Camera</h3><p class="lp-note">Aperture changes the blur. ISO changes how bright (and grainy) your photos come out. Press C to close.</p>`;
+    const rows = [
+        ['Aperture', APERTURE_MAX, 0.005, () => apertureT, v => { apertureT = v; }, () => apertureName(apertureT), ['wide open · very blurry', 'pin-sharp']],
+        ['ISO (photos)', ISO_STOPS, 0.02, () => isoStops, v => { isoStops = v; }, () => String(Math.round(isoValue(isoStops))), ['darker · clean', 'brighter · grainy']],
+    ];
+    const shows = [];
+    for (const [text, max, step, get, set, label, hint] of rows) {
+        const lab = document.createElement('label');
+        const out = document.createElement('output');
+        const inp = document.createElement('input');
+        inp.type = 'range'; inp.min = 0; inp.max = max; inp.step = step; inp.value = get();
+        const h = document.createElement('span'); h.className = 'lp-hint';
+        h.innerHTML = `<span>${hint[0]}</span><span>${hint[1]}</span>`;
+        lab.append(document.createTextNode(text), out, inp, h);
+        const show = () => { out.textContent = label(); inp.value = get(); };
+        inp.addEventListener('input', () => { set(Number(inp.value)); show(); applyCamera(); focusPanelSync?.(); });
+        inp.addEventListener('change', () => { saveCamera(); inp.blur(); });
+        inp.addEventListener('pointerup', () => inp.blur());
+        shows.push(show); show();
+        panel.append(lab);
+    }
+    // Focus distance: a slider over every distance from FOCUS.min to FOCUS.max (spaced so near and far feel alike),
+    // plus an Auto button. Moving the slider switches to manual focus; the Near / Far buttons move it too.
+    {
+        const lab = document.createElement('label');
+        const out = document.createElement('output');
+        const inp = document.createElement('input');
+        inp.type = 'range'; inp.min = 0; inp.max = 1; inp.step = 0.0005;
+        const h = document.createElement('span'); h.className = 'lp-hint';
+        h.innerHTML = '<span>near</span><span>far</span>';
+        lab.append(document.createTextNode('Focus distance'), out, inp, h);
+        const toU = d => Math.log(d / FOCUS.min) / Math.log(FOCUS.max / FOCUS.min);
+        const toD = u => FOCUS.min * Math.pow(FOCUS.max / FOCUS.min, u);
+        let dragging = false;
+        focusPanelSync = () => {
+            lab.classList.toggle('hidden', !blurOn());
+            out.textContent = focusManual == null ? 'auto' : `${focusManual.toFixed(focusManual < 10 ? 2 : 1)} m`;
+            if (!dragging && focusManual != null) inp.value = toU(focusManual);
+        };
+        inp.addEventListener('input', () => {
+            dragging = true;
+            const d = toD(Number(inp.value));
+            if (focusManual == null) { focusManual = d; focusUniforms.uFocus.value = d; }
+            focusTarget = d; focusAidTime = 1.8;
+            focusPanelSync(); updateFocusLabel();
+        });
+        const done = () => { dragging = false; inp.blur(); };
+        inp.addEventListener('change', done); inp.addEventListener('pointerup', done);
+        panel.append(lab);
+        panel.insertAdjacentHTML('beforeend', '<style>#cam-panel label.hidden { display: none; }</style>');
+        const autoRow = document.createElement('div');
+        autoRow.className = 'lp-btns'; autoRow.style.marginTop = '8px';
+        const ab = document.createElement('button'); ab.type = 'button'; ab.textContent = 'Auto focus';
+        ab.addEventListener('click', e => { toggleFocusAuto(); e.currentTarget.blur(); });
+        autoRow.append(ab);
+        const prevSync = focusPanelSync;
+        focusPanelSync = () => { prevSync(); ab.style.display = blurOn() ? '' : 'none'; ab.textContent = focusManual == null ? 'Focus by hand (from the crosshair)' : 'Back to auto focus'; };
+        panel.append(autoRow);
+        focusPanelSync();
+    }
+    const btns = document.createElement('div');
+    btns.className = 'lp-btns';
+    const mkBtn = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', e => { fn(); e.currentTarget.blur(); }); btns.append(b); return b; };
+    mkBtn('Reset', () => {
+        apertureT = DEFAULT_APERTURE; isoStops = DEFAULT_ISO; focusManual = focusTarget = null; focusAidTime = 0;
+        shows.forEach(f => f());
+        try { localStorage.removeItem(CAM_KEY); } catch { /* storage unavailable */ }
+        applyCamera(); updateFocusLabel();
+    });
+    mkBtn('Close', () => toggleCameraPanel(false));
+    panel.append(btns);
+    document.body.append(panel);
+
+    $('aperture')?.addEventListener('click', e => { toggleCameraPanel(); e.currentTarget.blur(); });
+    camPanelAvailable = true;
+    shows.forEach(f => f());
+    applyCamera();
 }
 
 /* ------------------------------------------------------------------ load model */
@@ -491,7 +777,9 @@ async function onLoaded(gltf) {
     catch (e) { console.warn('Sky texture unavailable (photos will be off):', e); photosSupported = false; scene.background = new THREE.Color('#bcd7e8'); }
 
     installFocusAid(scene);
-    window.__room = { IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms };
+    if (IS_MUSEUM || params.has('lights')) setupLights(root);
+    setupCameraPanel();
+    window.__room = { IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) { $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden'); }
     applyQuality();
@@ -545,8 +833,8 @@ $('enter').addEventListener('click', enter);
 
 document.addEventListener('pointerlockchange', () => {
     pointerLocked = document.pointerLockElement === canvas;
-    if (pointerLocked && (albumOpen || photo.state !== 'idle')) { document.exitPointerLock(); pointerLocked = false; }   // never keep the mouse captured behind the album or a photo
-    if (!pointerLocked && entered && !isTouch && photo.state === 'idle' && !albumOpen) $('intro').classList.remove('hidden'), entered = false;
+    if (pointerLocked && (albumOpen || photo.state !== 'idle' || camPanelOpen)) { document.exitPointerLock(); pointerLocked = false; }   // never keep the mouse captured behind the album or a photo
+    if (!pointerLocked && entered && !isTouch && photo.state === 'idle' && !albumOpen && !camPanelOpen) $('intro').classList.remove('hidden'), entered = false;
 });
 
 addEventListener('keydown', e => {
@@ -568,8 +856,10 @@ addEventListener('keydown', e => {
     if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.code === 'PageUp') { zoomBy(1.25); e.preventDefault(); return; }
     if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.code === 'PageDown') { zoomBy(1 / 1.25); e.preventDefault(); return; }
     if (e.code === 'Digit0' || e.code === 'Numpad0') { zoomTarget = 1; return; }
-    if (e.code === 'BracketLeft') { nudgeFocus(1 / FOCUS.step); e.preventDefault(); return; }
-    if (e.code === 'BracketRight') { nudgeFocus(FOCUS.step); e.preventDefault(); return; }
+    if (e.code === 'KeyC' && !e.repeat && camPanelAvailable) { toggleCameraPanel(); return; }
+    if (e.code === 'Escape' && camPanelOpen) { toggleCameraPanel(false); return; }
+    if (e.code === 'BracketLeft') { if (!e.repeat) focusHoldStart(-1); e.preventDefault(); return; }
+    if (e.code === 'BracketRight') { if (!e.repeat) focusHoldStart(1); e.preventDefault(); return; }
     if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if (e.code === 'KeyE' && !e.repeat && phys && entered) {
@@ -579,7 +869,7 @@ addEventListener('keydown', e => {
     keys.add(e.code);
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
-addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyE') phys?.release(); });
+addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'BracketLeft') focusHoldEnd(-1, FOCUS.step); if (e.code === 'BracketRight') focusHoldEnd(1, FOCUS.step); if (e.code === 'KeyE') phys?.release(); });
 addEventListener('blur', () => { keys.clear(); phys?.release(); });
 const aim = new THREE.Vector3();
 
@@ -679,15 +969,20 @@ function applyZoom() {
     const t = `${zoomTarget.toFixed(1)}\u00d7`;
     if ($('zoom-val').textContent !== t) $('zoom-val').textContent = t;
 }
-$('focus-near')?.addEventListener('click', e => { nudgeFocus(1 / 1.15); e.currentTarget.blur(); });
-$('focus-far')?.addEventListener('click', e => { nudgeFocus(1.15); e.currentTarget.blur(); });
+for (const [id, dir] of [['focus-near', -1], ['focus-far', 1]]) {
+    const b = $(id);
+    if (!b) continue;
+    b.addEventListener('pointerdown', () => focusHoldStart(dir));
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => focusHoldEnd(dir, 1.15));
+    b.addEventListener('click', e => { if (e.detail === 0) nudgeFocus(dir > 0 ? 1.15 : 1 / 1.15); e.currentTarget.blur(); });   // keyboard activation
+}
 $('focus-val')?.addEventListener('click', e => { toggleFocusAuto(); e.currentTarget.blur(); });
 $('zoom-in').addEventListener('click', e => { zoomBy(1.25); e.currentTarget.blur(); });
 $('zoom-out').addEventListener('click', e => { zoomBy(1 / 1.25); e.currentTarget.blur(); });
 canvas.addEventListener('wheel', e => {
     if (photo.state !== 'idle' || albumOpen) return;
     e.preventDefault();
-    if (focusManual != null && apertureIndex > 0) { nudgeFocus(e.deltaY < 0 ? 1.06 : 1 / 1.06); return; }   // manual focus is set: the wheel moves it (scroll up = farther)
+    if (focusManual != null && blurOn()) { nudgeFocus(e.deltaY < 0 ? 1.06 : 1 / 1.06); return; }   // manual focus is set: the wheel moves it (scroll up = farther)
     zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12);                                                                   // otherwise the wheel zooms, as before
 }, { passive: false });
 // Scrolling over the Focus buttons always adjusts the focus (handy when the mouse isn't captured).
@@ -776,8 +1071,6 @@ $('album-viewclose').addEventListener('click', e => { albumBack(); e.currentTarg
 $('album-dl').addEventListener('click', e => { if (albumCurrent) downloadBlob(albumCurrent.blob, albumCurrent.id); e.currentTarget.blur(); });
 $('album-del').addEventListener('click', async e => { e.currentTarget.blur(); if (!albumCurrent) return; await albumDelete(albumCurrent.id); albumBack(); renderAlbum(); });
 $('reset-chairs').addEventListener('click', e => { phys?.resetChairs(); e.currentTarget.blur(); });
-$('aperture')?.addEventListener('click', e => { apertureIndex = (apertureIndex + 1) % APERTURES.length; applyQuality(); e.currentTarget.blur(); });
-$('denoise-btn')?.addEventListener('click', e => { denoiseOn = !denoiseOn; applyQuality(); e.currentTarget.blur(); });
 $('quality').addEventListener('click', e => {
     qualityIndex = (qualityIndex + 1) % QUALITIES.length;
     applyQuality(); e.currentTarget.blur();
@@ -829,15 +1122,17 @@ async function takePhoto() {
         softenSun(true);
         // Depth of field: hand the tracer a camera with a lens, focused on whatever the crosshair points at.
         let viewCam = camera;
-        const lens = APERTURES[apertureIndex].lens;
+        photo.iso = isoValue(isoStops);
+        renderer.toneMappingExposure = photo.iso / ISO_BASE;      // ISO brightens the photo only; the live view stays at 1
+        const lens = apertureLens(apertureT);
         if (lens > 0 && PT?.PhysicalCamera) {
             viewCam = makePhotoCamera(lens);
-            photo.cam = viewCam; photo.lens = lens; photo.focus = viewCam.focusDistance; photo.focusSet = focusManual != null;
+            photo.cam = viewCam; photo.lens = viewCam.bokehSize; photo.focus = viewCam.focusDistance; photo.focusSet = focusManual != null;
             photo.q.samples = Math.round(photo.q.samples * DOF_SAMPLE_BOOST);
         }
         const t0 = performance.now();
         t.setScene(scene, viewCam);                          // first photo builds the BVH (blocks for a few seconds); later ones just refit it
-        console.log(`photo: scene ${photo.firstBuild ? 'built' : 'refreshed'} in ${Math.round(performance.now() - t0)} ms` + (photo.cam ? `, focus ${photo.focus.toFixed(2)} m, lens ${photo.lens} mm` : ''));
+        console.log(`photo: scene ${photo.firstBuild ? 'built' : 'refreshed'} in ${Math.round(performance.now() - t0)} ms` + (photo.cam ? `, focus ${photo.focus.toFixed(2)} m, lens ${Math.round(photo.lens)} mm` : ''));
         photo.firstBuild = false;
     } catch (e) {
         console.error(e);
@@ -899,6 +1194,7 @@ async function finishPhoto() {
         if (!ok) console.warn('denoise skipped (it could not run in this browser)');
     }
     applyHalation(view);
+    applyGrain(view, photo.iso);
     photo.state = 'done';
     $('photo-ui').classList.add('done');
     $('photo-card').classList.remove('hidden');
@@ -1037,6 +1333,7 @@ function exitPhoto(relock = true) {
     photo.cancelDenoise?.();
     softenSun(false);
     museumSky(false);
+    renderer.toneMappingExposure = 1;
     photo.state = 'idle';
     document.body.classList.remove('photo-on');
     $('photo-ui').classList.add('hidden');
@@ -1266,12 +1563,17 @@ function frame() {
     renderer.render(scene, camera);
 }
 
+// Add ?doordebug to the page address to see why the Leave / Back label is or isn't showing.
+const doorDebugEl = params.has('doordebug') ? Object.assign(document.body.appendChild(document.createElement('div')), { style: 'position:fixed;left:8px;bottom:8px;z-index:99;padding:4px 8px;background:rgba(0,0,0,.7);color:#fff;font:12px monospace;pointer-events:none' }) : null;
 function updateDoor() {
     const D = IS_MUSEUM ? MUSEUM.door : ROOM_DOOR;
     const dx = D.x - player.pos.x, dz = D.z - player.pos.z, dist = Math.hypot(dx, dz);
+    const facing = dist > 0.01 ? (-Math.sin(player.yaw) * dx - Math.cos(player.yaw) * dz) / dist : 1;
+    const dy = IS_MUSEUM ? Math.abs(player.pos.y - EYE_ABOVE_FEET - D.y) : 0;
     let near = (entered || isTouch) && dist < D.range;
-    if (near && IS_MUSEUM) near = Math.abs(player.pos.y - EYE_ABOVE_FEET - D.y) < 1.5;           // same floor as the door
-    if (near && dist > 0.4) near = (-Math.sin(player.yaw) * dx - Math.cos(player.yaw) * dz) / dist > 0.5;   // and facing it
+    if (near && IS_MUSEUM) near = dy < 2.5;                                                        // same floor as the door
+    if (near && dist > 0.4) near = facing > (IS_MUSEUM ? 0.3 : 0.5);                               // and facing it
+    if (doorDebugEl) doorDebugEl.textContent = `door: ${dist.toFixed(2)} m away (shows within ${D.range}) · height gap ${dy.toFixed(2)} · facing ${facing.toFixed(2)} (needs > ${IS_MUSEUM ? 0.3 : 0.5}) · player ${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(1)}, ${player.pos.z.toFixed(1)}`;
     if (near !== doorNear) { doorNear = near; $('leave-btn')?.classList.toggle('hidden', !near); }
 }
 const promptEl = $('prompt');
