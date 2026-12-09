@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+    <title>3D Experience · Everything Burger</title>
+    <link rel="icon" type="image/webp" href="../assets/images/favicon 3.webp" sizes="32x32">
+    <link rel="stylesheet" href="3d.css">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "./lib/three.module.js",
+            "three/addons/": "./lib/jsm/",
+            "three/examples/jsm/": "./lib/jsm/",
+            "three-mesh-bvh": "./lib/three-mesh-bvh.js",
+            "three-gpu-pathtracer": "./lib/pathtracer-src/index.js",
+            "three-gpu-pathtracer/": "./lib/pathtracer-src/"
+        }
+    }
+    </script>
+</head>
+<body>
+    <canvas id="stage" aria-label="Navigable 3D room"></canvas>
+
+    <a class="back" href="../index.html">&larr; Back</a>
+
+    <div id="loader" class="panel">
+        <h1>3D <span>Experience</span></h1>
+        <div class="bar"><i id="bar-fill"></i></div>
+        <p id="loader-text">Loading room…</p>
+    </div>
+
+    <div id="intro" class="panel hidden">
+        <h1>Come on in</h1>
+        <button id="enter" type="button">Enter</button>
+        <ul class="keys">
+            <li><b>W A S D</b> / arrows — walk</li>
+            <li><b>Mouse</b> — look (drag, or click Enter to capture)</li>
+            <li><b>Shift</b> — hold to kneel</li>
+            <li><b class="sym">+</b> / <b class="sym">&minus;</b> / scroll — zoom</li>
+            <li><b>L</b> — photo album</li>
+            <li><b>E</b> — hold to pick up a chair or bottle</li>
+            <li><b>Click</b> — shove a chair or bottle</li>
+            <li><b>P</b> / <b>R</b> — take a ray-traced photo</li>
+            <li><b>Esc</b> — release mouse</li>
+        </ul>
+        <p class="touch-note">On a phone: left thumb walks, right thumb looks.</p>
+    </div>
+
+    <div id="hud" class="hidden">
+        <div class="hud-btns">
+            <div class="zoom" role="group" aria-label="Zoom">
+                <button id="zoom-out" type="button" aria-label="Zoom out">&minus;</button>
+                <span id="zoom-val" aria-live="polite">1.0&times;</span>
+                <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+            </div>
+            <button id="photo-btn" type="button">Take photo</button>
+            <button id="album-btn" type="button">Album<span id="album-count"></span></button>
+            <button id="quality" type="button">Photo quality: medium</button>
+            <button id="reset-chairs" type="button" class="hidden">Reset objects</button>
+        </div>
+    </div>
+
+    <div id="cross" aria-hidden="true"></div>
+    <div id="prompt" class="hidden">Hold <b>E</b> to carry · Click to shove</div>
+
+    <div id="stick-l" class="stick hidden"><i></i></div>
+    <div id="stick-r" class="stick hidden"><i></i></div>
+
+    <div id="photo-ui" class="hidden">
+        <div id="photo-card" class="hidden">
+            <canvas id="photo-view" aria-label="Your ray-traced photo"></canvas>
+        </div>
+        <div id="photo-panel">
+            <p id="photo-text">Getting the camera ready…</p>
+            <div class="bar"><i id="photo-fill"></i></div>
+            <div class="photo-btns">
+                <button id="photo-finish" type="button" class="hidden">Finish now</button>
+                <button id="photo-save" type="button" class="hidden">Download</button>
+                <button id="photo-album" type="button" class="hidden">Open album</button>
+                <button id="photo-back" type="button">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="album-ui" class="hidden">
+        <div id="album-panel">
+            <div class="album-head">
+                <h2>Photo album</h2>
+                <div class="photo-btns"><button id="album-close" type="button">Back to room</button></div>
+            </div>
+            <p id="album-empty" class="hidden">No photos yet. Press <b>Take photo</b> and your polaroids will be kept here.</p>
+            <div id="album-grid"></div>
+        </div>
+        <div id="album-view" class="hidden">
+            <button id="album-prev" class="album-arrow" type="button" aria-label="Previous photo">&#8249;</button>
+            <div class="album-stage">
+                <img id="album-img" alt="Photo from your album">
+                <div id="album-pos"></div>
+                <div class="photo-btns">
+                    <button id="album-dl" type="button">Download</button>
+                    <button id="album-del" type="button">Delete</button>
+                    <button id="album-viewclose" type="button">Back to album</button>
+                </div>
+            </div>
+            <button id="album-next" class="album-arrow" type="button" aria-label="Next photo">&#8250;</button>
+        </div>
+    </div>
+
+    <div id="fatal" class="panel hidden">
+        <h1>Hmm.</h1>
+        <p id="fatal-text"></p>
+    </div>
+
+    <script type="module" src="3d.js"></script>
+</body>
+</html>
+ 

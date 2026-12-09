@@ -7,24 +7,43 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
    when you press "Take photo", so walking around costs nothing extra and the page starts fast. */
 
 /* ------------------------------------------------------------------ config */
-const MODEL_URL = './models/room.glb';
+/* Two worlds share this file: the bedroom (3d.html) and the museum (museum.html).
+   Each page picks its world with <body data-world="room"> or <body data-world="museum">. */
+const IS_MUSEUM = document.body.dataset.world === 'museum';
+const MUSEUM = {
+    model: './models/museum.glb',
+    spawn: { x: -56, y: 5.69, z: 5.0, yaw: 0 },       // where you arrive: just inside the museum's "My bedroom" door, facing into the gallery (y = the floor; yaw 0 faces -z)
+    viewDistance: 6000,        // how far the camera can see (the dome skybox is about 3,500 m away)
+    skyGlow: 1.0,              // brightness of the emissive dome (raise it for a brighter sky and brighter photos)
+    lightDivisor: 2400,        // the model's point lights are exported in candela and are far too strong for this renderer; this divides them down
+    fill: 0.6,                 // soft ambient fill for the live view (photos light the scene properly instead)
+    blocks: /^block[1-6]$/i,   // the six stacked blocks that get physics
+    blockMass: 30,             // kg each
+    boundary: 'barrier',       // the invisible wall that keeps you inside the structure
+    door: { x: -56, z: 7.08, y: 5.69, range: 1.6 },   // the "My bedroom" door: walk up to it and look at it to leave
+    fallLimit: 12,             // fall this far below the start and you are put back at the door
+};
+const ROOM_DOOR = { x: 2.72, z: 2.0, range: 1.5 };   // the bedroom door (centre of its frame in the +z wall)
+const EYE_ABOVE_FEET = 1.41;     // eye height over the floor in the museum (the bedroom uses EYE_HEIGHT)
+const MODEL_URL = IS_MUSEUM ? MUSEUM.model : './models/room.glb';
 const EYE_HEIGHT = 1.6;          // metres above the model's lowest point (see floorY)
 const CHAIRS = [                 // nodes in the .glb that become rigid bodies (mass in kg)
     { name: 'Chair',   mass: 10 },   // wicker armchair by the door
     { name: 'chair_a', mass: 8 },    // desk chair with the blanket
 ];
 const CEILING_Y = 2.39;        // underside of the ceiling in this model (metres)
-const WALK_SPEED = 1.8;          // m/s
+const WALK_SPEED = IS_MUSEUM ? 3.8 : 1.8;   // m/s: a stroll in the bedroom, a brisk walk through the big museum
 const KNEEL_DROP = 0.65;         // metres the eyes drop while Shift is held (1.6 m standing -> about 0.95 m kneeling)
 const KNEEL_SPEED = 0.55;        // walking speed multiplier while kneeling
 const LOOK_SPEED = 0.0024;       // radians per pixel (divided by the zoom, so aiming stays fine)
 const BASE_FOV = 70;
-const ZOOM_MAX = 8;              // the most you can zoom in (4 = 4x). Raise this number to zoom in further.
+const ZOOM_MAX = 4;              // the most you can zoom in (4 = 4x). Raise this number to zoom in further.
 
 /* Photo quality: output scale, how many samples to gather, and how deep the light paths go. */
 const QUALITIES = [
     { name: 'low',    scale: 0.5,  samples: 40,  bounces: 4, transmissive: 6  },
-    { name: 'high',   scale: 1.0,  samples: 100, bounces: 8, transmissive: 10 },
+    { name: 'medium', scale: 0.75, samples: 96,  bounces: 6, transmissive: 8  },
+    { name: 'high',   scale: 1.0,  samples: 256, bounces: 8, transmissive: 10 },
 ];
 
 /* Lighting. The room is lit by the ceiling fan's light fixture, by sunshine through the window
@@ -50,6 +69,21 @@ const SUN = {
    the bed). It is baked into every photo. threshold = how bright something must be to glow (0-1, lower = more
    glows), strength = how strong the glow is (0 turns it off). */
 const HALATION = { threshold: 0.78, strength: 0.75 };
+/* Depth of field (photos only). Each setting is the opening of the lens in millimetres: bigger opening = shallower
+   focus = softer background. The photo focuses on whatever the crosshair points at when you press the button.
+   (Cycle the settings with the Blur button, or add ?blur=0..3 to the page address.) */
+const APERTURES = [
+    { name: 'off',    lens: 0   },
+    { name: 'soft',   lens: 50  },
+    { name: 'medium', lens: 120 },
+    { name: 'strong', lens: 250 },
+];
+const BOKEH = { blades: 0, rotation: 0 };   // blades: 0 = round bokeh; 5-8 = polygon-shaped bokeh like a real aperture
+const DOF_SAMPLE_BOOST = 1.3;               // blur makes the picture noisier, so gather a few more samples when it's on
+
+/* Denoiser for photos (see denoise.js). strength: 0.5 gentle ... 2 heavy. keepGrain: how much of the original
+   grain stays in, so the picture doesn't look plastic. Add ?denoise=0 to the page address to switch it off. */
+const DENOISE = { strength: 1.2, keepGrain: 0.1 };
 const SKY = { top: '#a9cfec', bottom: '#f6ddb0', intensity: 0.55 };
 const SHADOWS = true;            // sun shadows in the live view (the photo always has real shadows)
 
@@ -65,6 +99,25 @@ function fatal(msg) {
     $('fatal').classList.remove('hidden');
 }
 
+// The screen starts black and fades in; leaving through the door fades back to black before the next page loads.
+requestAnimationFrame(() => $('fade')?.classList.remove('on'));
+let doorTo = null, doorNear = false;      // doorNear: standing at the door and looking at it (the Leave button only shows then)
+function leaveTo(href) {
+    phys?.release();
+    if (document.pointerLockElement) document.exitPointerLock();
+    $('fade')?.classList.add('on');
+    setTimeout(() => { location.href = href; }, 480);
+}
+{
+    const btn = $('leave-btn');
+    if (btn) {
+        const to = IS_MUSEUM ? { label: '\u2190 Back to the room', href: '3d.html' } : { label: 'Leave through the door \u2192', href: 'museum.html' };
+        btn.textContent = to.label;
+        doorTo = to;
+        btn.addEventListener('click', e => { leaveTo(to.href); e.currentTarget.blur(); });
+    }
+}
+
 /* ------------------------------------------------------------------ renderer */
 let renderer;
 try {
@@ -78,11 +131,11 @@ renderer.setSize(innerWidth, innerHeight, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.shadowMap.enabled = SHADOWS;
+renderer.shadowMap.enabled = SHADOWS && !IS_MUSEUM;
 renderer.shadowMap.type = THREE.PCFShadowMap;      // with shadow.radius below, this gives adjustable soft edges
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.05, 100);
+const camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.05, IS_MUSEUM ? MUSEUM.viewDistance : 100);
 camera.rotation.order = 'YXZ';
 
 /* ------------------------------------------------------------------ lights */
@@ -92,7 +145,7 @@ RectAreaLightUniformsLib.init();
 const fanLight = new THREE.RectAreaLight(FAN_LIGHT.color, FAN_LIGHT.intensity, FAN_LIGHT.size, FAN_LIGHT.size);
 fanLight.rotation.x = -Math.PI / 2;      // face down
 fanLight.position.set(3.0, CEILING_Y - 0.4, -0.39);
-scene.add(fanLight);
+if (!IS_MUSEUM) scene.add(fanLight);
 
 // Sunshine coming in through the window.
 const sun = new THREE.DirectionalLight(SUN.color, SUN.intensity);
@@ -111,15 +164,18 @@ const sun = new THREE.DirectionalLight(SUN.color, SUN.intensity);
     sun.shadow.normalBias = 0.02;
     sun.shadow.radius = SUN.softness * 2.5;      // live-view edge softness, in shadow-map texels
 }
-scene.add(sun, sun.target);
+if (!IS_MUSEUM) scene.add(sun, sun.target);       // the museum is lit by its own lights and the glowing dome
 
 // Faint fill so the live view isn't pitch black where light only arrives by bounce. The path tracer
 // ignores hemisphere lights (it bounces real light instead), so photos are unaffected.
-const fill = new THREE.HemisphereLight(0xfff3df, 0x9a8a78, 0.35);
+const fill = new THREE.HemisphereLight(0xfff3df, 0x9a8a78, IS_MUSEUM ? MUSEUM.fill : 0.35);
 scene.add(fill);
 
 /* ------------------------------------------------------------------ photo mode (path tracer, loaded on demand) */
 let qualityIndex = THREE.MathUtils.clamp(Number(params.get('q') ?? (isTouch ? 0 : 1)) || 0, 0, QUALITIES.length - 1);
+let apertureIndex = THREE.MathUtils.clamp(Number(params.get('blur') ?? 2), 0, APERTURES.length - 1) | 0;
+let denoiseOn = params.get('denoise') !== '0';
+let PT = null;                 // the path tracer module, once loaded
 let tracer = null;
 let tracerPromise = null;
 let photosSupported = true;
@@ -142,7 +198,7 @@ async function makeSky() {
 function getTracer() {
     if (!tracerPromise) {
         tracerPromise = (async () => {
-            const PT = await import('three-gpu-pathtracer');
+            PT = await import('three-gpu-pathtracer');
             const t = new PT.WebGLPathTracer(renderer);
             t.renderDelay = 0;                 // start accumulating at once
             t.minSamples = 1;
@@ -164,6 +220,7 @@ function getTracer() {
 const SUN_PARTS = 7;
 let sunParts = [];
 function softenSun(on) {
+    if (IS_MUSEUM) return;                // there is no sun in the museum
     if (!on) {
         sunParts.forEach(l => scene.remove(l));
         sunParts = [];
@@ -187,8 +244,158 @@ function softenSun(on) {
     }
 }
 
+// How far away is whatever the crosshair points at? (that's where a photo focuses)
+function focusDistanceAtCrosshair() {
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    const rc = new THREE.Raycaster(camera.position.clone(), dir, 0.05, 60);
+    for (const h of rc.intersectObjects(scene.children, true)) {
+        if (h.object.isMesh && h.object.visible) return h.distance;
+    }
+    return 6;                                              // nothing hit (looking out of the window): focus a little way off
+}
+
+/* ---- the player's focus control ----
+   Auto (the default): a photo focuses on whatever the crosshair points at.
+   Manual: [ and ] (or the Near / Far buttons) set the distance yourself; G or the label goes back to auto.
+   While you adjust it, surfaces at the focus distance glow a faint cyan so you can see what will be sharp. */
+const FOCUS = { min: 0.3, max: 12, step: 1.08 };
+let focusManual = null;                       // metres, or null = auto
+const focusUniforms = { uFocus: { value: 2 }, uFocusAmt: { value: 0 } };
+let focusAidTime = 0;                         // seconds the glow stays up after the last adjustment
+
+function updateFocusLabel() {
+    const el = $('focus-val');
+    if (!el) return;
+    const t = focusManual == null ? 'Focus: auto' : `Focus: ${focusManual.toFixed(1)} m`;
+    if (el.textContent !== t) el.textContent = t;
+}
+function nudgeFocus(k) {
+    if (apertureIndex === 0) return;
+    if (focusManual == null) focusManual = focusDistanceAtCrosshair();          // start from what's in the crosshair
+    focusManual = THREE.MathUtils.clamp(focusManual * k, FOCUS.min, FOCUS.max);
+    focusUniforms.uFocus.value = focusManual;
+    focusAidTime = 1.8;
+    updateFocusLabel();
+}
+function toggleFocusAuto() {
+    if (apertureIndex === 0) return;
+    if (focusManual == null) { focusManual = THREE.MathUtils.clamp(focusDistanceAtCrosshair(), FOCUS.min, FOCUS.max); focusUniforms.uFocus.value = focusManual; focusAidTime = 1.8; }
+    else { focusManual = null; focusAidTime = 0; }
+    updateFocusLabel();
+}
+function updateFocusAid(dt) {
+    focusAidTime = Math.max(0, focusAidTime - dt);
+    focusUniforms.uFocusAmt.value = Math.min(1, focusAidTime / 0.5);            // fades out over the last half second
+}
+// Adds the glow to every standard material (the path tracer ignores this: it only affects the live view).
+function installFocusAid(root) {
+    root.traverse(o => {
+        if (!o.isMesh) return;
+        for (const m of [].concat(o.material)) {
+            if (!m || m.userData.focusAid || !(m.isMeshStandardMaterial)) continue;
+            m.userData.focusAid = true;
+            const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey?.bind(m);
+            m.onBeforeCompile = (shader, r) => {
+                prev?.call(m, shader, r);
+                shader.uniforms.uFocus = focusUniforms.uFocus;
+                shader.uniforms.uFocusAmt = focusUniforms.uFocusAmt;
+                shader.fragmentShader = shader.fragmentShader
+                    .replace('#include <common>', '#include <common>\nuniform float uFocus;\nuniform float uFocusAmt;')
+                    .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+                    {
+                        float focusD = length( vViewPosition );
+                        float focusBand = exp( -pow( ( focusD - uFocus ) / max( 0.05, uFocus * 0.05 ), 2.0 ) );
+                        gl_FragColor.rgb = mix( gl_FragColor.rgb, vec3( 0.30, 0.90, 1.0 ), clamp( focusBand * uFocusAmt * 0.6, 0.0, 0.6 ) );
+                    }`);
+            };
+            m.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|focusaid';
+            m.needsUpdate = true;
+        }
+    });
+}
+
+// A copy of the view camera that also has a lens, for the path tracer.
+let photoCam = null;
+function makePhotoCamera(lensMm) {
+    if (!photoCam) photoCam = new PT.PhysicalCamera();
+    const c = photoCam;
+    c.position.copy(camera.position);
+    c.quaternion.copy(camera.quaternion);
+    c.fov = camera.fov; c.aspect = camera.aspect; c.near = camera.near; c.far = camera.far;
+    c.updateProjectionMatrix();
+    c.updateMatrixWorld(true);
+    c.focusDistance = focusManual ?? focusDistanceAtCrosshair();      // the distance the player set, or whatever the crosshair points at
+    c.apertureBlades = BOKEH.blades;
+    c.apertureRotation = BOKEH.rotation;
+    c.anamorphicRatio = 1;
+    c.bokehSize = lensMm;                                  // lens opening in mm (sets the f-stop from the current zoom)
+    return c;
+}
+
 function applyQuality() {
-    $('quality').textContent = `Photo quality: ${QUALITIES[qualityIndex].name}`;
+    // (each control is optional: a page that doesn't have a button simply skips it)
+    const setText = (id, t) => { const el = $(id); if (el) el.textContent = t; };
+    setText('quality', `Photo quality: ${QUALITIES[qualityIndex].name}`);
+    setText('aperture', `Blur: ${APERTURES[apertureIndex].name}`);
+    setText('denoise-btn', `Denoise: ${denoiseOn ? 'on' : 'off'}`);
+    $('focus-group')?.classList.toggle('hidden', apertureIndex === 0);    // focus only matters when blur is on
+    updateFocusLabel();
+}
+
+/* ------------------------------------------------------------------ museum setup */
+let skyDome = [];
+// The dome is drawn unlit in the live view (cheap). For a photo it becomes a truly emissive surface, so it lights the scene.
+function museumSky(on) {
+    for (const d of skyDome) d.mesh.material = on ? d.emissive : d.basic;
+}
+
+function setupMuseum(root) {
+    const M = MUSEUM;
+    const boundary = root.getObjectByName(M.boundary) || null;
+    if (boundary) boundary.visible = false;                // invisible, but physics still uses it as the wall
+    else console.warn(`"${M.boundary}" not found: nothing will keep you inside the structure`);
+
+    // The model's point lights come in candela from Blender, thousands of times too strong here.
+    root.traverse(o => { if (o.isLight) { o.intensity /= M.lightDivisor; o.castShadow = false; } });
+
+    // The dome skybox: glowing, never lit by anything else.
+    root.traverse(o => {
+        if (!o.isMesh || o.material?.name !== 'skybox') return;
+        const src = o.material;
+        const emissive = src.clone();
+        emissive.color.set(0x000000);                      // no diffuse: it only emits
+        emissive.emissive.set(0xffffff);
+        emissive.emissiveMap = src.emissiveMap || src.map;
+        emissive.emissiveIntensity = M.skyGlow;
+        emissive.side = THREE.DoubleSide;
+        const basic = new THREE.MeshBasicMaterial({ map: src.map, side: THREE.DoubleSide, depthWrite: false });
+        basic.color.setScalar(M.skyGlow);
+        o.material = basic;
+        o.frustumCulled = false;
+        o.renderOrder = -10;
+        o.castShadow = o.receiveShadow = false;
+        skyDome.push({ mesh: o, basic, emissive });
+    });
+
+    // Blocks 1-6 become rigid bodies; everything solid inside the barrier becomes a fixed collider.
+    const blocks = root.children.filter(c => M.blocks.test(c.name)).map(node => ({ node, mass: M.blockMass }));
+    const wall = boundary ? new THREE.Box3().setFromObject(boundary) : null;
+    const b = new THREE.Box3(), c = new THREE.Vector3(), statics = [];
+    for (const child of root.children) {
+        if (child === boundary || child.isLight || M.blocks.test(child.name) || /^Text/i.test(child.name)) continue;    // lettering isn't solid
+        b.setFromObject(child);
+        if (b.isEmpty()) continue;
+        if (wall && !wall.intersectsBox(b)) continue;                                                                  // distant scenery
+        if (Math.max(b.getSize(c).x, c.y, c.z) > 150) continue;                                                        // sky, ground and other giant backdrops
+        let tris = 0;
+        child.traverse(o => { if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
+        if (tris <= 2) continue;                                                                                       // framed pictures are flat cards on the wall
+        statics.push(child);
+    }
+    const blockFloor = blocks.length ? Math.min(...blocks.map(k => new THREE.Box3().setFromObject(k.node).min.y)) : M.spawn.y;
+    console.log(`museum: ${statics.length} solid parts, ${blocks.length} blocks, barrier ${boundary ? 'yes' : 'NO'}, dome ${skyDome.length}`);
+    return { boundary, blocks, statics, blockFloor };
 }
 
 /* ------------------------------------------------------------------ load model */
@@ -232,16 +439,16 @@ async function onLoaded(gltf) {
 
     root.updateMatrixWorld(true);
     bounds = new THREE.Box3().setFromObject(root);
-    floorY = bounds.min.y;
+    floorY = IS_MUSEUM ? MUSEUM.spawn.y : bounds.min.y;
 
     // The ceiling fan's light: put the panel right under the fixture, and keep the visible bowl from blowing out.
-    const fan = root.getObjectByName('fan_body');
+    const fan = IS_MUSEUM ? null : root.getObjectByName('fan_body');
     if (fan) {
         const fb = new THREE.Box3().setFromObject(fan);
         const c = fb.getCenter(new THREE.Vector3());
         fanLight.position.set(c.x, fb.min.y - 0.03, c.z);
         fan.traverse(o => { if (o.isMesh && o.material?.name === 'glow') { o.material = o.material.clone(); o.material.emissiveIntensity = FAN_LIGHT.glow; } });
-    } else {
+    } else if (!IS_MUSEUM) {
         console.warn('fan_body not found: using the default fan light position');
     }
 
@@ -251,26 +458,40 @@ async function onLoaded(gltf) {
         gltf.animations.forEach(c => mixer.clipAction(c).play());
     }
 
-    const chairNodes = CHAIRS.map(c => ({ node: root.getObjectByName(c.name), mass: c.mass })).filter(c => c.node);
-    const propNodes = findProps(root);
-    buildObstacles(root, new Set([...chairNodes, ...propNodes].map(c => c.node)));
-    console.log(`collision boxes: ${obstacles.length}, chairs: ${chairNodes.length}, props: ${propNodes.length}`);
-    placeStart();
+    let physicsArgs;
+    if (IS_MUSEUM) {
+        const museum = setupMuseum(root);
+        placeStart();
+        physicsArgs = {
+            THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, statics: museum.statics, boundary: museum.boundary,
+            room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - MUSEUM.fallLimit,
+            playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
+        };
+    } else {
+        const chairNodes = CHAIRS.map(c => ({ node: root.getObjectByName(c.name), mass: c.mass })).filter(c => c.node);
+        const propNodes = findProps(root);
+        buildObstacles(root, new Set([...chairNodes, ...propNodes].map(c => c.node)));
+        console.log(`collision boxes: ${obstacles.length}, chairs: ${chairNodes.length}, props: ${propNodes.length}`);
+        placeStart();
+        physicsArgs = {
+            THREE, chairNodes, propNodes, statics: staticNodes, obstacles: solidBoxes, playerBoxes: obstacles.filter(o => !solidBoxes.includes(o) && !NO_PLAYER_BOX.has(o.name)), room: roomBox, floorTop: 0, ceilingY: CEILING_Y,
+            playerStart: { x: player.pos.x, z: player.pos.z },
+        };
+    }
     try {
         const { createPhysics } = await import('./physics.js');
-        phys = await createPhysics({
-            THREE, chairNodes, propNodes, statics: staticNodes, obstacles: solidBoxes, playerBoxes: obstacles.filter(o => !solidBoxes.includes(o)), room: roomBox, floorTop: 0, ceilingY: CEILING_Y,
-            playerStart: { x: player.pos.x, z: player.pos.z },
-        });
-        if (chairNodes.length || propNodes.length) $('reset-chairs').classList.remove('hidden');
+        phys = await createPhysics(physicsArgs);
+        if (phys.chairs.length) $('reset-chairs').classList.remove('hidden');
     } catch (e) {
         console.warn('Physics unavailable, falling back to simple collision:', e);
     }
 
-    try { await makeSky(); }
+    if (IS_MUSEUM) scene.background = new THREE.Color(0x000000);      // the dome is the sky
+    else try { await makeSky(); }
     catch (e) { console.warn('Sky texture unavailable (photos will be off):', e); photosSupported = false; scene.background = new THREE.Color('#bcd7e8'); }
 
-    window.__room = { obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation };
+    installFocusAid(scene);
+    window.__room = { IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms };
     $('hud').classList.remove('hidden');
     if (isTouch) { $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden'); }
     applyQuality();
@@ -292,14 +513,22 @@ let entered = false;
 let dragId = null;
 
 function placeStart() {
-    // Just inside the door, looking across the room at the dresser and the glass bottles.
-    player.pos.set(3.0, floorY + EYE_HEIGHT, 1.45);
-    player.yaw = 0.93;
-    player.pitch = -0.05;
-    const q = params.get('pos');
+    if (IS_MUSEUM) {
+        const sp = MUSEUM.spawn;
+        player.pos.set(sp.x, sp.y + EYE_ABOVE_FEET, sp.z);
+        player.yaw = sp.yaw;
+        player.pitch = 0;
+    } else {
+        // Just inside the door, looking across the room at the dresser and the glass bottles.
+        player.pos.set(3.0, floorY + EYE_HEIGHT, 1.45);
+        player.yaw = 0.93;
+        player.pitch = -0.05;
+    }
+    const q = params.get('pos');      // ?pos=x,z,yaw,pitch[,floorY] (testing)
     if (q) {
-        const [x, z, yaw, pitch] = q.split(',').map(Number);
-        player.pos.set(x, floorY + EYE_HEIGHT, z);
+        const [x, z, yaw, pitch, fy] = q.split(',').map(Number);
+        const y = IS_MUSEUM ? (Number.isFinite(fy) ? fy : MUSEUM.spawn.y) + EYE_ABOVE_FEET : floorY + EYE_HEIGHT;
+        player.pos.set(x, y, z);
         player.yaw = yaw || 0;
         player.pitch = pitch || 0;
     }
@@ -316,12 +545,14 @@ $('enter').addEventListener('click', enter);
 
 document.addEventListener('pointerlockchange', () => {
     pointerLocked = document.pointerLockElement === canvas;
+    if (pointerLocked && (albumOpen || photo.state !== 'idle')) { document.exitPointerLock(); pointerLocked = false; }   // never keep the mouse captured behind the album or a photo
     if (!pointerLocked && entered && !isTouch && photo.state === 'idle' && !albumOpen) $('intro').classList.remove('hidden'), entered = false;
 });
 
 addEventListener('keydown', e => {
     if (albumOpen) {
-        if (e.code === 'Escape') albumBack();
+        if (e.code === 'KeyL' && !e.repeat) closeAlbum();            // L opens the album, so L closes it too
+        else if (e.code === 'Escape') albumBack();
         else if (e.code === 'ArrowLeft') albumStep(-1);
         else if (e.code === 'ArrowRight') albumStep(1);
         e.preventDefault();
@@ -337,6 +568,10 @@ addEventListener('keydown', e => {
     if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.code === 'PageUp') { zoomBy(1.25); e.preventDefault(); return; }
     if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.code === 'PageDown') { zoomBy(1 / 1.25); e.preventDefault(); return; }
     if (e.code === 'Digit0' || e.code === 'Numpad0') { zoomTarget = 1; return; }
+    if (e.code === 'BracketLeft') { nudgeFocus(1 / FOCUS.step); e.preventDefault(); return; }
+    if (e.code === 'BracketRight') { nudgeFocus(FOCUS.step); e.preventDefault(); return; }
+    if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
+    if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if (e.code === 'KeyE' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
         phys.grab(camera.position, aim);
@@ -356,6 +591,7 @@ canvas.addEventListener('mousemove', e => {
 const touchState = { l: null, r: null };
 canvas.addEventListener('pointerdown', e => {
     if (photo.state !== 'idle' || albumOpen) return;
+    if (pointerLocked && e.button === 0 && doorNear && doorTo && !(phys && phys.pickChair(camera.position, (camera.getWorldDirection(aim), aim)))) { leaveTo(doorTo.href); return; }
     if (pointerLocked && e.button === 0 && phys) { camera.getWorldDirection(aim); phys.shove(camera.position, aim); return; }
     if (!entered && !isTouch) return;
     if (e.pointerType === 'touch') {
@@ -443,13 +679,19 @@ function applyZoom() {
     const t = `${zoomTarget.toFixed(1)}\u00d7`;
     if ($('zoom-val').textContent !== t) $('zoom-val').textContent = t;
 }
+$('focus-near')?.addEventListener('click', e => { nudgeFocus(1 / 1.15); e.currentTarget.blur(); });
+$('focus-far')?.addEventListener('click', e => { nudgeFocus(1.15); e.currentTarget.blur(); });
+$('focus-val')?.addEventListener('click', e => { toggleFocusAuto(); e.currentTarget.blur(); });
 $('zoom-in').addEventListener('click', e => { zoomBy(1.25); e.currentTarget.blur(); });
 $('zoom-out').addEventListener('click', e => { zoomBy(1 / 1.25); e.currentTarget.blur(); });
 canvas.addEventListener('wheel', e => {
     if (photo.state !== 'idle' || albumOpen) return;
     e.preventDefault();
-    zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12);
+    if (focusManual != null && apertureIndex > 0) { nudgeFocus(e.deltaY < 0 ? 1.06 : 1 / 1.06); return; }   // manual focus is set: the wheel moves it (scroll up = farther)
+    zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12);                                                                   // otherwise the wheel zooms, as before
 }, { passive: false });
+// Scrolling over the Focus buttons always adjusts the focus (handy when the mouse isn't captured).
+$('focus-group')?.addEventListener('wheel', e => { e.preventDefault(); nudgeFocus(e.deltaY < 0 ? 1.06 : 1 / 1.06); }, { passive: false });
 
 /* ------------------------------------------------------------------ collision: stay inside the room shell */
 const PAD = 0.3;          // distance kept from the outer walls
@@ -474,6 +716,9 @@ function findProps(root) {
     return out;
 }
 
+// Furniture whose real surface is accurate enough that the extra bounding-box blocker would only shut off nooks around it.
+const NO_PLAYER_BOX = new Set(['Bedframe']);
+
 let roomBox = null;
 function buildObstacles(root, exclude = new Set()) {
     const b = new THREE.Box3(), size = new THREE.Vector3();
@@ -491,7 +736,7 @@ function buildObstacles(root, exclude = new Set()) {
         const flat = size.y < 0.35 && b.min.y < 0.3;           // rugs and papers on the floor (a desk top is flat too, but it's up at table height)
         const tiny = size.x < 0.25 && size.z < 0.25;
         if (shell || wallHung || flat || tiny) continue;
-        obstacles.push({ minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, minY: b.min.y, maxY: b.max.y });
+        obstacles.push({ name: child.name, minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, minY: b.min.y, maxY: b.max.y });
         staticNodes.push(child);
     }
     // The closet alcove in the door-side corner isn't walkable space (found from a top-down view of this model).
@@ -524,13 +769,15 @@ $('photo-btn').addEventListener('click', e => { takePhoto(); e.currentTarget.blu
 $('photo-back').addEventListener('click', e => { exitPhoto(); e.currentTarget.blur(); });
 $('photo-finish').addEventListener('click', e => { photo.stop = true; e.currentTarget.blur(); });
 $('photo-save').addEventListener('click', e => { savePhoto(); e.currentTarget.blur(); });
-$('photo-album').addEventListener('click', e => { exitPhoto(); openAlbum(); e.currentTarget.blur(); });
+$('photo-album').addEventListener('click', e => { exitPhoto(false); openAlbum(); e.currentTarget.blur(); });     // false: don't re-capture the mouse, the album needs it
 $('album-btn').addEventListener('click', e => { openAlbum(); e.currentTarget.blur(); });
 $('album-close').addEventListener('click', e => { closeAlbum(); e.currentTarget.blur(); });
 $('album-viewclose').addEventListener('click', e => { albumBack(); e.currentTarget.blur(); });
 $('album-dl').addEventListener('click', e => { if (albumCurrent) downloadBlob(albumCurrent.blob, albumCurrent.id); e.currentTarget.blur(); });
 $('album-del').addEventListener('click', async e => { e.currentTarget.blur(); if (!albumCurrent) return; await albumDelete(albumCurrent.id); albumBack(); renderAlbum(); });
 $('reset-chairs').addEventListener('click', e => { phys?.resetChairs(); e.currentTarget.blur(); });
+$('aperture')?.addEventListener('click', e => { apertureIndex = (apertureIndex + 1) % APERTURES.length; applyQuality(); e.currentTarget.blur(); });
+$('denoise-btn')?.addEventListener('click', e => { denoiseOn = !denoiseOn; applyQuality(); e.currentTarget.blur(); });
 $('quality').addEventListener('click', e => {
     qualityIndex = (qualityIndex + 1) % QUALITIES.length;
     applyQuality(); e.currentTarget.blur();
@@ -541,7 +788,8 @@ async function takePhoto() {
     photo.state = 'preparing';
     photo.stop = false;
     photo.batch = 1;
-    photo.q = QUALITIES[qualityIndex];
+    photo.q = { ...QUALITIES[qualityIndex] };
+    photo.cam = null; photo.lens = 0; photo.focus = null; photo.focusSet = false;
     phys?.release();
     keys.clear();
     touchState.l = touchState.r = null; resetStick('l'); resetStick('r');
@@ -577,10 +825,19 @@ async function takePhoto() {
         syncCamera();
         camera.updateMatrixWorld(true);
         scene.updateMatrixWorld(true);
+        museumSky(true);
         softenSun(true);
+        // Depth of field: hand the tracer a camera with a lens, focused on whatever the crosshair points at.
+        let viewCam = camera;
+        const lens = APERTURES[apertureIndex].lens;
+        if (lens > 0 && PT?.PhysicalCamera) {
+            viewCam = makePhotoCamera(lens);
+            photo.cam = viewCam; photo.lens = lens; photo.focus = viewCam.focusDistance; photo.focusSet = focusManual != null;
+            photo.q.samples = Math.round(photo.q.samples * DOF_SAMPLE_BOOST);
+        }
         const t0 = performance.now();
-        t.setScene(scene, camera);                          // first photo builds the BVH (blocks for a few seconds); later ones just refit it
-        console.log(`photo: scene ${photo.firstBuild ? 'built' : 'refreshed'} in ${Math.round(performance.now() - t0)} ms`);
+        t.setScene(scene, viewCam);                          // first photo builds the BVH (blocks for a few seconds); later ones just refit it
+        console.log(`photo: scene ${photo.firstBuild ? 'built' : 'refreshed'} in ${Math.round(performance.now() - t0)} ms` + (photo.cam ? `, focus ${photo.focus.toFixed(2)} m, lens ${photo.lens} mm` : ''));
         photo.firstBuild = false;
     } catch (e) {
         console.error(e);
@@ -625,13 +882,22 @@ function developStep(now) {
     if (done) finishPhoto();
 }
 
-function finishPhoto() {
+async function finishPhoto() {
     const t = tracer;
     t.pausePathTracing = true;
     t.renderSample();                                       // redraw the final accumulation without adding to it
     const view = $('photo-view');
     view.width = canvas.width; view.height = canvas.height;
     view.getContext('2d').drawImage(canvas, 0, 0);          // must happen in this same task, right after the draw
+    photo.state = 'finishing';                              // (the live view stays frozen while the picture is cleaned up)
+    $('photo-finish').classList.add('hidden');
+    if (denoiseOn) {
+        setPhotoText('Cleaning up the noise…');
+        $('photo-fill').style.width = '0%';
+        const ok = await denoiseCanvas(view, DENOISE, p => { $('photo-fill').style.width = `${Math.round(p * 100)}%`; });
+        if (photo.state !== 'finishing') return;            // cancelled while cleaning
+        if (!ok) console.warn('denoise skipped (it could not run in this browser)');
+    }
     applyHalation(view);
     photo.state = 'done';
     $('photo-ui').classList.add('done');
@@ -646,12 +912,49 @@ function finishPhoto() {
         if (!blob) return;
         await albumAdd(blob);
         refreshAlbumCount();
-        if (photo.state === 'done') setPhotoText(`Done · ${finalSamples} samples · saved to your album`);
+        if (photo.state === 'done') setPhotoText(`Done · ${finalSamples} samples${photo.focus != null ? ` · focus ${photo.focus.toFixed(1)} m${photo.focusSet ? ' (yours)' : ''}` : ''} · saved to your album`);
     });
     const v = $('photo-view'); v.style.animation = 'none'; void v.offsetWidth; v.style.animation = '';   // replay the develop effect
     const card = $('photo-card'); card.style.animation = 'none'; void card.offsetWidth; card.style.animation = '';
-    setPhotoText(`Done · ${Math.floor(t.samples)} samples`);
+    setPhotoText(`Done · ${Math.floor(t.samples)} samples${photo.focus != null ? ` · focus ${photo.focus.toFixed(1)} m${photo.focusSet ? ' (yours)' : ''}` : ''}`);
     console.log(`photo: ${Math.floor(t.samples)} samples in ${((performance.now() - photo.startedAt) / 1000).toFixed(1)} s`);
+}
+
+// Denoise a 2D canvas in place. The work happens in a Web Worker (denoise.js) so the page stays smooth;
+// if a worker can't start, it runs on the main thread instead. Resolves true when it worked, false if it couldn't.
+function denoiseCanvas(cv, opts, onProgress) {
+    const ctx = cv.getContext('2d');
+    const img = ctx.getImageData(0, 0, cv.width, cv.height);
+    const W = cv.width, H = cv.height;
+    return new Promise(resolve => {
+        let settled = false;
+        const finish = (ok, pixels) => {
+            if (settled) return;
+            settled = true; photo.cancelDenoise = null;
+            if (ok && pixels) { img.data.set(pixels); ctx.putImageData(img, 0, 0); }
+            resolve(ok);
+        };
+        const onMain = async () => {
+            try {
+                const m = await import('./denoise.js');
+                const px = new Uint8ClampedArray(img.data);
+                await new Promise(r => setTimeout(r, 30));        // let the "cleaning up" message paint first
+                m.denoiseRGBA(px, W, H, opts, onProgress);
+                finish(true, px);
+            } catch (e) { console.warn(e); finish(false); }
+        };
+        try {
+            const w = new Worker(new URL('./denoise.js', import.meta.url), { type: 'module' });
+            photo.cancelDenoise = () => { w.terminate(); finish(false); };
+            w.onmessage = e => {
+                if (e.data.progress != null) onProgress?.(e.data.progress);
+                else { w.terminate(); finish(true, new Uint8ClampedArray(e.data.data)); }
+            };
+            w.onerror = () => { w.terminate(); photo.cancelDenoise = null; onMain(); };
+            const copy = img.data.slice();
+            w.postMessage({ data: copy.buffer, W, H, opts }, [copy.buffer]);
+        } catch { onMain(); }
+    });
 }
 
 // Halation: pick out the brightest parts of the picture, tint them red-orange, blur them wide, and add the
@@ -728,17 +1031,19 @@ async function savePhoto() {
     if (blob) downloadBlob(blob);
 }
 
-function exitPhoto() {
+function exitPhoto(relock = true) {
     if (photo.state === 'idle') return;
     if (tracer) tracer.pausePathTracing = true;
+    photo.cancelDenoise?.();
     softenSun(false);
+    museumSky(false);
     photo.state = 'idle';
     document.body.classList.remove('photo-on');
     $('photo-ui').classList.add('hidden');
     $('photo-ui').classList.remove('done');
     if (photo.introWasOpen) $('intro').classList.remove('hidden');
     clock.getDelta();                                       // don't count the photo's time as one giant step
-    if (entered && !isTouch && !params.has('nolock')) {
+    if (relock && entered && !isTouch && !params.has('nolock')) {
         try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag-to-look still works */ }
     }
 }
@@ -882,7 +1187,14 @@ function resize() {
     renderer.setSize(innerWidth, innerHeight, false);
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
-    if (photo.state === 'developing' && tracer) tracer.updateCamera();     // restart the photo at the new size
+    if (photo.state === 'developing' && tracer) {                           // restart the photo at the new size
+        if (photo.cam) {
+            photo.cam.aspect = camera.aspect;
+            photo.cam.updateProjectionMatrix();
+            photo.cam.bokehSize = photo.lens;                               // keep the same lens opening
+        }
+        tracer.updateCamera();
+    }
 }
 addEventListener('resize', resize);
 
@@ -904,20 +1216,24 @@ function step(dt) {
         s += THREE.MathUtils.clamp(touchState.l.dx / r, -1, 1);
     }
     if (entered || isTouch) {
+        let dx = 0, dz = 0;
         if (f || s) {
             tmp.set(s, f); if (tmp.length() > 1) tmp.normalize();
             const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED) * kneel);
             fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
             right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
-            const dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
-            const dz = (fwd.z * tmp.y + right.z * tmp.x) * speed * dt;
-            if (phys) {
+            dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
+            dz = (fwd.z * tmp.y + right.z * tmp.x) * speed * dt;
+        }
+        if (phys) {
+            if (dx || dz || phys.vertical) {            // in the museum gravity runs every frame, even when standing still
                 const p = phys.movePlayer(dx, dz, dt);
                 player.pos.x = p.x; player.pos.z = p.z;
-            } else {
-                player.pos.x += dx; player.pos.z += dz;
-                clampToRoom(player.pos);
+                if (phys.vertical) player.pos.y = p.y + EYE_ABOVE_FEET;
             }
+        } else if (dx || dz) {
+            player.pos.x += dx; player.pos.z += dz;
+            if (!IS_MUSEUM) clampToRoom(player.pos);
         }
     }
 }
@@ -935,6 +1251,7 @@ function frame() {
     const dt = Math.min(clock.getDelta(), 0.1);
     step(dt);
     updateZoom(dt);
+    updateFocusAid(dt);
     updateKneel(dt);
 
     syncCamera();
@@ -945,9 +1262,18 @@ function frame() {
         updatePrompt();
     }
     if (mixer) mixer.update(dt);
+    updateDoor();
     renderer.render(scene, camera);
 }
 
+function updateDoor() {
+    const D = IS_MUSEUM ? MUSEUM.door : ROOM_DOOR;
+    const dx = D.x - player.pos.x, dz = D.z - player.pos.z, dist = Math.hypot(dx, dz);
+    let near = (entered || isTouch) && dist < D.range;
+    if (near && IS_MUSEUM) near = Math.abs(player.pos.y - EYE_ABOVE_FEET - D.y) < 1.5;           // same floor as the door
+    if (near && dist > 0.4) near = (-Math.sin(player.yaw) * dx - Math.cos(player.yaw) * dz) / dist > 0.5;   // and facing it
+    if (near !== doorNear) { doorNear = near; $('leave-btn')?.classList.toggle('hidden', !near); }
+}
 const promptEl = $('prompt');
 let promptShown = false;
 function updatePrompt() {

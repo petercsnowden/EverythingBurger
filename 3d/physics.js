@@ -12,7 +12,12 @@ const G_CHAIR  = 0x0002FFF7;   // chairs: collide with everything except the vis
 const G_PLAYER_ONLY = 0x00080001;   // invisible blockers that stop the visitor walking into furniture (nothing else sees them)
 const G_RAY    = 0x0010FFF7;   // pick rays ignore those blockers
 
-export async function createPhysics({ THREE, chairNodes = [], propNodes = [], statics = [], obstacles = [], playerBoxes = [], room, floorTop = 0, ceilingY, playerStart }) {
+export async function createPhysics({
+    THREE, chairNodes = [], propNodes = [], blockNodes = [], statics = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
+    floorTop = 0, ceilingY, playerStart,
+    vertical = false,            // true: the visitor has gravity and can climb stairs (the museum); false: flat floor (the bedroom)
+    respawnBelow = -Infinity,    // fell below this height (feet): put the visitor back at the start
+}) {
     await RAPIER.init();
 
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -29,15 +34,17 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
                 .setCollisionGroups(groups ?? 0xFFFFFFFF),
         );
     };
-    const T = 1;                                   // wall thickness (outside the room)
-    const y0 = floorTop - T, y1 = ceilingY + T;
-    fixedBox(room.minX - 1, room.maxX + 1, y0, floorTop, room.minZ - 1, room.maxZ + 1);                 // floor
-    fixedBox(room.minX - 1, room.maxX + 1, ceilingY, y1, room.minZ - 1, room.maxZ + 1);                 // ceiling
-    fixedBox(room.minX - T, room.minX, y0, y1, room.minZ - T, room.maxZ + T);                           // -x wall
-    fixedBox(room.maxX, room.maxX + T, y0, y1, room.minZ - T, room.maxZ + T);                           // +x wall
-    fixedBox(room.minX - T, room.maxX + T, y0, y1, room.minZ - T, room.minZ);                           // -z wall
-    fixedBox(room.minX - T, room.maxX + T, y0, y1, room.maxZ, room.maxZ + T);                           // +z wall
-    for (const o of obstacles) fixedBox(o.minX, o.maxX, Math.max(o.minY ?? floorTop, floorTop), o.maxY ?? ceilingY, o.minZ, o.maxZ);
+    if (room) {                                    // the bedroom is a simple box; the museum has no shell (its barrier mesh does that job)
+        const T = 1;                               // wall thickness (outside the room)
+        const y0 = floorTop - T, y1 = ceilingY + T;
+        fixedBox(room.minX - 1, room.maxX + 1, y0, floorTop, room.minZ - 1, room.maxZ + 1);                 // floor
+        fixedBox(room.minX - 1, room.maxX + 1, ceilingY, y1, room.minZ - 1, room.maxZ + 1);                 // ceiling
+        fixedBox(room.minX - T, room.minX, y0, y1, room.minZ - T, room.maxZ + T);                           // -x wall
+        fixedBox(room.maxX, room.maxX + T, y0, y1, room.minZ - T, room.maxZ + T);                           // +x wall
+        fixedBox(room.minX - T, room.maxX + T, y0, y1, room.minZ - T, room.minZ);                           // -z wall
+        fixedBox(room.minX - T, room.maxX + T, y0, y1, room.maxZ, room.maxZ + T);                           // +z wall
+        for (const o of obstacles) fixedBox(o.minX, o.maxX, Math.max(o.minY ?? floorTop, floorTop), o.maxY ?? ceilingY, o.minZ, o.maxZ);
+    }
 
     // The visitor is stopped by simple blocks around furniture (so you can't wander into an open shelf);
     // chairs and props use the exact shapes below instead.
@@ -47,17 +54,17 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
     const MAX_TRIMESH_TRIS = 30000;     // anything denser (the mannequin head) just gets a box
     const _v = new THREE.Vector3();
     let staticTris = 0;
-    function addStaticNode(node) {
+    function addStaticNode(node, force = false) {      // force: no triangle limit, and hidden meshes count (the invisible barrier)
         node.updateWorldMatrix(true, true);
         const verts = [], idx = [];
         let base = 0;
         node.traverse(o => {
-            if (!o.isMesh || !o.geometry || o.visible === false) return;
+            if (!o.isMesh || !o.geometry || (o.visible === false && !force)) return;
             const pos = o.geometry.attributes.position;
             if (!pos) return;
             const index = o.geometry.index;
             const tris = (index ? index.count : pos.count) / 3;
-            if (tris > MAX_TRIMESH_TRIS) {
+            if (tris > MAX_TRIMESH_TRIS && !force) {
                 const bb = new THREE.Box3().setFromObject(o);
                 fixedBox(bb.min.x, bb.max.x, Math.max(bb.min.y, floorTop), bb.max.y, bb.min.z, bb.max.z);
                 return;
@@ -78,39 +85,63 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
     }
     const tStatic = performance.now();
     for (const node of statics) addStaticNode(node);
+    let escapeBox = null;      // a block outside this (or far below) has got out of the structure
+    if (boundary) {
+        addStaticNode(boundary, true); console.log('physics: invisible barrier added');
+        boundary.updateWorldMatrix(true, true);
+        escapeBox = new THREE.Box3().setFromObject(boundary).expandByScalar(0.4);
+    }
     console.log(`physics: ${statics.length} furniture meshes, ${staticTris} triangles, ${Math.round(performance.now() - tStatic)} ms`);
 
     /* ---------- player ---------- */
     const RADIUS = 0.25, HALF = 0.6;               // capsule: 1.7 m tall
     const playerBody = world.createRigidBody(
-        RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(playerStart.x, floorTop + HALF + RADIUS + 0.02, playerStart.z),
+        RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(playerStart.x, (playerStart.y ?? floorTop) + HALF + RADIUS + 0.02, playerStart.z),
     );
     const playerCollider = world.createCollider(RAPIER.ColliderDesc.capsule(HALF, RADIUS).setCollisionGroups(G_PLAYER), playerBody);
     const cc = world.createCharacterController(0.01);
     cc.setSlideEnabled(true);
     cc.setApplyImpulsesToDynamicBodies(false);   // we push chairs ourselves below (steadier)
+    if (vertical) {                              // museum: stairs and ramps
+        cc.enableAutostep(0.4, 0.12, false);     // step up kerbs and stairs of up to 40 cm
+        cc.enableSnapToGround(0.35);             // stay glued to the stairs on the way down
+        cc.setMaxSlopeClimbAngle(Math.PI * 0.3);
+        cc.setMinSlopeSlideAngle(Math.PI * 0.4);
+    }
 
-    const player = { x: playerStart.x, z: playerStart.z };
+    const FOOT = HALF + RADIUS;                    // capsule centre -> sole of the foot
+    const player = { x: playerStart.x, z: playerStart.z, y: (playerStart.y ?? floorTop) + FOOT + 0.02 };   // y = capsule centre
+    let vy = 0;
+    // Returns where the visitor's feet are: { x, y, z } (y only changes in the museum).
     function movePlayer(dx, dz, dt = 1 / 60) {
-        cc.computeColliderMovement(playerCollider, { x: dx, y: 0, z: dz }, undefined, G_PLAYER);
-        // Shove any chair we are leaning on: it moves along with the walker.
-        for (let i = 0, n = cc.numComputedCollisions(); i < n; i++) {
+        let dy = 0;
+        if (vertical && dt > 0) { vy = Math.max(vy - 9.81 * dt, -30); dy = vy * dt; }
+        cc.computeColliderMovement(playerCollider, { x: dx, y: dy, z: dz }, undefined, G_PLAYER);
+        // Shove any chair or block we are leaning on: it moves along with the walker.
+        if (dt > 0 && (dx || dz)) for (let i = 0, n = cc.numComputedCollisions(); i < n; i++) {
             const body = cc.computedCollision(i)?.collider?.parent();
             const ch = body && itemByHandle.get(body.handle);
-            if (!ch || ch.small || dt <= 0) continue;
+            if (!ch || ch.small) continue;
             let vx = dx / dt, vz = dz / dt;
-            const sp = Math.hypot(vx, vz), cap = 3.2;
+            const sp = Math.hypot(vx, vz), cap = ch.block ? 1.3 : 3.2;     // blocks are heavy: they go slowly, which also keeps them from punching through the barrier
             if (sp > cap) { vx *= cap / sp; vz *= cap / sp; }
             ch.body.setLinvel({ x: vx, y: ch.body.linvel().y, z: vz }, true);
         }
         const m = cc.computedMovement();
         player.x += m.x; player.z += m.z;
-        playerBody.setNextKinematicTranslation({ x: player.x, y: playerBody.translation().y, z: player.z });
-        return player;
+        if (vertical) {
+            player.y += m.y;
+            if (cc.computedGrounded() || m.y > dy + 1e-4) vy = 0;
+            if (player.y - FOOT < respawnBelow) { teleportPlayer(playerStart.x, playerStart.z, playerStart.y ?? floorTop); }
+        }
+        playerBody.setNextKinematicTranslation({ x: player.x, y: vertical ? player.y : playerBody.translation().y, z: player.z });
+        return { x: player.x, y: player.y - FOOT, z: player.z };
     }
-    function teleportPlayer(x, z) {
+    function teleportPlayer(x, z, feetY) {
         player.x = x; player.z = z;
-        const y = playerBody.translation().y;
+        if (feetY !== undefined) player.y = feetY + FOOT + 0.02;
+        vy = 0;
+        const y = vertical ? player.y : playerBody.translation().y;
         playerBody.setTranslation({ x, y, z }, true);
         playerBody.setNextKinematicTranslation({ x, y, z });
     }
@@ -205,7 +236,46 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
         return { body, collider: first, center: c, radius: 0.25 * (sz.x + sz.z), halfY: sz.y / 2 };
     }
 
-    function addItem(node, { mass, small }) {
+    /* A block is a plain box that can tumble any way (unlike chairs, which stay upright). Starts asleep so a stack stays stacked. */
+    let blockLift = 0;     // the stack is raised by this much so nothing starts buried in the (paper-thin) floor
+    function measureBlockLift(nodes) {
+        world.updateSceneQueries?.();
+        for (const { node } of nodes) {
+            node.updateWorldMatrix(true, true);
+            const bb = new THREE.Box3().setFromObject(node), c = bb.getCenter(new THREE.Vector3());
+            const hit = world.castRay(new RAPIER.Ray({ x: c.x, y: bb.min.y + 0.3, z: c.z }, { x: 0, y: -1, z: 0 }), 0.9, true);
+            if (!hit) continue;
+            const floorY = bb.min.y + 0.3 - (hit.timeOfImpact ?? hit.toi ?? 0);
+            blockLift = Math.max(blockLift, floorY + 0.004 - bb.min.y);
+        }
+        if (blockLift > 0) console.log(`physics: raising the blocks ${(blockLift * 100).toFixed(1)} cm onto the floor`);
+    }
+    function addBlockBody(node, mass) {
+        node.updateWorldMatrix(true, true);
+        const bb = new THREE.Box3().setFromObject(node);
+        const c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
+        c.y += blockLift;
+        const body = world.createRigidBody(
+            RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setLinearDamping(0.25).setAngularDamping(1.0).setCanSleep(true).setSleeping(true).setCcdEnabled(true),
+        );
+        const collider = world.createCollider(
+            RAPIER.ColliderDesc.cuboid(sz.x / 2 * 0.998, sz.y / 2 * 0.998, sz.z / 2 * 0.998)
+                .setMass(mass).setFriction(0.8).setRestitution(0.05).setCollisionGroups(G_CHAIR),
+            body,
+        );
+        const item = {
+            node, body, collider, small: false, block: true, mass, center: c.clone(), startY: c.y, synced: false,
+            radius: 0, halfY: sz.y / 2,
+            world0: node.matrixWorld.clone(),
+            parentInv: node.parent ? node.parent.matrixWorld.clone().invert() : new THREE.Matrix4(),
+        };
+        items.push(item);
+        itemByHandle.set(body.handle, item);
+        return item;
+    }
+
+    function addItem(node, { mass, small, block }) {
+        if (block) return addBlockBody(node, mass);
         if (!small) {
             const made = addChairBody(node, mass);
             if (made) {
@@ -267,6 +337,8 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
     }
     for (const { node, mass = 9 } of chairNodes) addItem(node, { mass, small: false });
     for (const { node, mass = 0.4 } of propNodes) addItem(node, { mass, small: true });
+    measureBlockLift(blockNodes);
+    for (const { node, mass = 30 } of blockNodes) addItem(node, { mass, block: true });
 
     const _M = new THREE.Matrix4(), _N = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
     function syncMeshes() {
@@ -292,7 +364,7 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
             ch.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
             ch.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
             ch.synced = false;
-            if (ch.small) ch.body.sleep();
+            if (ch.small || ch.block) ch.body.sleep();
         }
         syncMeshes();
     }
@@ -313,7 +385,7 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
         // a loose upright cylinder, as long as nothing solid is in front of it.
         let best = null;
         for (const it of items) {
-            if (it.small) continue;
+            if (it.small || it.block) continue;
             const p = it.body.translation();
             const ox = origin.x - p.x, oz = origin.z - p.z;
             const a = dir.x * dir.x + dir.z * dir.z;
@@ -337,7 +409,7 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
         const h = pickChair(origin, dir);
         if (!h) return false;
         grabbed = h.chair;
-        grabDist = grabbed.small ? Math.min(1.5, Math.max(0.8, h.dist)) : Math.min(2.0, Math.max(1.1, h.dist + 0.3));
+        grabDist = grabbed.small ? Math.min(1.5, Math.max(0.8, h.dist)) : grabbed.block ? Math.min(3.0, Math.max(1.9, h.dist + 0.6)) : Math.min(2.0, Math.max(1.1, h.dist + 0.3));
         grabbed.body.setGravityScale(0, true);
         grabbed.body.wakeUp();
         return true;
@@ -361,8 +433,10 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
             const b = grabbed.body, t = b.translation();
             const tx = camPos.x + camDir.x * grabDist, tz = camPos.z + camDir.z * grabDist;
             // chairs are dragged along the floor; small things are held where you look
-            const ty = grabbed.small ? Math.max(camPos.y + camDir.y * grabDist, floorTop + 0.1) : grabbed.startY + 0.12;
-            const k = grabbed.small ? 14 : 9, vmax = grabbed.small ? 6 : 5;
+            const ty = grabbed.small ? Math.max(camPos.y + camDir.y * grabDist, floorTop + 0.1)
+                : grabbed.block ? Math.max(camPos.y + camDir.y * grabDist, floorTop + grabbed.halfY + 0.02)
+                : grabbed.startY + 0.12;
+            const k = grabbed.small ? 14 : grabbed.block ? 7 : 9, vmax = grabbed.small ? 6 : grabbed.block ? 4 : 5;
             let vx = (tx - t.x) * k, vy = (ty - t.y) * k, vz = (tz - t.z) * k;
             const s = Math.hypot(vx, vy, vz);
             if (s > vmax) { vx *= vmax / s; vy *= vmax / s; vz *= vmax / s; }
@@ -371,6 +445,13 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
             b.setAngvel({ x: w.x * 0.8, y: w.y * 0.9, z: w.z * 0.8 }, true);
         }
         world.step();
+        if (escapeBox) {                        // safety net: a block that left the structure puts the whole pile back
+            for (const it of items) {
+                if (!it.block) continue;
+                const t = it.body.translation();
+                if (t.y < it.startY - 6 || !(t.x > escapeBox.min.x && t.x < escapeBox.max.x && t.z > escapeBox.min.z && t.z < escapeBox.max.z) || t.y !== t.y) { resetChairs(); break; }
+            }
+        }
         syncMeshes();
     }
 
@@ -386,7 +467,7 @@ export async function createPhysics({ THREE, chairNodes = [], propNodes = [], st
 
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, chairsMoving,
+        pickChair, grab, release, shove, chairsMoving, vertical,
         get grabbed() { return grabbed; },
     };
 }

@@ -20,7 +20,8 @@
     }
     </script>
 </head>
-<body>
+<body data-world="room">
+    <div id="fade" class="on"></div>
     <canvas id="stage" aria-label="Navigable 3D room"></canvas>
 
     <a class="back" href="../index.html">&larr; Back</a>
@@ -33,16 +34,18 @@
 
     <div id="intro" class="panel hidden">
         <h1>Come on in</h1>
-        <button id="enter" type="button">Enter</button>
+        <button id="enter" type="button">Enter room</button>
         <ul class="keys">
             <li><b>W A S D</b> / arrows — walk</li>
             <li><b>Mouse</b> — look (drag, or click Enter to capture)</li>
             <li><b>Shift</b> — hold to kneel</li>
             <li><b class="sym">+</b> / <b class="sym">&minus;</b> / scroll — zoom</li>
+            <li><b class="sym">[</b> / <b class="sym">]</b> — set photo focus, then scroll to fine-tune (G: auto)</li>
             <li><b>L</b> — photo album</li>
             <li><b>E</b> — hold to pick up a chair or bottle</li>
             <li><b>Click</b> — shove a chair or bottle</li>
             <li><b>P</b> / <b>R</b> — take a ray-traced photo</li>
+            <li><b>F</b> / click — at the door, leave</li>
             <li><b>Esc</b> — release mouse</li>
         </ul>
         <p class="touch-note">On a phone: left thumb walks, right thumb looks.</p>
@@ -55,12 +58,21 @@
                 <span id="zoom-val" aria-live="polite">1.0&times;</span>
                 <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
             </div>
+            <div id="focus-group" class="zoom focus hidden" role="group" aria-label="Photo focus distance">
+                <button id="focus-near" type="button" aria-label="Focus nearer">Near</button>
+                <button id="focus-val" type="button" aria-label="Switch between automatic and manual focus">Focus: auto</button>
+                <button id="focus-far" type="button" aria-label="Focus farther">Far</button>
+            </div>
             <button id="photo-btn" type="button">Take photo</button>
             <button id="album-btn" type="button">Album<span id="album-count"></span></button>
             <button id="quality" type="button">Photo quality: medium</button>
+            <button id="aperture" type="button">Blur: medium</button>
+            <button id="denoise-btn" type="button">Denoise: on</button>
             <button id="reset-chairs" type="button" class="hidden">Reset objects</button>
         </div>
     </div>
+
+    <button id="leave-btn" type="button" class="door-btn hidden">Leave through the door</button>
 
     <div id="cross" aria-hidden="true"></div>
     <div id="prompt" class="hidden">Hold <b>E</b> to carry · Click to shove</div>
@@ -116,4 +128,3 @@
     <script type="module" src="3d.js"></script>
 </body>
 </html>
- 

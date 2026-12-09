@@ -275,3 +275,22 @@ body.photo-on #stage { cursor: default; }
 #album-count, #album-pos, #zoom-val, #zoom-in, #zoom-out, .keys b.sym { font-family: var(--body); }
 .hud-btns .zoom button { font-weight: 700; }
 .keys b.sym { font-weight: 700; }
+
+/* ---------- leaving through the door ---------- */
+#fade { position: fixed; inset: 0; z-index: 90; background: #0d0d0d; opacity: 0; pointer-events: none; transition: opacity .45s ease; }
+#fade.on { opacity: 1; pointer-events: auto; }
+.door-btn {
+    position: fixed; left: 50%; bottom: max(90px, calc(env(safe-area-inset-bottom) + 70px)); transform: translateX(-50%); z-index: 20;
+    font-family: var(--display); font-size: 24px; letter-spacing: .03em; padding: 10px 28px;
+    background: var(--orange); color: var(--black); border: 3px solid var(--black); border-radius: 999px; cursor: pointer;
+    box-shadow: 4px 4px 0 var(--black); animation: door-in .25s ease both;
+}
+.door-btn:hover, .door-btn:focus-visible { background: var(--cream); outline: none; }
+.door-btn::after { content: "  (F)"; font-family: var(--body); font-size: 14px; opacity: .7; }
+@keyframes door-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+body.photo-on .door-btn, body.album-on .door-btn { display: none !important; }
+body.photo-on #fade:not(.on), body.album-on #fade:not(.on) { pointer-events: none; }
+
+/* photo focus control (next to the zoom control) */
+.hud-btns .zoom.focus button { font-size: 15px; padding: 3px 10px; font-weight: 400; }
+.hud-btns .zoom.focus #focus-val { min-width: 8.2em; font-family: var(--body); font-weight: 700; }
