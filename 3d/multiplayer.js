@@ -35,7 +35,7 @@ const SETTLE_TIME = 2.0;                       // seconds after joining before m
 
 const round = (n, d = 1000) => Math.round(n * d) / d;
 
-export async function createMultiplayer({ THREE, scene, camera, player, getPhys, world, loader, isTouch }) {
+export async function createMultiplayer({ THREE, scene, camera, player, getPhys, world, loader, isTouch, focusAid }) {
     const params = new URLSearchParams(location.search);
     const base = (params.get('mp') || MULTIPLAYER.url || '').replace(/\/+$/, '');
     if (!base) return null;
@@ -122,10 +122,10 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         };
         draw();
         document.fonts?.ready.then(draw);
-        const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthWrite: false });
+        const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthTest: false, depthWrite: false });   // depthTest off = the tag shows through walls
         const sp = new THREE.Sprite(mat);
         sp.scale.set(MULTIPLAYER.tag.width, MULTIPLAYER.tag.width * H / W, 1);
-        sp.renderOrder = 10;
+    999;
         sp.raycast = () => {};                 // never in the way of the focus line / crosshair
         return sp;
     }
@@ -174,7 +174,10 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const mix = n => { n = Math.imul(n ^ (n >>> 16), 0x85ebca6b); n = Math.imul(n ^ (n >>> 13), 0xc2b2ae35); return (n ^ (n >>> 16)) >>> 0; };   // scrambles a number (murmur3 finaliser)
     function headFor(id) {
         const t = headTemplates[headIndexFor(id)];
-        return t ? t.clone(true) : buildCamera();
+        if (t) return t.clone(true);
+const cam = buildCamera();
+focusAid?.(cam);
+return cam;
     }
         headSpecs.forEach(async (spec, k) => {
         try {
@@ -186,6 +189,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             m.position.set(...spec.offset);
             m.traverse(o => { if (o.isMesh) o.castShadow = true; });
             wrap.add(m);
+            focusAid?.(wrap);
             headTemplates[k] = wrap;
             console.log(`multiplayer: head model loaded: ${spec.model}`);
             for (const a of avatars.values()) if (headIndexFor(a.id) === k) { a.head.clear(); a.head.add(headFor(a.id)); }   // swap anyone already here who uses it
