@@ -252,10 +252,14 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             if (state[i] === 'remote') { toDynamic(i); }
             if (state[i] !== 'mine') { state[i] = 'mine'; quietFor[i] = 0; send({ t: 'claim', i, force: true }); }
         };
+        // The Jenga tower is the last run of objects; "reset objects" and "reset Jenga" each put back only their own part
+        const jFirst = items.findIndex(it => it.jenga), jLast = jFirst < 0 ? -1 : items.length - 1;
+        const settle = (lo, hi) => { for (let i = lo; i <= hi; i++) { if (state[i] === 'remote') toDynamic(i); state[i] = 'idle'; targets[i] = null; } };
         phys.hooks.onReset = () => {
-            for (let i = 0; i < items.length; i++) { if (state[i] === 'remote') toDynamic(i); state[i] = 'idle'; targets[i] = null; }
-            send({ t: 'reset' });
+            if (jFirst < 0) { settle(0, items.length - 1); send({ t: 'reset' }); return; }
+            settle(0, jFirst - 1); send({ t: 'reset', lo: 0, hi: jFirst - 1 });
         };
+        phys.hooks.onResetJenga = () => { if (jFirst < 0) return; settle(jFirst, jLast); send({ t: 'reset', lo: jFirst, hi: jLast, jenga: true }); };
     }
 
     /* ------------------------------------------------------------ the connection */
@@ -322,7 +326,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             }
             case 'objs': for (const e of m.list) follow(e[0], e.slice(1)); break;
             case 'rest': for (const e of m.list) applyRest(e[0], e.slice(1)); break;
-            case 'reset': phys?.resetChairs(true); for (let i = 0; i < items.length; i++) { toDynamic(i); } break;
+            case 'reset': if (m.jenga) phys?.resetJenga(true); else phys?.resetChairs(true); for (let i = 0; i < items.length; i++) { toDynamic(i); } break;
         }
     }
 

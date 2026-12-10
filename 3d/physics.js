@@ -16,10 +16,11 @@ const G_BALL_MINE   = 0x0040FFC6;   // a ball I threw (passes through the museum
 const G_BALL_THEIRS = 0x0040FFC0;   // someone else's ball (a picture of it): bounces off the walls only; their own computer does the knocking
 const G_SHOT        = 0x0040FFC6;   // what a flying arrow can hit
 const G_SCENERY = 0x01000040;  // distant scenery (the mountain, the water tower): only balls and arrows can touch it; the visitor and the furniture ignore it
+const JENGA_GRIP = 0.85, JENGA_HELD = 0.15;   // Jenga blocks grip hard while they sit, and slide easily while you are drawing one out
 const G_FOCUS  = 0x0010FFD7;   // autofocus rays: they ignore the player-only blockers and the invisible wall
 
 export async function createPhysics({
-    THREE, chairNodes = [], propNodes = [], blockNodes = [], statics = [], scenery = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
+    THREE, chairNodes = [], propNodes = [], blockNodes = [], floorPads = [], statics = [], scenery = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
     floorTop = 0, ceilingY, playerStart,
     vertical = false,            // true: the visitor has gravity and can climb stairs (the museum); false: flat floor (the bedroom)
     respawnBelow = -Infinity,    // fell below this height (feet): put the visitor back at the start
@@ -102,6 +103,9 @@ export async function createPhysics({
             if (tag) tagByHandle.set(col.handle, tag);
         }
     }
+    // The model's floor in some rooms only holds up things that walk on it (its surface is single-sided to loose objects), so
+    // anything that has to rest on such a floor gets a solid slab laid under its top surface.
+    for (const f of floorPads) fixedBox(f.minX, f.maxX, f.top - 0.4, f.top, f.minZ, f.maxZ, 0.9);
     const tStatic = performance.now();
     for (const node of statics) addStaticNode(node);
     for (const s of scenery) if (s.node) addStaticNode(s.node, true, G_SCENERY, s.tag);
@@ -260,31 +264,32 @@ export async function createPhysics({
     let blockLift = 0;     // the stack is raised by this much so nothing starts buried in the (paper-thin) floor
     function measureBlockLift(nodes) {
         world.updateSceneQueries?.();
-        for (const { node } of nodes) {
+        for (const { node, jenga } of nodes) {
             node.updateWorldMatrix(true, true);
             const bb = new THREE.Box3().setFromObject(node), c = bb.getCenter(new THREE.Vector3());
             const hit = world.castRay(new RAPIER.Ray({ x: c.x, y: bb.min.y + 0.3, z: c.z }, { x: 0, y: -1, z: 0 }), 0.9, true);
             if (!hit) continue;
             const floorY = bb.min.y + 0.3 - (hit.timeOfImpact ?? hit.toi ?? 0);
-            blockLift = Math.max(blockLift, floorY + 0.004 - bb.min.y);
+            if (jenga) node.userData.lift = Math.max(node.userData.lift ?? 0, floorY + 0.004 - bb.min.y);     // (each tower sits on its own floor)
+            else blockLift = Math.max(blockLift, floorY + 0.004 - bb.min.y);
         }
         if (blockLift > 0) console.log(`physics: raising the blocks ${(blockLift * 100).toFixed(1)} cm onto the floor`);
     }
-    function addBlockBody(node, mass) {
+    function addBlockBody(node, mass, opts = {}) {
         node.updateWorldMatrix(true, true);
         const bb = new THREE.Box3().setFromObject(node);
         const c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
-        c.y += blockLift;
+        c.y += opts.jenga ? (node.userData.lift ?? 0) : blockLift;
         const body = world.createRigidBody(
             RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setLinearDamping(0.25).setAngularDamping(1.0).setCanSleep(true).setSleeping(true).setCcdEnabled(true),
         );
         const collider = world.createCollider(
             RAPIER.ColliderDesc.cuboid(sz.x / 2 * 0.998, sz.y / 2 * 0.998, sz.z / 2 * 0.998)
-                .setMass(mass).setFriction(0.8).setRestitution(0.05).setCollisionGroups(G_CHAIR),
+                .setMass(mass).setFriction(opts.jenga ? JENGA_GRIP : 0.8).setRestitution(opts.jenga ? 0 : 0.02).setCollisionGroups(G_CHAIR),
             body,
         );
         const item = {
-            node, body, collider, small: false, block: true, mass, center: c.clone(), startY: c.y, synced: false,
+            node, body, collider, small: false, block: true, jenga: !!opts.jenga, floorY: opts.floorY, mass, center: c.clone(), startY: c.y, synced: false,
             radius: 0, halfY: sz.y / 2,
             world0: node.matrixWorld.clone(),
             parentInv: node.parent ? node.parent.matrixWorld.clone().invert() : new THREE.Matrix4(),
@@ -294,8 +299,8 @@ export async function createPhysics({
         return item;
     }
 
-    function addItem(node, { mass, small, block }) {
-        if (block) return addBlockBody(node, mass);
+    function addItem(node, { mass, small, block, jenga, floorY }) {
+        if (block) return addBlockBody(node, mass, { jenga, floorY });
         if (!small) {
             const made = addChairBody(node, mass);
             if (made) {
@@ -358,7 +363,7 @@ export async function createPhysics({
     for (const { node, mass = 9 } of chairNodes) addItem(node, { mass, small: false });
     for (const { node, mass = 0.4 } of propNodes) addItem(node, { mass, small: true });
     measureBlockLift(blockNodes);
-    for (const { node, mass = 30 } of blockNodes) addItem(node, { mass, block: true });
+    for (const { node, mass = 30, jenga, floorY } of blockNodes) addItem(node, { mass, block: true, jenga, floorY });
 
     const _M = new THREE.Matrix4(), _N = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
     function syncMeshes() {
@@ -378,19 +383,26 @@ export async function createPhysics({
 
     // Hooks for multiplayer (all optional): onTouch(item) just before the visitor grabs or shoves something,
     // onReset() when everything is put back (not called when resetChairs(true) is used by the network code).
-    const hooks = { onTouch: null, onReset: null };
-    function resetChairs(silent = false) {
+    const hooks = { onTouch: null, onReset: null, onResetJenga: null };
+    function putBack(ch) {
+        ch.body.setTranslation(ch.center, true);
+        ch.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+        ch.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        ch.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        ch.synced = false;
+        if (ch.small || ch.block) ch.body.sleep();
+    }
+    function resetChairs(silent = false) {           // everything except the Jenga tower
         release();
-        for (const ch of items) {
-            ch.body.setTranslation(ch.center, true);
-            ch.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
-            ch.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-            ch.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-            ch.synced = false;
-            if (ch.small || ch.block) ch.body.sleep();
-        }
+        for (const ch of items) if (!ch.jenga) putBack(ch);
         syncMeshes();
         if (!silent) hooks.onReset?.();
+    }
+    function resetJenga(silent = false) {            // only the Jenga tower
+        release();
+        for (const ch of items) if (ch.jenga) putBack(ch);
+        syncMeshes();
+        if (!silent) hooks.onResetJenga?.();
     }
 
     /* ---------- grab / shove ---------- */
@@ -435,12 +447,16 @@ export async function createPhysics({
         return hit ? (hit.timeOfImpact ?? hit.toi ?? maxDist) : maxDist;
     }
 
+    let grabOff = null;
     function grab(origin, dir) {
         const h = pickChair(origin, dir);
         if (!h) return false;
         hooks.onTouch?.(h.chair);
         grabbed = h.chair;
-        grabDist = grabbed.small ? Math.min(1.5, Math.max(0.8, h.dist)) : grabbed.block ? Math.min(3.0, Math.max(1.9, h.dist + 0.6)) : Math.min(2.0, Math.max(1.1, h.dist + 0.3));
+        grabOff = null;
+        if (grabbed.jenga) grabbed.collider.setFriction(JENGA_HELD);
+        if (grabbed.jenga) { const t0 = grabbed.body.translation(); grabOff = { x: t0.x - h.point.x, y: t0.y - h.point.y, z: t0.z - h.point.z }; }     // (a Jenga block is held by the spot you grabbed, not its middle)
+        grabDist = grabbed.small ? Math.min(1.5, Math.max(0.8, h.dist)) : grabbed.jenga ? Math.min(3.2, Math.max(0.9, h.dist)) : grabbed.block ? Math.min(3.0, Math.max(1.9, h.dist + 0.6)) : Math.min(2.0, Math.max(1.1, h.dist + 0.3));
         grabbed.body.setGravityScale(0, true);
         grabbed.body.wakeUp();
         return true;
@@ -448,6 +464,7 @@ export async function createPhysics({
     function release() {
         if (!grabbed) return;
         grabbed.body.setGravityScale(1, true);
+        if (grabbed.jenga) grabbed.collider.setFriction(JENGA_GRIP);
         grabbed = null;
     }
     function shove(origin, dir) {
@@ -510,24 +527,28 @@ export async function createPhysics({
         world.timestep = Math.min(Math.max(dt, 1 / 144), 1 / 30);
         if (grabbed) {
             const b = grabbed.body, t = b.translation();
-            const tx = camPos.x + camDir.x * grabDist, tz = camPos.z + camDir.z * grabDist;
+            const tx = camPos.x + camDir.x * grabDist + (grabOff ? grabOff.x : 0), tz = camPos.z + camDir.z * grabDist + (grabOff ? grabOff.z : 0);
             // chairs are dragged along the floor; small things are held where you look
             const ty = grabbed.small ? Math.max(camPos.y + camDir.y * grabDist, floorTop + 0.1)
-                : grabbed.block ? Math.max(camPos.y + camDir.y * grabDist, floorTop + grabbed.halfY + 0.02)
+                : grabbed.block ? Math.max(camPos.y + camDir.y * grabDist, (grabbed.floorY ?? floorTop) + grabbed.halfY + 0.02) + (grabOff ? grabOff.y : 0)
                 : grabbed.startY + 0.12;
-            const k = grabbed.small ? 14 : grabbed.block ? 7 : 9, vmax = grabbed.small ? 6 : grabbed.block ? 4 : 5;
+            const k = grabbed.small ? 14 : grabbed.jenga ? 6 : grabbed.block ? 7 : 9, vmax = grabbed.small ? 6 : grabbed.jenga ? 2.0 : grabbed.block ? 4 : 5;     // (a Jenga block is drawn out slowly, so the tower can survive)
             let vx = (tx - t.x) * k, vy = (ty - t.y) * k, vz = (tz - t.z) * k;
             const s = Math.hypot(vx, vy, vz);
             if (s > vmax) { vx *= vmax / s; vy *= vmax / s; vz *= vmax / s; }
             b.setLinvel({ x: vx, y: vy, z: vz }, true);
             const w = b.angvel();
-            b.setAngvel({ x: w.x * 0.8, y: w.y * 0.9, z: w.z * 0.8 }, true);
+            const aw = grabbed.jenga ? 0.5 : 0.8; b.setAngvel({ x: w.x * aw, y: w.y * (grabbed.jenga ? 0.6 : 0.9), z: w.z * aw }, true);
         }
         world.step();
         if (escapeBox) {                        // safety net: a block that left the structure puts the whole pile back
             for (const it of items) {
                 if (!it.block) continue;
                 const t = it.body.translation();
+                if (it.jenga) {                  // a Jenga block that somehow ends up far below its floor goes back to its place on its own
+                    if (t.y < it.floorY - 3 || t.y !== t.y) { it.body.setTranslation(it.center, true); it.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true); it.body.setLinvel({ x: 0, y: 0, z: 0 }, true); it.body.setAngvel({ x: 0, y: 0, z: 0 }, true); it.synced = false; }
+                    continue;
+                }
                 if (t.y < it.startY - 6 || !(t.x > escapeBox.min.x && t.x < escapeBox.max.x && t.z > escapeBox.min.z && t.z < escapeBox.max.z) || t.y !== t.y) { resetChairs(); break; }
             }
         }
@@ -546,7 +567,7 @@ export async function createPhysics({
 
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, chairsMoving, focusDistance, vertical, hooks, syncMeshes, addBall, guardBall, removeBody, castShot, pushItem,
+        pickChair, grab, release, shove, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, castShot, pushItem,
         get grabbed() { return grabbed; },
     };
 }

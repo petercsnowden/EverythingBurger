@@ -198,10 +198,10 @@ body #player-name-row + #enter { margin-top: 12px; }
 #album-btn { order: 1; }
 #aperture { order: 2; }
 #quality { order: 4; font-weight: 400 !important; font-size: 13px !important; opacity: .72; }
-#reset-chairs { order: 5; font-weight: 400 !important; font-size: 13px !important; opacity: .72; }
+#reset-chairs, #reset-jenga { order: 5; font-weight: 400 !important; font-size: 13px !important; opacity: .72; }
 .hud-btns .zoom { order: -2; }
 .hud-btns .zoom.focus { order: -1; }
-#quality:hover, #reset-chairs:hover { opacity: 1; }
+#quality:hover, #reset-chairs:hover, #reset-jenga:hover { opacity: 1; }
 
 /* zoom and focus controls */
 .zoom { display: inline-flex; align-items: center; gap: 2px; padding: 2px; background: rgba(28, 24, 20, .07); border-radius: 14px; }
@@ -471,11 +471,11 @@ body #mp-status { background: var(--cream); min-width: 10.5em; text-align: cente
 /* the bottom row */
 .hud-btns button { border: 2px solid transparent; border-radius: var(--wob-pill); }
 .hud-btns button:hover { background: #fff; border-color: var(--ink); }
-.hud-btns .zoom, .hud-btns .zoom.focus, #aperture, #quality, #reset-chairs {
+.hud-btns .zoom, .hud-btns .zoom.focus, #aperture, #quality, #reset-chairs, #reset-jenga {
     background: rgba(255, 243, 207, .93); border: 2px solid var(--ink); border-radius: var(--wob-pill); box-shadow: 2px 3px 0 var(--ink);
 }
-#aperture, #quality, #reset-chairs { padding: 6px 13px; opacity: 1 !important; }
-#aperture:hover, #quality:hover, #reset-chairs:hover { background: var(--cream); transform: rotate(-.8deg); }
+#aperture, #quality, #reset-chairs, #reset-jenga { padding: 6px 13px; opacity: 1 !important; }
+#aperture:hover, #quality:hover, #reset-chairs:hover, #reset-jenga:hover { background: var(--cream); transform: rotate(-.8deg); }
 #photo-btn { background: var(--orange) !important; border: var(--ink-line) !important; box-shadow: 3px 4px 0 var(--ink) !important; border-radius: var(--wob) !important; }
 #photo-btn:hover { transform: translate(-1px, -1px) rotate(-1deg); filter: none; background: var(--orange) !important; }
 #photo-btn:active { transform: translate(2px, 3px) !important; box-shadow: 1px 1px 0 var(--ink) !important; }

@@ -19,6 +19,7 @@ const MUSEUM = {
     fill: 0.6,                 // soft ambient fill for the live view (photos light the scene properly instead)
     blocks: /^block[1-6]$/i,   // the six stacked blocks that get physics
     blockMass: 30,             // kg each
+    jenga: { x: -34.9, z: -9.45, floorY: -4.6, layers: 18, L: 0.66, W: 0.22, H: 0.13, mass: 8 },     // the Jenga tower in the lower gallery's east room (floorY = that room's floor)
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
     door: { x: -56, z: 7.08, y: 5.69, range: 2.6 },   // the "My bedroom" door: walk up to it (within this many metres) and look at it to go back
     fallLimit: 12,             // fall this far below the start and you are put back at the door
@@ -474,8 +475,28 @@ function setupMuseum(root) {
         statics.push(child);
     }
     const blockFloor = blocks.length ? Math.min(...blocks.map(k => new THREE.Box3().setFromObject(k.node).min.y)) : M.spawn.y;
+
+    // A playable Jenga tower in the lower gallery's east room (the one with the single big painting): 18 layers of 3 wooden blocks,
+    // every layer turned a quarter. Each block is a physics block like the six on the tower, so it is shared with other visitors too.
+    const J = M.jenga;
+    root.updateMatrixWorld(true);
+    const rnd = (n) => { const x = Math.sin(n * 91.7 + 3.1) * 43758.5453; return x - Math.floor(x); };
+    const woods = [0xe0b87c, 0xd3a566, 0xe8c895, 0xc99658];
+    for (let layer = 0; layer < J.layers; layer++) {
+        for (let k = 0; k < 3; k++) {
+            const alongX = layer % 2 === 0, off = (k - 1) * (J.W + 0.004);
+            const m = new THREE.Mesh(
+                new THREE.BoxGeometry(alongX ? J.L : J.W, J.H, alongX ? J.W : J.L),
+                new THREE.MeshStandardMaterial({ color: woods[Math.floor(rnd(layer * 3 + k) * woods.length)], roughness: 0.78, metalness: 0 }),
+            );
+            m.name = `jenga_${layer}_${k}`;
+            m.position.copy(root.worldToLocal(new THREE.Vector3(J.x + (alongX ? 0 : off), J.floorY + 0.002 + J.H * (layer + 0.5), J.z + (alongX ? off : 0))));
+            root.add(m);
+            blocks.push({ node: m, mass: J.mass, jenga: true, floorY: J.floorY });
+        }
+    }
     console.log(`museum: ${statics.length} solid parts, ${blocks.length} blocks, barrier ${boundary ? 'yes' : 'NO'}, dome ${skyDome.length}`);
-    return { boundary, blocks, statics, blockFloor };
+    return { boundary, blocks, statics, blockFloor, floorPads: [{ minX: J.x - 4.4, maxX: J.x + 5.1, minZ: J.z - 4.45, maxZ: J.z + 4.45, top: J.floorY }] };
 }
 
 /* ------------------------------------------------------------------ museum lighting (code settings, no panel)
@@ -774,7 +795,7 @@ async function onLoaded(gltf) {
         const museum = setupMuseum(root);
         placeStart();
         physicsArgs = {
-            THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, statics: museum.statics, boundary: museum.boundary,
+            THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, floorPads: museum.floorPads, statics: museum.statics, boundary: museum.boundary,
             scenery: [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
             room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - MUSEUM.fallLimit,
             playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
@@ -1184,6 +1205,7 @@ $('album-wall')?.addEventListener('click', async e => {            // send this 
 $('album-dl').addEventListener('click', e => { if (albumCurrent) downloadBlob(albumCurrent.blob, albumCurrent.id); e.currentTarget.blur(); });
 $('album-del').addEventListener('click', async e => { e.currentTarget.blur(); if (!albumCurrent) return; await albumDelete(albumCurrent.id); albumBack(); renderAlbum(); });
 $('reset-chairs').addEventListener('click', e => { phys?.resetChairs(); e.currentTarget.blur(); });
+$('reset-jenga')?.addEventListener('click', e => { phys?.resetJenga(); e.currentTarget.blur(); });
 $('quality').addEventListener('click', e => {
     qualityIndex = (qualityIndex + 1) % QUALITIES.length;
     applyQuality(); e.currentTarget.blur();
@@ -1687,10 +1709,18 @@ function frame() {
     }
     if (mixer) mixer.update(dt);
     updateDoor();
+    updateJengaButton();
     renderer.render(scene, camera);
 }
 
 // Add ?doordebug to the page address to see why the Leave / Back label is or isn't showing.
+const jengaBtn = IS_MUSEUM ? $('reset-jenga') : null;
+function updateJengaButton() {           // the "Reset Jenga" button shows only while you are in the Jenga room
+    if (!jengaBtn) return;
+    const J = MUSEUM.jenga, p = player.pos;
+    const inside = !!phys && Math.abs(p.x - J.x) < 5.2 && Math.abs(p.z - J.z) < 4.9 && p.y > J.floorY + 0.5 && p.y < J.floorY + 4.3;
+    jengaBtn.classList.toggle('hidden', !inside);
+}
 const doorDebugEl = params.has('doordebug') ? Object.assign(document.body.appendChild(document.createElement('div')), { style: 'position:fixed;left:8px;bottom:8px;z-index:99;padding:4px 8px;background:rgba(0,0,0,.7);color:#fff;font:12px monospace;pointer-events:none' }) : null;
 function updateDoor() {
     const D = IS_MUSEUM ? MUSEUM.door : ROOM_DOOR;

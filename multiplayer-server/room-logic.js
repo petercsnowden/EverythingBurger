@@ -102,10 +102,14 @@ export class RoomLogic {
             case 'objs': return this.#objs(conn, m);
             case 'rest': return this.#rest(conn, m);
             case 'reset': {
-                this.owners.clear();
-                this.rests.clear();
+                // (optionally only for a run of object numbers: the Jenga tower and the other objects are reset separately)
+                const ranged = Number.isInteger(m.lo) && Number.isInteger(m.hi) && m.lo >= 0 && m.hi >= m.lo && m.hi < LIMITS.maxObjects;
+                if (ranged) {
+                    for (const i of [...this.owners.keys()]) if (i >= m.lo && i <= m.hi) this.owners.delete(i);
+                    for (const i of [...this.rests.keys()]) if (i >= m.lo && i <= m.hi) this.rests.delete(i);
+                } else { this.owners.clear(); this.rests.clear(); }
                 this.#changed();
-                this.#broadcast({ t: 'reset' }, conn.id);
+                this.#broadcast(ranged ? { t: 'reset', lo: m.lo, hi: m.hi, jenga: m.jenga === true } : { t: 'reset' }, conn.id);
                 break;
             }
         }
