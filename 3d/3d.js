@@ -19,6 +19,7 @@ const MUSEUM = {
     fill: 0.6,                 // soft ambient fill for the live view (photos light the scene properly instead)
     blocks: /^block[1-6]$/i,   // the six stacked blocks that get physics
     blockMass: 30,             // kg each
+    tieRack: { x: -57.0, z: 0.0, yaw: Math.PI / 2, scale: 0.36 },     // the tie rack on the walkway just ahead of where you arrive (yaw: which way it faces; its front is where you stand to browse)
     jenga: { x: -34.9, z: -9.45, floorY: -4.6, layers: 18, L: 0.66, W: 0.22, H: 0.13, mass: 8 },     // the Jenga tower in the lower gallery's east room (floorY = that room's floor)
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
     door: { x: -56, z: 7.08, y: 5.69, range: 2.6 },   // the "My bedroom" door: walk up to it (within this many metres) and look at it to go back
@@ -496,7 +497,10 @@ function setupMuseum(root) {
         }
     }
     console.log(`museum: ${statics.length} solid parts, ${blocks.length} blocks, barrier ${boundary ? 'yes' : 'NO'}, dome ${skyDome.length}`);
-    return { boundary, blocks, statics, blockFloor, floorPads: [{ minX: J.x - 4.4, maxX: J.x + 5.1, minZ: J.z - 4.45, maxZ: J.z + 4.45, top: J.floorY }] };
+    const TR = M.tieRack;           // the tie rack is solid (about 1.2 m deep, 1.9 m long, as tall as a person) so nobody walks through it
+    const rackHalfX = Math.abs(Math.sin(TR.yaw)) * 2.65 * TR.scale + Math.abs(Math.cos(TR.yaw)) * 1.71 * TR.scale, rackHalfZ = Math.abs(Math.cos(TR.yaw)) * 2.65 * TR.scale + Math.abs(Math.sin(TR.yaw)) * 1.71 * TR.scale;
+    const solidBoxes = [{ minX: TR.x - rackHalfX, maxX: TR.x + rackHalfX, minZ: TR.z - rackHalfZ, maxZ: TR.z + rackHalfZ, minY: M.spawn.y - 0.2, maxY: M.spawn.y + 1.8 }];
+    return { boundary, blocks, statics, blockFloor, solidBoxes, floorPads: [{ minX: J.x - 4.4, maxX: J.x + 5.1, minZ: J.z - 4.45, maxZ: J.z + 4.45, top: J.floorY }] };
 }
 
 /* ------------------------------------------------------------------ museum lighting (code settings, no panel)
@@ -746,7 +750,7 @@ loader.load(
 );
 
 let phys = null;
-let toss = null, wall = null, weather = null;     // thrown things (toss.js) and the photo wall (photowall.js)
+let toss = null, wall = null, weather = null, ties = null;     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
 
@@ -795,7 +799,7 @@ async function onLoaded(gltf) {
         const museum = setupMuseum(root);
         placeStart();
         physicsArgs = {
-            THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, floorPads: museum.floorPads, statics: museum.statics, boundary: museum.boundary,
+            THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, floorPads: museum.floorPads, solidBoxes: museum.solidBoxes, statics: museum.statics, boundary: museum.boundary,
             scenery: [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
             room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - MUSEUM.fallLimit,
             playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
@@ -834,8 +838,16 @@ async function onLoaded(gltf) {
         // tossables (Q = ball, hold left click = bow)
         try {
             const { createToss } = await import('./toss.js');
-            toss = createToss({ THREE, scene, camera, player, phys, mp, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
+            toss = createToss({ THREE, scene, camera, player, phys, mp, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
+        // the tie rack (museum only)
+        if (IS_MUSEUM) {
+            try {
+                const { createTies } = await import('./ties.js');
+                const R = MUSEUM.tieRack;
+                ties = createTies({ THREE, scene, camera, player, mp, loader, spot: { x: R.x, y: MUSEUM.spawn.y, z: R.z, yaw: R.yaw, scale: R.scale }, isTouch });
+            } catch (e) { console.warn('Tie rack unavailable:', e); }
+        }
         // weather (museum only): the same for everyone, taken from the clock
         if (IS_MUSEUM) {
             try {
@@ -857,7 +869,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get mp() { return mp; }, get toss() { return toss; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get ties() { return ties; }, get mp() { return mp; }, get toss() { return toss; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) { $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden'); }
     applyQuality();
@@ -1701,6 +1713,7 @@ function frame() {
     mp?.update(dt);
     toss?.update(dt);
     weather?.update(dt);
+    ties?.update(dt);
     wall?.update(dt, entered && !camPanelOpen);
 
     if (phys) {

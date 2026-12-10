@@ -21,7 +21,7 @@ export const TOSS = {
     fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null }) {
     const BALL_R = 0.09;
     const ORANGE = 0xff6031, INK = 0x1c1814, CREAM = 0xffe49f, BLUE = 0x95d4f0;
 
@@ -35,8 +35,9 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         const i = Math.floor(Math.random() * PALETTE.length);
         const j = (i + 1 + Math.floor(Math.random() * (PALETTE.length - 1))) % PALETTE.length;
         const g = new THREE.Group();
-        g.add(new THREE.Mesh(ballGeo, matFor(PALETTE[i])));
-        g.add(new THREE.Mesh(bandGeo, matFor(PALETTE[j])));                // the stripe round the middle: it shows the ball spinning
+        const snowing = getWeather?.()?.kind === 'snow';                   // it is snowing: the balls are snowballs
+        g.add(new THREE.Mesh(ballGeo, matFor(snowing ? 0xffffff : PALETTE[i])));
+        g.add(new THREE.Mesh(bandGeo, matFor(snowing ? 0xcfe0f5 : PALETTE[j])));                // the stripe round the middle: it shows the ball spinning
         return g;
     }
     /* Everything that flies is drawn as marker strokes in one flat colour, redrawn with a fresh wobble several times a second:
@@ -169,6 +170,8 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     const Q_STROKES = [[[-0.17, 0.2], [-0.12, 0.34], [0, 0.4], [0.13, 0.35], [0.17, 0.22], [0.1, 0.1], [0, 0.0], [-0.02, -0.12]]];
     const Q_MARKS = [{ x: -0.2, y: 0.0, rot: 0.26, size: 1.0, delay: 0 }, { x: 0.22, y: 0.1, rot: -0.3, size: 0.8, delay: 0.12 }];      // two, leaning away from each other
     const popOf = u => u <= 0 ? 0 : u < 0.2 ? u / 0.2 * 1.25 : u < 0.35 ? 1.25 - (u - 0.2) / 0.15 * 0.25 : 1;
+    const X_STROKES = [[[-0.15, 0.24], [-0.05, 0.12], [0.04, 0.0], [0.15, -0.13]], [[0.15, 0.24], [0.05, 0.11], [-0.04, 0.0], [-0.15, -0.14]]];     // a hand-drawn X (two crossing strokes)
+    let markKind = 'q';
     function drawQ(seed, age, fade) {
         qSm.begin();
         let k = 0;
@@ -182,6 +185,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             };
             for (let pass = 0; pass < 2; pass++) {
                 const j = pass ? 0.02 : 0.012, r = (pass ? 0.011 : 0.016) * Math.max(0.6, sc);
+                if (markKind === 'x') { for (const pts of X_STROKES) qSm.add(pts.map(([x, y]) => place(x, y, j)), r); continue; }
                 for (const pts of Q_STROKES) qSm.add(pts.map(([x, y]) => place(x, y, j)), r);
                 const dot = [[-0.035, -0.26], [0.035, -0.26], [0.035, -0.2], [-0.035, -0.2], [-0.035, -0.26]];            // the dot, a little scribbled square
                 qSm.add(dot.map(([x, y]) => place(x, y, j)), r * 0.8);
@@ -202,6 +206,17 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         camera.getWorldQuaternion(qSm.mesh.quaternion);
         qSm.mesh.scale.setScalar(S * 0.8);
     }
+    /* an arrow that flies through the hoop (either way) gets a pair of Xs */
+    function checkArrowHoop(a, y0) {
+        if (!hoopRim || a.hooped) return;
+        const y1 = a.p.y;
+        if ((y0 - hoopRim.y) * (y1 - hoopRim.y) > 0) return;               // did not cross the rim's height this step
+        const u = (hoopRim.y - y0) / ((y1 - y0) || 1e-6);
+        const cx = a.px0 + (a.p.x - a.px0) * u, cz = a.pz0 + (a.p.z - a.pz0) * u;
+        if (Math.hypot(cx - hoopRim.x, cz - hoopRim.z) >= HOOP.rimR - 0.04) return;
+        a.hooped = true; hoopSwing = Math.max(hoopSwing || 0, 0.45);
+        qT = 0; qTick = -1; markKind = 'x'; qSm.mesh.visible = true;
+    }
     function checkScore(b, t) {
         if (!hoopRim) return;
         const prev = b.prevY;
@@ -209,7 +224,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         if (prev === undefined || b.scoredAt && performance.now() - b.scoredAt < 2000) return;
         if (prev < hoopRim.y && t.y >= hoopRim.y && Math.hypot(t.x - hoopRim.x, t.z - hoopRim.z) < HOOP.rimR - 0.05) {     // up through it from below: a question mark
             b.scoredAt = performance.now(); hoopSwing = 0.5;
-            qT = 0; qTick = -1; qSm.mesh.visible = true;
+            qT = 0; qTick = -1; markKind = 'q'; qSm.mesh.visible = true;
             return;
         }
         if (prev > hoopRim.y && t.y <= hoopRim.y) {
@@ -538,7 +553,9 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 a.mesh.position.copy(a.p).addScaledVector(_d, -ARROW_LEN * 0.35);   // sunk in a little way
                 if (a.expires === 0.6) a.mesh.visible = false;
             } else {
+                const y0 = a.p.y; a.px0 = a.p.x; a.pz0 = a.p.z;
                 a.p.addScaledVector(_d, step);
+                checkArrowHoop(a, y0);
                 orient(a);
                 const rise = a.p.y - a.y0;                              // shot high into open sky? it ends as fireworks (but not while something solid is close below or ahead, like the tower)
                 const away = !overStructure || !overStructure(a.p.x, a.p.z);

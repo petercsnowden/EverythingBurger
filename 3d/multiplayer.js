@@ -133,7 +133,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         return sp;
     }
 
-    function addAvatar(id, name, pose) {
+    function addAvatar(id, name, pose, tie = -1) {
         if (avatars.has(id)) return avatars.get(id);
         const group = new THREE.Group();
         const head = new THREE.Group();
@@ -143,12 +143,33 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         tag.position.y = MULTIPLAYER.tag.height + 0.12;
         group.add(tag);
         scene.add(group);
-        const a = { id, group, head, tag, name, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }, fresh: true };
+        const a = { id, group, head, tag, name, tie, tieNode: null, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }, fresh: true };
         avatars.set(id, a);
+        applyTie(a);
         if (pose) setPose(a, pose.p, pose.y, pose.pt);
         updatePill();
         return a;
     }
+    /* ties: the tie rack gives us a way to make a tie (tieFactory); each visitor may be wearing one, which hangs under their camera */
+    let tieFactory = null;
+    const TIE_DROP = -0.125;                   // how far under the camera head the knot sits
+    function applyTie(a) {
+        if (a.tieNode) { a.group.remove(a.tieNode); a.tieNode = null; }
+        if (!(a.tie >= 0) || !tieFactory) return;
+        const node = tieFactory(a.tie);
+        if (!node) return;
+        node.position.y = TIE_DROP;
+        a.group.add(node);
+        a.tieNode = node;
+    }
+    let myTie = -1;
+    try { const v = parseInt(localStorage.getItem('eb_tie') ?? '-1', 10); if (v >= 0 && v < 64) myTie = v; } catch { /* no storage: fine */ }
+    function setMyTie(i) {
+        myTie = i >= 0 ? i : -1;
+        try { localStorage.setItem('eb_tie', String(myTie)); } catch { /* ignore */ }
+        if (connected) send({ t: 'tie', i: myTie });
+    }
+    function setTieFactory(f) { tieFactory = f; for (const a of avatars.values()) applyTie(a); }
     function removeAvatar(id) {
         const a = avatars.get(id);
         if (!a) return;
@@ -302,7 +323,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'welcome': {
                 connected = true; myId = m.id; joinedAt = performance.now();
                 lastWall = m.wall || []; wallHandler?.set(lastWall);
-                for (const p of m.players) addAvatar(p.id, p.name, p.pose);
+                for (const p of m.players) addAvatar(p.id, p.name, p.pose, p.tie ?? -1);
+                if (myTie >= 0) send({ t: 'tie', i: myTie });
                 for (const r of m.rests) applyRest(r[0], r.slice(1));
                 for (const o of m.owned) if (o.id !== myId) follow(o.i, o.tf);
                 updatePill();
@@ -318,6 +340,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'join': addAvatar(m.id, m.name); break;
             case 'leave': removeAvatar(m.id); break;
             case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
+            case 'tie': { const a = avatars.get(m.id); if (a) { a.tie = Number.isInteger(m.i) ? m.i : -1; applyTie(a); } break; }
             case 'pose': { const a = avatars.get(m.id); if (a) setPose(a, m.p, m.y, m.pt); break; }
             case 'own': {                                          // someone else is driving this object
                 if (m.id === myId) break;
@@ -408,6 +431,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             a.group.position.copy(a.pos);
             euler.set(a.pitch, a.yaw, 0);
             a.head.quaternion.setFromEuler(euler);
+            if (a.tieNode) { a.tieNode.rotation.y = a.yaw; a.tieNode.rotation.z = Math.sin(performance.now() / 700 + (Number(a.id) || 0)) * 0.04; }      // hangs facing the way they face, swaying a little
         }
         if (!phys) return;
 
@@ -478,7 +502,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     function setTagsVisible(on) { for (const a of avatars.values()) a.tag.visible = on; }
 
     return {
-        start, update, setTagsVisible,
+        start, update, setTagsVisible, setMyTie, setTieFactory,
+        get myTie() { return myTie; },
         get connected() { return connected; },
         get players() { return [...avatars.values()].map(a => ({ id: a.id, name: a.name, pos: a.pos.clone() })); },
         get states() { return state.slice(); },

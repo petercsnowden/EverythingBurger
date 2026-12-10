@@ -88,6 +88,12 @@ export class RoomLogic {
                 this.#broadcast({ t: 'name', id: conn.id, name: me.name }, conn.id);
                 break;
             }
+            case 'tie': {                                         // which tie (if any) this visitor is wearing
+                const i = Number.isInteger(m.i) && m.i >= -1 && m.i < 64 ? m.i : -1;
+                me.tie = i;
+                this.#broadcast({ t: 'tie', id: conn.id, i }, conn.id);
+                break;
+            }
             case 'pose': {
                 if (!vec(m.p, 3, 1e4) || !finite(m.y, 100) || !finite(m.pt, 100)) return;
                 me.pose = { p: m.p, y: m.y, pt: m.pt };
@@ -133,7 +139,7 @@ export class RoomLogic {
         }
         me.name = cleanName(m.name, `Guest ${conn.id}`);
         const players = [];
-        for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose });
+        for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose, tie: p.tie ?? -1 });
         const owned = [];
         for (const [i, o] of this.owners) owned.push({ i, id: o.id, tf: o.tf });
         conn.send(JSON.stringify({ t: 'welcome', id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));

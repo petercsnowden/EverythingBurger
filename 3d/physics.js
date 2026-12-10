@@ -20,7 +20,7 @@ const JENGA_GRIP = 0.85, JENGA_HELD = 0.15;   // Jenga blocks grip hard while th
 const G_FOCUS  = 0x0010FFD7;   // autofocus rays: they ignore the player-only blockers and the invisible wall
 
 export async function createPhysics({
-    THREE, chairNodes = [], propNodes = [], blockNodes = [], floorPads = [], statics = [], scenery = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
+    THREE, chairNodes = [], propNodes = [], blockNodes = [], floorPads = [], solidBoxes = [], statics = [], scenery = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
     floorTop = 0, ceilingY, playerStart,
     vertical = false,            // true: the visitor has gravity and can climb stairs (the museum); false: flat floor (the bedroom)
     respawnBelow = -Infinity,    // fell below this height (feet): put the visitor back at the start
@@ -105,6 +105,7 @@ export async function createPhysics({
     }
     // The model's floor in some rooms only holds up things that walk on it (its surface is single-sided to loose objects), so
     // anything that has to rest on such a floor gets a solid slab laid under its top surface.
+    for (const o of solidBoxes) fixedBox(o.minX, o.maxX, o.minY, o.maxY, o.minZ, o.maxZ, 0.8);
     for (const f of floorPads) fixedBox(f.minX, f.maxX, f.top - 0.4, f.top, f.minZ, f.maxZ, 0.9);
     const tStatic = performance.now();
     for (const node of statics) addStaticNode(node);
