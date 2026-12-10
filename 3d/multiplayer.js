@@ -150,23 +150,47 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         updatePill();
         return a;
     }
-    /* ties: the tie rack gives us a way to make a tie (tieFactory); each visitor may be wearing one, which hangs under their camera */
+    /* ties: the tie rack gives us a way to make a tie (tieFactory); each visitor may be wearing one.
+       It is tied to a point on the underside of the camera and swings from it like a pendulum, pulled down by gravity. */
     let tieFactory = null;
-    const TIE_DROP = -0.125;                   // how far under the camera head the knot sits
+    const TIE_ANCHOR = new THREE.Vector3(0, -0.095, 0.01);     // the point on the bottom of the camera box (in the camera's own space)
     function applyTie(a) {
         if (a.tieNode) { a.group.remove(a.tieNode); a.tieNode = null; }
         if (!(a.tie >= 0) || !tieFactory) return;
-        const node = tieFactory(a.tie);
-        if (!node) return;
-        node.position.y = TIE_DROP;
+        const worn = tieFactory(a.tie);
+        if (!worn) return;
+        const node = new THREE.Group();                // swings (stays lined up with the world, so "down" is always down)
+        node.add(worn);                                // turns to face the way the wearer faces
+        a.tieNode = node; a.tieFacing = worn;
+        a.tieSwing = { x: 0, z: 0, vx: 0, vz: 0, ready: false, last: new THREE.Vector3(), vel: new THREE.Vector3() };
         a.group.add(node);
-        a.tieNode = node;
     }
-    let myTie = -1;
-    try { const v = parseInt(localStorage.getItem('eb_tie') ?? '-1', 10); if (v >= 0 && v < 64) myTie = v; } catch { /* no storage: fine */ }
+    const TIE = { len: 0.3, damp: 3.2, g: 9.8, maxAngle: 1.2, maxAcc: 45 };
+    const tieAnchorPos = new THREE.Vector3(), tieAcc = new THREE.Vector3(), tieNewVel = new THREE.Vector3();
+    function updateTie(a, dt) {
+        const sw = a.tieSwing;
+        tieAnchorPos.copy(TIE_ANCHOR).applyQuaternion(a.head.quaternion);        // follows the camera as it tips up and down
+        a.tieNode.position.copy(tieAnchorPos);
+        a.tieFacing.rotation.y = a.yaw;
+        tieAnchorPos.add(a.group.position);                                        // world position of the hook
+        if (!sw.ready || dt <= 0) { sw.last.copy(tieAnchorPos); sw.vel.set(0, 0, 0); sw.ready = true; return; }
+        tieNewVel.copy(tieAnchorPos).sub(sw.last).divideScalar(dt);
+        tieAcc.copy(tieNewVel).sub(sw.vel).divideScalar(dt);
+        sw.vel.copy(tieNewVel); sw.last.copy(tieAnchorPos);
+        const ax = Math.max(-TIE.maxAcc, Math.min(TIE.maxAcc, tieAcc.x)), az = Math.max(-TIE.maxAcc, Math.min(TIE.maxAcc, tieAcc.z));
+        const n = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / n;
+        for (let k = 0; k < n; k++) {                                              // a hanging pendulum: gravity pulls it straight down, the hook moving drags it behind
+            sw.vx += (-(TIE.g / TIE.len) * sw.x - TIE.damp * sw.vx - ax / TIE.len) * h; sw.x += sw.vx * h;
+            sw.vz += (-(TIE.g / TIE.len) * sw.z - TIE.damp * sw.vz - az / TIE.len) * h; sw.z += sw.vz * h;
+        }
+        const mag = Math.hypot(sw.x, sw.z);
+        if (mag > TIE.maxAngle) { const f = TIE.maxAngle / mag; sw.x *= f; sw.z *= f; sw.vx *= .5; sw.vz *= .5; }
+        a.tieNode.rotation.set(-sw.z, 0, sw.x);                                     // bottom of the tie swings toward +x / +z
+    }
+    let myTie = -1;                                                                // everybody starts without a tie (it is not remembered between visits)
+    try { localStorage.removeItem('eb_tie'); } catch { /* fine */ }
     function setMyTie(i) {
         myTie = i >= 0 ? i : -1;
-        try { localStorage.setItem('eb_tie', String(myTie)); } catch { /* ignore */ }
         if (connected) send({ t: 'tie', i: myTie });
     }
     function setTieFactory(f) { tieFactory = f; for (const a of avatars.values()) applyTie(a); }
@@ -431,7 +455,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             a.group.position.copy(a.pos);
             euler.set(a.pitch, a.yaw, 0);
             a.head.quaternion.setFromEuler(euler);
-            if (a.tieNode) { a.tieNode.rotation.y = a.yaw; a.tieNode.rotation.z = Math.sin(performance.now() / 700 + (Number(a.id) || 0)) * 0.04; }      // hangs facing the way they face, swaying a little
+            if (a.tieNode) updateTie(a, dt);
         }
         if (!phys) return;
 
@@ -504,7 +528,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     return {
         start, update, setTagsVisible, setMyTie, setTieFactory,
         get myTie() { return myTie; },
-        get avatarTies() { return [...avatars.values()].map(a => ({ id: a.id, tie: a.tie, hasNode: !!a.tieNode })); },
+        get avatarTies() { return [...avatars.values()].map(a => ({ id: a.id, tie: a.tie, hasNode: !!a.tieNode, rot: a.tieNode ? [a.tieNode.rotation.x, a.tieNode.rotation.z] : null, top: a.tieNode ? a.tieNode.getWorldPosition(new THREE.Vector3()).toArray() : null, head: a.group.position.toArray() })); },
         get connected() { return connected; },
         get players() { return [...avatars.values()].map(a => ({ id: a.id, name: a.name, pos: a.pos.clone() })); },
         get states() { return state.slice(); },

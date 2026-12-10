@@ -91,66 +91,40 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         flash = '';
         layout();
         refresh();
+        kick(0.5);
     }
     function wearToggle() {
         worn = worn === sel ? -1 : sel;
         mp?.setMyTie?.(worn);
-        flash = worn === sel ? `you put on the ${TIE_LIST[sel].name.toLowerCase()} tie` : 'taken off';
+        flash = worn === sel ? 'put on \u2713' : 'taken off';
+        kick(0.4);
         refresh();
     }
 
     /* ---------- the prompt at the rack, and the lightbox ---------- */
-    const style = document.createElement('style');
-    style.textContent = `
-        #tie-prompt { position: fixed; left: 50%; bottom: calc(110px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 13; display: none; padding: 8px 18px; cursor: pointer;
-            background: rgba(255, 243, 207, .97); border: 2.5px solid #1c1814; border-radius: 30px 16px 28px 18px / 18px 28px 16px 30px; box-shadow: 3px 4px 0 #1c1814; font: 400 16px var(--body, Georgia, serif); color: #1c1814; }
-        #tie-prompt.on { display: block; }
-        #tie-prompt:hover { background: #ffe49f; }
-        #tie-prompt .tp-key, #tie-lb .tp-key { margin-left: 8px; padding: 1px 7px; font: 700 12px var(--body, Georgia, serif); background: rgba(255,255,255,.65); border: 1.5px solid #1c1814; border-radius: 6px; }
-        #tie-lb { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(28, 24, 20, .74); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); font: 400 16px var(--body, Georgia, serif); color: #1c1814; }
-        #tie-lb.on { display: flex; }
-        #tie-lb .lb-card { width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 14px 18px 16px; background: #fff3cf; border: 3px solid #1c1814; border-radius: 34px 18px 30px 20px / 20px 30px 18px 34px; box-shadow: 5px 6px 0 #1c1814; text-align: center; }
-        #tie-lb .lb-head { display: flex; align-items: center; justify-content: space-between; font-size: 20px; }
-        #tie-lb button { font: inherit; color: inherit; cursor: pointer; background: #fff; border: 2px solid #1c1814; border-radius: 999px; padding: 5px 15px; }
-        #tie-lb button:hover { background: #ffe49f; }
-        #tie-lb .lb-stage { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; margin: 6px 0 2px; }
-        #tie-lb canvas { width: min(300px, 62vw); height: min(400px, 40vh); background: radial-gradient(ellipse at 50% 45%, #fffaf0 0%, #ffe9b3 70%, #f6d98f 100%); border: 2.5px solid #1c1814; border-radius: 24px 14px 22px 16px / 16px 22px 14px 24px; touch-action: none; }
-        #tie-lb .lb-arrow { font-size: 30px; line-height: 1; padding: 6px 14px 10px; }
-        #tie-lb .lb-name { font-size: 22px; margin-top: 4px; }
-        #tie-lb .lb-name small { display: block; font-size: 13px; opacity: .68; margin-top: 1px; min-height: 1.2em; }
-        #tie-lb .lb-thumbs { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin: 10px 0 12px; }
-        #tie-lb .lb-thumbs button { width: 44px; height: 58px; padding: 0; overflow: hidden; border-radius: 12px; background: #fffaf0; opacity: .8; }
-        #tie-lb .lb-thumbs button.sel { opacity: 1; border-color: #ff6031; box-shadow: 0 0 0 2px #ff6031; background: #ffe9b3; }
-        #tie-lb .lb-thumbs button.on-me::after { content: "\\2713"; position: absolute; margin: -54px 0 0 28px; font-size: 14px; font-weight: 700; color: #ff6031; text-shadow: 0 0 2px #fff; }
-        #tie-lb .lb-thumbs img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
-        #tie-lb .lb-actions { display: flex; gap: 10px; justify-content: center; }
-        #tie-lb .lb-equip { background: #ff6031 !important; font-weight: 700; padding: 7px 22px !important; box-shadow: 2px 3px 0 #1c1814; }
-        #tie-lb .lb-equip:hover { filter: brightness(1.06); }
-        #tie-lb .lb-hint { margin-top: 8px; font-size: 12.5px; opacity: .62; }
-        body.photo-on #tie-prompt, body.album-on #tie-prompt { display: none !important; }`;
-    document.head.append(style);
-
     const prompt = document.createElement('div');
     prompt.id = 'tie-prompt';
-    prompt.innerHTML = `Browse the ties${isTouch ? '' : '<span class="tp-key">E</span>'}`;
+    prompt.innerHTML = isTouch ? 'Browse the <b>ties</b>' : 'Press <b>E</b> to browse the <b>ties</b>';
     document.body.append(prompt);
 
     const lb = document.createElement('div');
     lb.id = 'tie-lb';
-    lb.innerHTML = `<div class="lb-card" role="dialog" aria-label="Tie rack">
-        <div class="lb-head"><b>The tie rack</b><button type="button" class="lb-x" aria-label="Close">\u2715</button></div>
+    lb.innerHTML = `<div class="tie-card" role="dialog" aria-label="Tie rack">
+        <button type="button" class="lb-x" aria-label="Close">\u2715</button>
+        <h2>Tie <span>Rack</span></h2>
+        <p class="lb-lede">Pick one out. Everyone in the room can see it hanging from your camera.</p>
         <div class="lb-stage"><button type="button" class="lb-arrow lb-prev" aria-label="Previous tie">\u2039</button><canvas width="300" height="400"></canvas><button type="button" class="lb-arrow lb-next" aria-label="Next tie">\u203A</button></div>
         <div class="lb-name"><span></span><small></small></div>
         <div class="lb-thumbs"></div>
-        <div class="lb-actions"><button type="button" class="lb-equip"></button><button type="button" class="lb-done">Done</button></div>
-        <div class="lb-hint">${isTouch ? 'Swipe the arrows to browse' : 'Scroll, or use \u2190 \u2192, to browse \u00b7 Enter to equip \u00b7 Esc to close'}</div>
+        <div class="lb-actions"><button type="button" class="lb-equip"></button><button type="button" class="lb-done">Back to the museum</button></div>
+        <div class="lb-hint">${isTouch ? 'Tap the arrows or a tie to browse' : '<kbd>Scroll</kbd> or <kbd>\u2190</kbd><kbd>\u2192</kbd> browse \u00b7 <kbd>Enter</kbd> equip \u00b7 <kbd>Esc</kbd> close'}</div>
     </div>`;
     document.body.append(lb);
     const $lb = q => lb.querySelector(q);
     const nameEl = $lb('.lb-name span'), subEl = $lb('.lb-name small'), equipB = $lb('.lb-equip'), thumbs = $lb('.lb-thumbs'), stageCv = $lb('canvas');
     const thumbBtns = TIE_LIST.map((t, i) => {
         const b = document.createElement('button'); b.type = 'button'; b.title = t.name; b.innerHTML = '<img alt="">';
-        b.addEventListener('click', () => { sel = i; layout(); refresh(); });
+        b.addEventListener('click', () => { goTo(i); });
         thumbs.append(b); return b;
     });
     $lb('.lb-prev').addEventListener('click', () => step(-1));
@@ -159,13 +133,15 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     $lb('.lb-done').addEventListener('click', () => closeBox());
     equipB.addEventListener('click', () => wearToggle());
     lb.addEventListener('pointerdown', e => { if (e.target === lb) closeBox(); });
+    const goTo = i => { sel = i; flash = ''; layout(); refresh(); kick(0.5); };
 
     let flash = '';
     function refresh() {
         nameEl.textContent = TIE_LIST[sel].name;
-        const status = worn === sel ? 'equipped \u2713 \u2014 others see it hanging from your camera' : worn >= 0 ? `you are wearing: ${TIE_LIST[worn].name}` : 'not wearing a tie';
+        const status = worn === sel ? 'wearing this one \u2713' : worn >= 0 ? `you are wearing: ${TIE_LIST[worn].name}` : 'you are not wearing a tie';
         subEl.textContent = `${sel + 1} of ${TIE_LIST.length} \u00b7 ${flash || status}`;
-        equipB.textContent = worn === sel ? 'Take it off' : 'Equip this tie';
+        equipB.textContent = worn === sel ? 'Take it off' : 'Wear this tie';
+        equipB.classList.toggle('off', worn === sel);
         thumbBtns.forEach((b, i) => { b.classList.toggle('sel', i === sel); b.classList.toggle('on-me', i === worn); });
     }
     refresh();
@@ -182,18 +158,25 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         stageScene.add(new THREE.HemisphereLight(0xffffff, 0xcfc4b0, 2.1));
         const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(2, 3, 4); stageScene.add(key);
         stageCam = new THREE.PerspectiveCamera(30, 300 / 400, 0.1, 50);
-        stageCam.position.set(0, 0, 8.3);
+        stageCam.position.set(0, 0, 7.3);
         stageGroup = new THREE.Group(); stageScene.add(stageGroup);
+        const pivot = new THREE.Group(); pivot.position.y = 1.52; stageGroup.add(pivot);          // the tie's top sits on the rail
+        stageGroup.userData.pivot = pivot;
+        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 3.4, 20), new THREE.MeshStandardMaterial({ color: 0x6f6f6a, roughness: 0.45, metalness: 0.25 }));
+        rail.rotation.z = Math.PI / 2; rail.position.set(0, 1.6, 0); stageGroup.add(rail); stageGroup.userData.rails = [rail];
+        for (const x of [-1.7, 1.7]) { const cap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), rail.material); cap.position.set(x, 1.6, 0); stageGroup.add(cap); stageGroup.userData.rails.push(cap); }
     }
+    let swing = 0, swingV = 0;                                             // the tie in the box swings from the rail like a pendulum
+    const kick = v => { swingV += v * (Math.random() < .5 ? -1 : 1); };
     function setStageTie(i) {
-        stageGroup.clear();
+        stageGroup.userData.pivot.clear();
         stageIndex = i;
         const t = templates[i];
         if (!t) return;
         const inner = t.scene.clone(true);
-        inner.position.set(-t.bx, -(1.57 + 4.29) / 2, 0);
+        inner.position.set(-t.bx, -ROD_Y, 0);
         const holder = new THREE.Group(); holder.add(inner); holder.rotation.y = -Math.PI / 2;
-        stageGroup.add(holder);
+        stageGroup.userData.pivot.add(holder);
         stageGroup.userData.holder = holder;
     }
     function makeThumbs() {
@@ -201,24 +184,30 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         thumbsDone = true;
         const keep = stageIndex;
         const c2 = document.createElement('canvas'); c2.width = 96; c2.height = 128; const x2 = c2.getContext('2d');
+        stageGroup.userData.rails.forEach(r => r.visible = false);
         R3.setPixelRatio(1); R3.setSize(96, 128, false);
         stageCam.aspect = 96 / 128; stageCam.updateProjectionMatrix();
         TIE_LIST.forEach((t, i) => {
-            setStageTie(i); stageGroup.userData.holder.rotation.y = -Math.PI / 2 + 0.28;
+            setStageTie(i); stageGroup.userData.holder.rotation.y = -Math.PI / 2 + 0.28; stageGroup.userData.pivot.rotation.z = 0;
             R3.render(stageScene, stageCam);
             x2.clearRect(0, 0, 96, 128); x2.drawImage(R3.domElement, 0, 0, 96, 128);
             thumbBtns[i].firstChild.src = c2.toDataURL('image/png');
         });
         R3.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); R3.setSize(300, 400, false);
         stageCam.aspect = 300 / 400; stageCam.updateProjectionMatrix();
+        stageGroup.userData.rails.forEach(r => r.visible = true);
         setStageTie(keep);
     }
+    let lastT = 0;
     function loop(now) {
         if (!boxOpen) return;
         raf = requestAnimationFrame(loop);
+        const dt = Math.min(0.05, (now - lastT) / 1000 || 0.016); lastT = now;
         if (stageIndex !== sel) setStageTie(sel);
-        const h = stageGroup.userData.holder;
-        if (h) { h.rotation.y = -Math.PI / 2 + Math.sin(now / 1100) * 0.55; h.rotation.z = Math.sin(now / 1700) * 0.04; }
+        swingV += (-34 * swing - 2.6 * swingV) * dt; swing += swingV * dt;      // gravity pulling it back to hanging straight down
+        const p = stageGroup.userData.pivot, h = stageGroup.userData.holder;
+        p.rotation.z = swing;
+        if (h) h.rotation.y = -Math.PI / 2 + Math.sin(now / 1600) * 0.35 + swing * 0.6;
         R3.render(stageScene, stageCam);
     }
     let boxOpen = false;
@@ -228,7 +217,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         ensureStage();
         lb.classList.add('on');
         refresh();
-        stageIndex = -1; setStageTie(sel);
+        stageIndex = -1; setStageTie(sel); swing = 0.35; swingV = 0;
         makeThumbs();
         onModal?.(true);
         cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
