@@ -540,6 +540,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         sendPhoto(dataUrl) { if (!connected) return false; send({ t: 'photo', data: dataUrl }); return true; },
         // tossables: everyone sees what you throw; the one who gets hit says so
         setTossHandler(h) { tossHandler = h; },
+        tieOf(id) { return avatars.get(id)?.tie ?? -1; },          // which tie somebody is wearing (-1: none)
         sendToss(k, p, v) { send({ t: 'toss', k, p: p.map(x => round(x)), v: v.map(x => round(x)) }); },
         sendFlash() { send({ t: 'flash' }); },
         flashAt,

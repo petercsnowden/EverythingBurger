@@ -84,7 +84,7 @@ const APERTURE_MAX = 1.1;                     // slider range: 0 ... 1 is F_WIDE
 const fNumber = t => F_WIDE * Math.pow(F_NARROW / F_WIDE, Math.min(t, 1));
 const apertureName = t => t > 1 ? 'pin-sharp' : `f/${fNumber(t).toFixed(fNumber(t) < 10 ? 1 : 0)}`;
 const apertureLens = t => t > 1 ? 0 : LENS_AT_F1 / fNumber(t);
-const DEFAULT_APERTURE = Math.log(2.8 / F_WIDE) / Math.log(F_NARROW / F_WIDE);     // f/2.8 (the old "medium")
+const DEFAULT_APERTURE = APERTURE_MAX;     // deep focus: pin-sharp, everything in focus (the slider in the Camera panel still lets you blur the background)
 /* ISO: brightness of PHOTOS (400 = normal; the live view is not affected) and the film grain baked into them
    (GRAIN_PER_STOP brightness levels of grain for every doubling above 400). The slider glides from ISO 100 to 6400. */
 const ISO_MIN = 100, ISO_MAX = 6400, ISO_BASE = 400;
@@ -429,7 +429,7 @@ function applyQuality() {
     const setText = (id, t) => { const el = $(id); if (el) el.textContent = t; };
     setText('quality', `Photo quality: ${QUALITIES[qualityIndex].name}`);
     setText('aperture', camText());
-    $('focus-group')?.classList.toggle('hidden', !blurOn());    // focus only matters when blur is on
+    $('focus-group')?.classList.add('hidden');    // the on-screen focus buttons are gone (the focus slider in the Camera panel and the [ ] keys remain)
     updateFocusLabel();
 }
 
@@ -511,7 +511,7 @@ function setupMuseum(root) {
     console.log(`museum: ${statics.length} solid parts, ${blocks.length} blocks, barrier ${boundary ? 'yes' : 'NO'}, dome ${skyDome.length}`);
     const TR = M.tieRack;           // the tie rack is solid (about 1.2 m deep, 1.9 m long, as tall as a person) so nobody walks through it
     const rackHalfX = Math.abs(Math.sin(TR.yaw)) * 2.65 * TR.scale + Math.abs(Math.cos(TR.yaw)) * 1.71 * TR.scale, rackHalfZ = Math.abs(Math.cos(TR.yaw)) * 2.65 * TR.scale + Math.abs(Math.sin(TR.yaw)) * 1.71 * TR.scale;
-    const solidBoxes = [{ minX: TR.x - rackHalfX, maxX: TR.x + rackHalfX, minZ: TR.z - rackHalfZ, maxZ: TR.z + rackHalfZ, minY: M.spawn.y - 0.2, maxY: M.spawn.y + 1.8 }];
+    const solidBoxes = [{ minX: TR.x - rackHalfX, maxX: TR.x + rackHalfX, minZ: TR.z - rackHalfZ, maxZ: TR.z + rackHalfZ, minY: M.spawn.y - 0.2, maxY: M.spawn.y + 1.8, playerOnly: true }];   // playerOnly: balls and loose things pass through (and set the ties swinging)
     return { boundary, blocks, statics, blockFloor, solidBoxes, floorPads: [{ minX: J.x - 4.4, maxX: J.x + 5.1, minZ: J.z - 4.45, maxZ: J.z + 4.45, top: J.floorY }] };
 }
 
@@ -716,11 +716,10 @@ function setupCameraPanel() {
         panel.insertAdjacentHTML('beforeend', '<style>#cam-panel label.hidden { display: none; }</style>');
         const autoRow = document.createElement('div');
         autoRow.className = 'lp-btns'; autoRow.style.marginTop = '8px';
-        const ab = document.createElement('button'); ab.type = 'button'; ab.textContent = 'Auto focus';
-        ab.addEventListener('click', e => { toggleFocusAuto(); e.currentTarget.blur(); });
-        autoRow.append(ab);
-        const prevSync = focusPanelSync;
-        focusPanelSync = () => { prevSync(); ab.style.display = blurOn() ? '' : 'none'; ab.textContent = focusManual == null ? 'Focus by hand (from the crosshair)' : 'Back to auto focus'; };
+        const qb = document.createElement('button'); qb.type = 'button'; qb.id = 'quality';          // photo quality (how many samples a photo gathers) lives here now
+        qb.addEventListener('click', e => { qualityIndex = (qualityIndex + 1) % QUALITIES.length; applyQuality(); e.currentTarget.blur(); });
+        qb.textContent = `Photo quality: ${QUALITIES[qualityIndex].name}`;
+        autoRow.append(qb);
         panel.append(autoRow);
         focusPanelSync();
     }
@@ -859,6 +858,16 @@ async function onLoaded(gltf) {
                 const { createTies } = await import('./ties.js');
                 const R = MUSEUM.tieRack;
                 ties = createTies({ THREE, scene, camera, player, mp, loader, spot: { x: R.x, y: MUSEUM.spawn.y, z: R.z, yaw: R.yaw, scale: R.scale }, isTouch,
+                    getMovers: () => {          // everything flying or rolling around that can knock the ties: balls, arrows and loose objects
+                        const out = [];
+                        for (const m of toss?.movers?.() ?? []) out.push(m);
+                        for (const it of phys?.chairs ?? []) {
+                            const b = it.body; if (!b) continue;
+                            const p = b.translation(), v = b.linvel();
+                            out.push({ x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z, r: Math.max(0.12, Math.min(0.4, it.radius || 0.2)) });
+                        }
+                        return out;
+                    },
                     onModal: open => {
                         modalOpen = open;
                         if (open) { keys.clear?.(); toss?.cancel(); if (document.pointerLockElement) document.exitPointerLock(); }
@@ -883,7 +892,7 @@ async function onLoaded(gltf) {
                     b.textContent = text; b.disabled = true; clearTimeout(b._t);
                     b._t = setTimeout(() => { b.textContent = 'Hang on the wall'; b.disabled = false; }, 2400);
                 };
-                $('album-wall')?.classList.remove('hidden');
+                if (!isTouch) $('album-wall')?.classList.remove('hidden');          // (phones and tablets can see the wall, but not hang photos on it)
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
@@ -1292,10 +1301,7 @@ $('album-dl').addEventListener('click', e => { if (albumCurrent) downloadBlob(al
 $('album-del').addEventListener('click', async e => { e.currentTarget.blur(); if (!albumCurrent) return; await albumDelete(albumCurrent.id); albumBack(); renderAlbum(); });
 $('reset-chairs').addEventListener('click', e => { phys?.resetChairs(); e.currentTarget.blur(); });
 $('reset-jenga')?.addEventListener('click', e => { phys?.resetJenga(); e.currentTarget.blur(); });
-$('quality').addEventListener('click', e => {
-    qualityIndex = (qualityIndex + 1) % QUALITIES.length;
-    applyQuality(); e.currentTarget.blur();
-});
+applyQuality();
 
 /* On phones and tablets a photo is just a snapshot of what is on screen: instant, no ray tracing (that kept crashing phones). */
 async function snapPhoto() {

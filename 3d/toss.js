@@ -253,10 +253,10 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         scene.remove(b.mesh); phys.removeBody(b.body);
         balls.splice(i, 1);
     }
-    function spawnArrow(pos, vel, mine) {
+    function spawnArrow(pos, vel, mine, tie = mine ? (mp?.myTie ?? -1) : -1) {
         const mesh = makeArrow();
         mesh.position.copy(pos); scene.add(mesh);
-        arrows.push({ mesh, p: pos.clone(), v: vel.clone(), stuck: false, age: 0, mine, y0: pos.y, from: pos.clone() });
+        arrows.push({ mesh, p: pos.clone(), v: vel.clone(), stuck: false, age: 0, mine, y0: pos.y, from: pos.clone(), tie });
         orient(arrows[arrows.length - 1]);
         while (arrows.length > 24) { disposeArrow(arrows[0].mesh); arrows.shift(); }
     }
@@ -270,56 +270,62 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     /* ------------------------------------------------------------ fireworks and splashes, drawn as the same wobbly marker strokes */
     const bursts = [];
     const sprayMat = c => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false, fog: false });
-    const FW_N = 56, FW_LIFE = 2.1;
-    /* kind 'fw': orange (with a few pale strokes) sparks flying out in every direction, slowing and falling.
-       kind 'water': blue drops spilling out of a hit, in a fan around the surface, falling hard. */
-    function spray(kind, p, normal) {
-        const water = kind === 'water', n = water ? 40 : FW_N;
+    const FW_N = 40, FW_LIFE = 3.2, FW_TRAIL = 1.1;
+    /* a firework takes its colours from the tie its shooter is wearing (no tie: the usual orange) */
+    const FW_COLORS = [
+        [0xff5fa2, 0xffd23f, 0x6ee7b7, 0x7cc6ff],      // candy
+        [0xf8a8bc, 0x9fdcc0],                          // paper doll
+        [0x3fae5e, 0xe02b2b, 0xffd23f],                // christmas tree
+        [0xffb81c, 0xfffef6],                          // egg
+        [0xe02b2b, 0xff8a3d, 0xfff0e0],                // pepper
+        [0x2c4fe6, 0x7aa2ff, 0xffffff],                // blue
+        [0xd9a08a, 0xf1d7a0, 0x94887e],                // window
+        [0xd01f29, 0xffffff],                          // paisley
+        [0x74bfbd, 0x1c6d79, 0xd66948, 0xf1c275],      // rainbow
+    ];
+    /* fireworks: long stringy trails, like the water spilling from the tower - every spark flies out, slows and falls,
+       leaving a wobbly marker line behind it that shortens away at the end. */
+    function firework(p, tie = -1) {
+        const cols = FW_COLORS[tie] || [LINE_ORANGE, 0xffe49f];
+        const meshes = cols.map(c => { const s = strokeMesh(FW_N * 30, sprayMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
         const parts = [];
-        for (let i = 0; i < n; i++) {
-            let v;
-            if (water) {                                              // a fan around the surface normal, with a downward spill
-                const d = normal ? normal.clone() : V3(0, 1, 0);
-                v = d.multiplyScalar(2 + Math.random() * 5).add(V3((Math.random() - 0.5) * 6, Math.random() * 2.5, (Math.random() - 0.5) * 6));
-            } else {
-                const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), sp = 14 + Math.random() * 11;
-                v = V3(r * Math.cos(th) * sp, u * sp, r * Math.sin(th) * sp);
-            }
-            parts.push({ v, q: V3(p.x, p.y, p.z), pale: !water && i % 4 === 0 });
+        for (let i = 0; i < FW_N; i++) {
+            const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), sp = 10 + Math.random() * 12;
+            parts.push({ v: V3(r * Math.cos(th) * sp, u * sp, r * Math.sin(th) * sp), q: V3(p.x, p.y, p.z), hist: [], c: i % cols.length, seed: Math.random() * 100 });
         }
-        const main = strokeMesh(n * 2, sprayMat(water ? LINE_BLUE : LINE_ORANGE));
-        const pale = water ? null : strokeMesh(n * 2, sprayMat(0xffe49f));
-        for (const s of [main, pale]) if (s) { s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); }
-        bursts.push({ water, parts, main, pale, age: 0, life: water ? 1.5 : FW_LIFE, centre: V3(p.x, p.y, p.z), seed: Math.random() * 100 });
+        bursts.push({ fw: true, parts, meshes, age: 0, last: -1, life: FW_LIFE, centre: V3(p.x, p.y, p.z), seed: Math.random() * 100 });
     }
-    function firework(p) { spray('fw', p); }
     function updateBursts(dt) {
         for (let i = bursts.length - 1; i >= 0; i--) {
             const b = bursts[i]; b.age += dt;
             const dist = camera.position.distanceTo(b.centre);
-            const r = Math.max(b.water ? 0.008 : 0.04, dist * (b.water ? 0.0009 : 0.0045));          // thick enough to read from far away
-            const wob = Math.floor(b.age * 12), fade = Math.max(0, 1 - b.age / b.life);
-            b.main.begin(); b.pale?.begin();
-            b.parts.forEach((s, k) => {
+            const r = Math.max(0.035, dist * 0.004);          // thick enough to read from far away
+            const wob = Math.floor(b.age * 10);
+            for (const m of b.meshes) m.begin();
+            for (const [k, s] of b.parts.entries()) {
                 const v = s.v;
-                if (b.water) v.y -= 11 * dt; else { v.multiplyScalar(Math.pow(0.35, dt)); v.y -= 5 * dt; }
+                v.multiplyScalar(Math.pow(0.45, dt)); v.y -= 6 * dt;
                 s.q.addScaledVector(v, dt);
-                const tail = s.q.clone().addScaledVector(v, b.water ? -0.2 : -0.2);
-                const mid = s.q.clone().lerp(tail, 0.5);
-                const j = hash(b.seed + wob * 3.1 + k * 7.7) * (b.water ? 0.3 : 0.9);
-                mid.x += j; mid.z -= j;                              // a hand-drawn kink in every stroke
-                (s.pale ? b.pale : b.main).add([s.q, mid, tail], r);
-            });
-            b.main.end(); b.pale?.end();
-            const o = Math.min(1, fade * 1.6);
-            b.main.mesh.material.opacity = o; if (b.pale) b.pale.mesh.material.opacity = o;
-            if (b.age > b.life) { for (const s of [b.main, b.pale]) if (s) { scene.remove(s.mesh); s.dispose(); s.mesh.material.dispose(); } bursts.splice(i, 1); }
+                if (b.age - (s.t ?? -1) > 0.035) { s.hist.push({ q: s.q.clone(), t: b.age }); s.t = b.age; }
+                while (s.hist.length && b.age - s.hist[0].t > FW_TRAIL) s.hist.shift();      // the far end of the string fades away
+                if (s.hist.length < 2) continue;
+                const pts = s.hist.map((h, j) => {
+                    const a = j / s.hist.length, jx = hash(s.seed + wob * 3.1 + j * 1.7) * 0.3, jy = hash(s.seed + wob * 5.3 + j * 2.9) * 0.3;
+                    return h.q.clone().add(V3(jx, jy, -jx));
+                });
+                pts.push(s.q);
+                b.meshes[s.c].add(pts, r);
+            }
+            for (const m of b.meshes) m.end();
+            const o = Math.max(0, Math.min(1, (b.life - b.age) / 0.6));
+            for (const m of b.meshes) m.mesh.material.opacity = o;
+            if (b.age > b.life) { for (const m of b.meshes) { scene.remove(m.mesh); m.dispose(); m.mesh.material.dispose(); } bursts.splice(i, 1); }
         }
     }
     /* Water gushing out of the tower where an arrow hit: a few wobbly marker lines that arc outwards and fall, flowing for a moment.
        Each stream is the path of water leaving the hole: from the hole (while it is still flowing) out to the water that left first. */
     const waters = [];
-    const WATER_FLOW = 1.9, WATER_LIFE = 3.6, WATER_FALL = 2.0;
+    const WATER_FLOW = 5.5, WATER_LIFE = 9, WATER_FALL = 3.2;       // seconds it keeps pouring / until it is gone / how long each drop falls
     function waterSplash(hit, dir) {
         const out = V3(-dir.x, 0, -dir.z); if (out.lengthSq() < 1e-6) out.set(1, 0, 0); out.normalize();     // back the way the arrow came
         const streams = [];
@@ -329,7 +335,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             v.y = 0.5 + Math.random() * 2.5;
             streams.push({ v, seed: Math.random() * 100 });
         }
-        const main = strokeMesh(4 * 22, sprayMat(LINE_BLUE)), pale = strokeMesh(4 * 22, sprayMat(0xbfe6ff));
+        const main = strokeMesh(4 * 44, sprayMat(LINE_BLUE)), pale = strokeMesh(4 * 44, sprayMat(0xbfe6ff));
         for (const s of [main, pale]) { s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); }
         waters.push({ p0: V3(hit.point.x, hit.point.y, hit.point.z), streams, main, pale, age: 0 });
     }
@@ -341,8 +347,8 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             w.main.begin(); w.pale.begin();
             if (aMax > aMin) for (const [k, s] of w.streams.entries()) {
                 const pts = [], pts2 = [];
-                for (let j = 0; j <= 20; j++) {
-                    const a = aMin + (aMax - aMin) * (j / 20);
+                for (let j = 0; j <= 40; j++) {
+                    const a = aMin + (aMax - aMin) * (j / 40);
                     const q = V3(w.p0.x + s.v.x * a, w.p0.y + s.v.y * a - 4.9 * a * a, w.p0.z + s.v.z * a);
                     const jx = hash(s.seed + wob * 3.1 + j * 1.7) * 0.18 * a, jy = hash(s.seed + wob * 5.3 + j * 2.9) * 0.18 * a;
                     pts.push(q.clone().add(V3(jx, jy, -jx)));
@@ -480,7 +486,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     mp?.setTossHandler({
         remote(m) {
             const pos = new THREE.Vector3(...m.p), vel = new THREE.Vector3(...m.v);
-            if (m.k === 'ball') spawnBall(pos, vel, false); else spawnArrow(pos, vel, false);
+            if (m.k === 'ball') spawnBall(pos, vel, false); else spawnArrow(pos, vel, false, mp.tieOf?.(m.id) ?? -1);
         },
         hit(m) { splat(m.p); },
     });
@@ -561,7 +567,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 const away = !overStructure || !overStructure(a.p.x, a.p.z);
                 const wantsBurst = (a.v.y <= 0 && rise >= (away ? TOSS.fireworkRise : TOSS.fireworkRiseOverMuseum)) || (rise > 8 && a.p.distanceTo(a.from) > TOSS.fireworkRange);
                 if (wantsBurst && !phys.castShot(a.p, _down, 16) && !phys.castShot(a.p, _d, 30)) {
-                    firework(a.p); disposeArrow(a.mesh); arrows.splice(i, 1); continue;
+                    firework(a.p, a.tie); disposeArrow(a.mesh); arrows.splice(i, 1); continue;
                 }
                 if (a.age > 12 || a.p.y < -100) { disposeArrow(a.mesh); arrows.splice(i, 1); }       // flew off into the distance
             }
@@ -574,5 +580,12 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         }
     }
 
-    return { update, spawnArrow, spawnBall, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
+    // for the tie rack: where everything flying is and how fast it moves
+    function movers() {
+        const out = [];
+        for (const b of balls) { const p = b.body.translation(), v = b.body.linvel(); out.push({ x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z, r: BALL_R }); }
+        for (const a of arrows) if (!a.stuck) out.push({ x: a.p.x, y: a.p.y, z: a.p.z, vx: a.v.x, vy: a.v.y, vz: a.v.z, r: 0.04 });
+        return out;
+    }
+    return { update, movers, firework, waterSplash, spawnArrow, spawnBall, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
 }

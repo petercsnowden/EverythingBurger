@@ -785,3 +785,30 @@ body.touch .door-btn { bottom: max(14px, env(safe-area-inset-bottom)); min-heigh
     #tie-lb .lb-hint { display: none; }
     #tie-lb canvas { height: min(290px, calc(100vh - 28px)); }
 }
+
+/* ---- tie lightbox, second pass: no frame round the big tie (it hangs from a drawn line), dots instead of thumbnails, just an X to close ---- */
+#tie-lb .lb-cv { position: relative; width: min(290px, 56vw); height: min(380px, 40vh); flex: none; }
+#tie-lb canvas { position: relative; z-index: 1; width: 100%; height: 100%; background: none; border: 0; border-radius: 0; box-shadow: none; }
+#tie-lb .lb-line { position: absolute; z-index: 0; left: -14%; width: 128%; top: calc(10.2% - 8px); height: 16px; pointer-events: none; overflow: visible; }
+#tie-lb .lb-thumbs { gap: 8px; margin: 12px 0 14px; }
+#tie-lb .lb-thumbs button, body.touch #tie-lb .lb-thumbs button {
+    width: 46px; height: 46px; padding: 0; overflow: visible; border: 0; border-radius: 50%; background: none; box-shadow: none; opacity: .92;
+    transition: transform .14s ease;
+}
+#tie-lb .lb-thumbs button:hover { background: none; transform: translateY(-2px) rotate(-5deg) scale(1.06); }
+#tie-lb .lb-thumbs button:active { transform: scale(.94); box-shadow: none; }
+#tie-lb .lb-thumbs svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+#tie-lb .lb-thumbs button.sel { background: none; outline: 0; opacity: 1; transform: translateY(-3px) rotate(-6deg) scale(1.16); }
+#tie-lb .lb-thumbs button.sel svg { filter: drop-shadow(2px 3px 0 var(--orange)); }
+#tie-lb .lb-thumbs button.on-me::after { right: -3px; bottom: -3px; }
+#tie-lb .lb-name { margin-top: 10px; }
+.sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+body.touch #album-wall { display: none !important; }       /* phones and tablets can look at the wall's photos, not hang their own */
+@media (max-height: 520px) and (orientation: landscape) {
+    #tie-lb .lb-cv { width: min(230px, 32vw); height: min(290px, calc(100vh - 28px)); }
+    #tie-lb .lb-thumbs button, body.touch #tie-lb .lb-thumbs button { width: 40px; height: 40px; }
+    #tie-lb .lb-thumbs { gap: 7px; }
+}
+
+/* the photo-quality button now lives in the Camera panel: let it be as wide as its text */
+body #cam-panel #quality { width: auto; min-width: 0; white-space: nowrap; flex: none; opacity: 1 !important; font-size: 15px !important; padding: 5px 16px; display: inline-block; }

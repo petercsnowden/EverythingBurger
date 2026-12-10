@@ -14,10 +14,89 @@ export const TIE_LIST = [            // in the order they hang on the rack, left
     { file: 'paisley_tie', name: 'Paisley' },
     { file: 'rainbow_tie', name: 'Rainbow' },
 ];
+
+/* ---------- the little hand-drawn dots, one per tie (a sketchy circle with a picture of the tie's pattern inside) ---------- */
+const INK = '#1c1814';
+const jit = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
+function blobPath(cx, cy, r, seed, j = 0.045, n = 14) {            // a circle drawn by hand: a closed smooth curve through slightly uneven points
+    const pts = [];
+    for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2, rr = r * (1 + jit(seed + k * 3.7) * 2 * j); pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]); }
+    let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    for (let k = 0; k < n; k++) {
+        const p0 = pts[(k - 1 + n) % n], p1 = pts[k], p2 = pts[(k + 1) % n], p3 = pts[(k + 2) % n];
+        const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+        d += `C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+    }
+    return d + 'Z';
+}
+const ink = (d, w = 1.7, extra = '', color = INK) => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+const fillP = (d, c) => `<path d="${d}" fill="${c}" stroke="none"/>`;
+const blob = (cx, cy, r, seed, fill, j) => `${fillP(blobPath(cx + 1, cy + 1.2, r - 0.5, seed + 50, 0.03), fill)}${ink(blobPath(cx, cy, r, seed, j))}${ink(blobPath(cx, cy, r, seed + 9, j), 1, 'opacity=".7"')}`;   // colour slightly off the line, outline gone over twice
+const drop = (x, y, c, k) => `${fillP(`M${x - 5},${y + 3.5} Q${x - 5.6},${y - 5} ${x},${y - 5.4} Q${x + 5.6},${y - 5} ${x + 5},${y + 3.5}Z`, c)}${ink(`M${x - 5},${y + 3.5} Q${x - 5.6},${y - 5} ${x},${y - 5.4} Q${x + 5.6},${y - 5} ${x + 5},${y + 3.5}Z`, 1.3)}${ink(`M${x - 3},${y - 1.5} q1,-2 2.6,-2.2`, 0.9, 'opacity=".6"')}`;
+const flat = (cx, cy, r, seed, fill) => fillP(blobPath(cx, cy, r, seed, 0.03), fill);                  // a plain coloured dot, no outline
+const speck = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
+function brush(pts, w, color, seed = 1, j = 0.9, tip = 0.45) {                                           // one fat stroke from a big dry brush: wobbly line, rough edges, ends that thin out
+    const p = pts.map((q, k) => [q[0] + jit(seed + k * 5.1) * 2 * j, q[1] + jit(seed + k * 8.3) * 2 * j]);
+    const line = [];
+    for (let k = 0; k < p.length - 1; k++) {                                                             // sample a smooth curve through the points
+        const p0 = p[Math.max(0, k - 1)], p1 = p[k], p2 = p[k + 1], p3 = p[Math.min(p.length - 1, k + 2)];
+        for (let u = 0; u < 8; u++) {
+            const t = u / 8, t2 = t * t, t3 = t2 * t;
+            line.push([0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+                       0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)]);
+        }
+    }
+    line.push(p[p.length - 1]);
+    const n = line.length, L = [], R = [];
+    for (let i = 0; i < n; i++) {
+        const a = line[Math.max(0, i - 1)], b = line[Math.min(n - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+        const t = i / (n - 1), end = Math.min(1, t / 0.14, (1 - t) / 0.14), half = (w / 2) * (tip + (1 - tip) * Math.pow(Math.max(0, end), 0.6));
+        L.push([line[i][0] - (dy / len) * half * (1 + 0.3 * jit(seed + i * 2.1)), line[i][1] + (dx / len) * half * (1 + 0.3 * jit(seed + i * 2.1))]);
+        R.push([line[i][0] + (dy / len) * half * (1 + 0.3 * jit(seed + i * 3.7 + 9)), line[i][1] - (dx / len) * half * (1 + 0.3 * jit(seed + i * 3.7 + 9))]);
+    }
+    const poly = L.concat(R.reverse());
+    return `<path d="M${poly.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join('L')}Z" fill="${color}"/>`;
+}
+function streak(x1, y1, x2, y2, w, bend, seed, c) {                                                      // a brush stroke that swells and thins along its length
+    const n = 14, up = [], dn = [], nx = -(y2 - y1), ny = x2 - x1, len = Math.hypot(nx, ny) || 1;
+    for (let k = 0; k <= n; k++) {
+        const t = k / n, px = x1 + (x2 - x1) * t + (nx / len) * bend * Math.sin(Math.PI * t), py = y1 + (y2 - y1) * t + (ny / len) * bend * Math.sin(Math.PI * t);
+        const half = w * (0.35 + 0.65 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.9 + 0.05)), 0.7) * (1 + 0.45 * jit(seed + k * 2.3))) / 2;
+        up.push([px + (nx / len) * half, py + (ny / len) * half]); dn.push([px - (nx / len) * half, py - (ny / len) * half]);
+    }
+    const pts = up.concat(dn.reverse());
+    return `<path d="M${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('L')}Z" fill="${c}"/>`;
+}
+const clipDot = (id, seed, inner) => `<clipPath id="${id}"><path d="${blobPath(24, 24, 20, seed, 0.03)}"/></clipPath><g clip-path="url(#${id})">${inner}</g>`;
+const DOTS = [
+    /* candy store: big overlapping sweets that cover the whole dot */
+    () => clipDot('tie-cd', 1, flat(24, 24, 26, 1, '#ffc4dc') + [[10, 10, 9.5, '#ff8a2a'], [28, 7, 9, '#7fd36a'], [42, 14, 9.5, '#ffe066'], [20, 22, 8.5, '#ff6f9e'], [36, 25, 10, '#6bb8f0'], [6, 28, 9, '#7fd36a'], [20, 38, 10, '#b88cf0'], [40, 40, 9, '#ff8a2a'], [30, 42, 8, '#ff6f9e'], [8, 44, 8, '#ffe066'], [27, 20, 5, '#ffe066'], [12, 22, 5, '#6bb8f0']].map(([x, y, r, c]) => speck(x, y, r, c)).join('')),
+    /* paper doll: two pastel halves inside a ring of a few long sketched dashes */
+    () => fillP(`M24,6 A18,18 0 0 0 24,42 Q27,24 24,6Z`, '#f8c9d4') + fillP(`M24,6 A18,18 0 0 1 24,42 Q27,24 24,6Z`, '#bfe3cf') +
+        Array.from({ length: 10 }, (_, k) => { const a0 = (k / 10) * Math.PI * 2 + jit(k * 3.1) * 0.12, sw = 0.43 + jit(k * 7.7) * 0.12, r = 21 + jit(k * 5.3) * 1.6; const P = t => [24 + Math.cos(a0 + sw * t) * r, 24 + Math.sin(a0 + sw * t) * r]; return brush([P(0), P(0.5), P(1)], 3.6, INK, k + 20, 0.25, 0.6); }).join(''),
+    /* christmas tree: a green dot with one straight, slightly slanted string of lights */
+    () => flat(24, 24, 20, 7, '#2f7a45') + clipDot('tie-xm', 7, brush([[0, 15], [16, 21.5], [32, 28], [48, 34.5]], 3.2, INK, 4, 0.3, 0.55) +
+        brush([[11, 20], [11.2, 24], [11.6, 28.5]], 5, '#ff4a3a', 1, 0.25, 0.8) + brush([[26, 26.5], [26.3, 30.5], [26.8, 35]], 5, '#ffd24a', 2, 0.25, 0.8) + brush([[38.5, 31.5], [38.9, 35.5], [39.5, 40]], 5, '#5fc0ff', 3, 0.25, 0.8)),
+    /* egg: the whole dot is the fried egg, with a few rough light-brown crisp edges */
+    () => fillP('M5,22 C3,12 14,3.5 25,4.5 C37,4 46,12 44,24 C46,35 38,44.5 26,43.5 C14,45.5 6,36 7.5,30 C6,27 5.5,25 5,22Z', '#fffef6') + `<circle cx="24.5" cy="23.5" r="9" fill="#ffb81c"/>` +
+        brush([[42.5, 27], [41.5, 35], [35.5, 41.5], [27, 43]], 2.4, '#d6a66a', 31, 0.35, 0.35) + brush([[7.5, 19], [9.5, 11.5], [16, 6.5], [23, 5.8]], 2.4, '#d6a66a', 41, 0.35, 0.35) + brush([[34, 8.5], [40.5, 13]], 2, '#d6a66a', 51, 0.3, 0.3),
+    /* pepper: a black dot with red brush streaks running right across it */
+    () => flat(24, 24, 20, 13, '#1f1c1a') + clipDot('tie-pep', 13, streak(2, 34, 46, 13, 8, -4, 3, '#e8382c') + streak(1, 43, 47, 25, 5.5, 3, 8, '#ff5a3c') + streak(4, 22, 44, 6, 3.6, -2, 12, '#c8281e')),
+    /* blue */
+    () => flat(24, 24, 20, 16, '#2c4fe6'),
+    /* window: abstracted to a loose cross of two fat strokes that run off the edge of a dark dot */
+    () => flat(24, 24, 20, 19, '#2c2b30') + clipDot('tie-win', 19, brush([[24.5, -3], [23.5, 24], [25, 51]], 6.6, '#94887e', 3, 0.5, 0.9) + brush([[-3, 23.5], [24, 25], [51, 22.5]], 5.8, '#d9a08a', 6, 0.5, 0.9)),
+    /* paisley: one roughly sketched swirl on a red dot, starting off the edge */
+    () => flat(24, 24, 20, 22, '#d01f29') + clipDot('tie-pai', 22, brush([[-2, 46], [9, 33], [10, 19], [19, 11], [31, 13], [35, 23], [30, 30], [23, 28], [22, 22], [27, 20]], 4.4, '#ffffff', 5, 0.8, 0.5)),
+    /* rainbow: four tapered brush streaks across a white dot, in the tie's colours */
+    () => flat(24, 24, 20, 25, '#fdfcf6') + clipDot('tie-rb', 25, streak(0, 13, 48, 8.5, 8.6, -1.2, 3, '#74bfbd') + streak(0, 22, 48, 18, 8.2, 1.2, 6, '#1c6d79') + streak(0, 31, 48, 27.5, 8.6, -1.2, 9, '#d66948') + streak(0, 40, 48, 37, 8.2, 1.2, 12, '#f1c275')),
+];
+export const tieDot = i => `<svg viewBox="0 0 48 48" aria-hidden="true" focusable="false">${(DOTS[i] || DOTS[5])()}</svg>`;
+
 const ROD_Y = 4.29;                   // (in the rack's own units) the height the ties hang from in their own file
 const HANG_LIFT = 0.25;               // ...raised this much so their tops tuck over the bar (the bar's middle is at 4.57)
 
-export function createTies({ THREE, scene, camera, player, mp, loader = null, spot, isTouch = false, onModal = null }) {
+export function createTies({ THREE, scene, camera, player, mp, loader = null, spot, isTouch = false, onModal = null, getMovers = null }) {
     const gl = loader || new GLTFLoader();
     const root = new THREE.Group();
     root.name = 'tie-rack';
@@ -47,12 +126,14 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
                 g.scene.traverse(o => { if (o.isMesh) { o.material.side = THREE.DoubleSide; o.castShadow = true; } });
                 templates[i] = { scene: g.scene, bx };
                 const pivot = new THREE.Group();
-                pivot.position.set(bx, HANG_LIFT, 0);
+                pivot.position.set(bx, HANG_LIFT + ROD_Y, 0);       // the pivot sits at the bar the tie hangs from, so it can swing
+                pivot.rotation.order = 'XZY';                      // spin first, then swing in the rack's own directions
                 const tie = g.scene.clone(true);
                 tie.position.x -= bx;
+                tie.position.y -= ROD_Y;
                 pivot.add(tie);
                 root.add(pivot);
-                hangers[i] = { pivot, x: bx, shift: 0, spin: 0 };
+                hangers[i] = { pivot, x: bx, shift: 0, spin: 0, ax: 0, az: 0, wx: 0, wz: 0, len: Math.max(1, ROD_Y - bb.min.y), halfW: Math.max(0.25, (bb.max.x - bb.min.x) / 2) };
                 if (!sel && i === sel) layout(true);
             } catch (e) { console.warn(`tie could not be loaded: ${t.file}`, e); }
         }));
@@ -84,7 +165,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
             if (snap) { h.shift = h.shiftTo; h.spin = h.spinTo; apply(h); }
         });
     }
-    const apply = h => { h.pivot.position.x = h.x + h.shift; h.pivot.rotation.y = h.spin; };
+    const apply = h => { h.pivot.position.x = h.x + h.shift; h.pivot.rotation.set(h.ax, h.spin, h.az); };
     function step(d) {
         const n = TIE_LIST.length;
         sel = (sel + d + n) % n;
@@ -113,24 +194,24 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         <button type="button" class="lb-x" aria-label="Close">\u2715</button>
         <h2>Tie <span>Rack</span></h2>
         <p class="lb-lede">Pick one out. Everyone in the room can see it hanging from your camera.</p>
-        <div class="lb-stage"><button type="button" class="lb-arrow lb-prev" aria-label="Previous tie">\u2039</button><canvas width="300" height="400"></canvas><button type="button" class="lb-arrow lb-next" aria-label="Next tie">\u203A</button></div>
-        <div class="lb-name"><span></span><small></small></div>
-        <div class="lb-thumbs"></div>
-        <div class="lb-actions"><button type="button" class="lb-equip"></button><button type="button" class="lb-done">Back to the museum</button></div>
-        <div class="lb-hint">${isTouch ? 'Tap the arrows or a tie to browse' : '<kbd>Scroll</kbd> or <kbd>\u2190</kbd><kbd>\u2192</kbd> browse \u00b7 <kbd>Enter</kbd> equip \u00b7 <kbd>Esc</kbd> close'}</div>
+        <div class="lb-stage"><button type="button" class="lb-arrow lb-prev" aria-label="Previous tie">\u2039</button>
+            <div class="lb-cv"><svg class="lb-line" viewBox="0 0 400 20" preserveAspectRatio="none" aria-hidden="true"><path d="M-6,10 C50,6 120,13 200,9 S340,7 406,11" fill="none" stroke="#1c1814" stroke-width="3.2" stroke-linecap="round"/><path d="M-6,12.5 C60,10 130,15 210,11.5 S350,10 406,13" fill="none" stroke="#1c1814" stroke-width="1.4" stroke-linecap="round" opacity=".6"/></svg><canvas width="300" height="400" aria-hidden="true"></canvas></div>
+            <button type="button" class="lb-arrow lb-next" aria-label="Next tie">\u203A</button></div>
+        <div class="lb-name"><span></span><small class="sr-only" role="status" aria-live="polite"></small></div>
+        <div class="lb-thumbs" role="group" aria-label="All the ties"></div>
+        <div class="lb-actions"><button type="button" class="lb-equip"></button></div>
     </div>`;
     document.body.append(lb);
     const $lb = q => lb.querySelector(q);
     const nameEl = $lb('.lb-name span'), subEl = $lb('.lb-name small'), equipB = $lb('.lb-equip'), thumbs = $lb('.lb-thumbs'), stageCv = $lb('canvas');
     const thumbBtns = TIE_LIST.map((t, i) => {
-        const b = document.createElement('button'); b.type = 'button'; b.title = t.name; b.innerHTML = '<img alt="">';
+        const b = document.createElement('button'); b.type = 'button'; b.title = t.name; b.setAttribute('aria-label', t.name); b.innerHTML = tieDot(i);
         b.addEventListener('click', () => { goTo(i); });
         thumbs.append(b); return b;
     });
     $lb('.lb-prev').addEventListener('click', () => step(-1));
     $lb('.lb-next').addEventListener('click', () => step(1));
     $lb('.lb-x').addEventListener('click', () => closeBox());
-    $lb('.lb-done').addEventListener('click', () => closeBox());
     equipB.addEventListener('click', () => wearToggle());
     lb.addEventListener('pointerdown', e => { if (e.target === lb) closeBox(); });
     const goTo = i => { sel = i; flash = ''; layout(); refresh(); kick(0.5); };
@@ -138,8 +219,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     let flash = '';
     function refresh() {
         nameEl.textContent = TIE_LIST[sel].name;
-        const status = worn === sel ? 'wearing this one \u2713' : worn >= 0 ? `you are wearing: ${TIE_LIST[worn].name}` : 'you are not wearing a tie';
-        subEl.textContent = `${sel + 1} of ${TIE_LIST.length} \u00b7 ${flash || status}`;
+        subEl.textContent = `${TIE_LIST[sel].name}, ${sel + 1} of ${TIE_LIST.length}. ${worn === sel ? 'You are wearing it.' : worn >= 0 ? `You are wearing the ${TIE_LIST[worn].name} tie.` : 'You are not wearing a tie.'}`;       // (only read out by screen readers)
         equipB.textContent = worn === sel ? 'Take it off' : 'Wear this tie';
         equipB.classList.toggle('off', worn === sel);
         thumbBtns.forEach((b, i) => { b.classList.toggle('sel', i === sel); b.classList.toggle('on-me', i === worn); });
@@ -147,7 +227,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     refresh();
 
     /* the big preview: its own little renderer, made the first time the box opens */
-    let R3 = null, stageScene = null, stageCam = null, stageGroup = null, stageIndex = -1, raf = 0, thumbsDone = false;
+    let R3 = null, stageScene = null, stageCam = null, stageGroup = null, stageIndex = -1, raf = 0;
     function ensureStage() {
         if (R3) return;
         R3 = new THREE.WebGLRenderer({ canvas: stageCv, antialias: true, alpha: true, preserveDrawingBuffer: true });
@@ -160,11 +240,8 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         stageCam = new THREE.PerspectiveCamera(30, 300 / 400, 0.1, 50);
         stageCam.position.set(0, 0, 7.3);
         stageGroup = new THREE.Group(); stageScene.add(stageGroup);
-        const pivot = new THREE.Group(); pivot.position.y = 1.52; stageGroup.add(pivot);          // the tie's top sits on the rail
+        const pivot = new THREE.Group(); pivot.position.y = 1.52; stageGroup.add(pivot);          // the tie's top hangs from the drawn line (an SVG behind the canvas)
         stageGroup.userData.pivot = pivot;
-        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 3.4, 20), new THREE.MeshStandardMaterial({ color: 0x6f6f6a, roughness: 0.45, metalness: 0.25 }));
-        rail.rotation.z = Math.PI / 2; rail.position.set(0, 1.6, 0); stageGroup.add(rail); stageGroup.userData.rails = [rail];
-        for (const x of [-1.7, 1.7]) { const cap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), rail.material); cap.position.set(x, 1.6, 0); stageGroup.add(cap); stageGroup.userData.rails.push(cap); }
     }
     let swing = 0, swingV = 0;                                             // the tie in the box swings from the rail like a pendulum
     const kick = v => { swingV += v * (Math.random() < .5 ? -1 : 1); };
@@ -178,25 +255,6 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         const holder = new THREE.Group(); holder.add(inner); holder.rotation.y = -Math.PI / 2;
         stageGroup.userData.pivot.add(holder);
         stageGroup.userData.holder = holder;
-    }
-    function makeThumbs() {
-        if (thumbsDone || templates.filter(Boolean).length < TIE_LIST.length) return;
-        thumbsDone = true;
-        const keep = stageIndex;
-        const c2 = document.createElement('canvas'); c2.width = 96; c2.height = 128; const x2 = c2.getContext('2d');
-        stageGroup.userData.rails.forEach(r => r.visible = false);
-        R3.setPixelRatio(1); R3.setSize(96, 128, false);
-        stageCam.aspect = 96 / 128; stageCam.updateProjectionMatrix();
-        TIE_LIST.forEach((t, i) => {
-            setStageTie(i); stageGroup.userData.holder.rotation.y = -Math.PI / 2 + 0.28; stageGroup.userData.pivot.rotation.z = 0;
-            R3.render(stageScene, stageCam);
-            x2.clearRect(0, 0, 96, 128); x2.drawImage(R3.domElement, 0, 0, 96, 128);
-            thumbBtns[i].firstChild.src = c2.toDataURL('image/png');
-        });
-        R3.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); R3.setSize(300, 400, false);
-        stageCam.aspect = 300 / 400; stageCam.updateProjectionMatrix();
-        stageGroup.userData.rails.forEach(r => r.visible = true);
-        setStageTie(keep);
     }
     let lastT = 0;
     function loop(now) {
@@ -218,7 +276,6 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         lb.classList.add('on');
         refresh();
         stageIndex = -1; setStageTie(sel); swing = 0.35; swingV = 0;
-        makeThumbs();
         onModal?.(true);
         cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
     }
@@ -268,9 +325,51 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         openBox();
     });
 
+    /* ---------- being knocked about: balls, arrows and loose things pushing through the ties set them swinging ---------- */
+    const SW = { g: 10, damp: 0.9, max: 1.35, push: 1.6 };       // gravity/length (1/s²), friction, biggest swing (radians), how hard a hit shoves
+    const cosY = Math.cos(-spot.yaw), sinY = Math.sin(-spot.yaw), inv = 1 / spot.scale;
+    function knock(dt) {
+        const list = getMovers ? getMovers() : null;
+        if (list) for (const m of list) {
+            // into the rack's own units (its origin, turned and scaled)
+            const dx = m.x - spot.x, dz = m.z - spot.z;
+            const lx = (dx * cosY + dz * sinY) * inv, lz = (-dx * sinY + dz * cosY) * inv, ly = (m.y - spot.y) * inv;
+            if (Math.abs(lz) > 1.6 || lx < -6 || lx > 6 || ly < 0.5 || ly > ROD_Y + HANG_LIFT + 1) continue;
+            const vx = (m.vx * cosY + m.vz * sinY) * inv, vz = (-m.vx * sinY + m.vz * cosY) * inv;
+            const r = m.r * inv;
+            for (const h of hangers) {
+                if (!h) continue;
+                const px = h.pivot.position.x, py = h.pivot.position.y;
+                // the tie as a line from the bar down to its tip, following its current swing
+                const tx = px + h.len * Math.sin(h.az), ty = py - h.len * Math.cos(h.ax) * Math.cos(h.az), tz = -h.len * Math.sin(h.ax);
+                const ex = tx - px, ey = ty - py, ez = tz, L2 = ex * ex + ey * ey + ez * ez;
+                let t = ((lx - px) * ex + (ly - py) * ey + lz * ez) / L2; t = Math.max(0.05, Math.min(1, t));
+                const cx = px + ex * t - lx, cy = py + ey * t - ly, cz = ez * t - lz;
+                const w = h.halfW * 0.7 + r;
+                if (cx * cx + cy * cy + cz * cz > w * w) continue;
+                // a shove: the lower the hit, the bigger the swing; it follows the way the thing is moving
+                const f = t * SW.push / h.len, b = Math.min(1, 14 * dt);
+                const tgtX = -vz * f, tgtZ = vx * f;
+                if (Math.abs(tgtX) > Math.abs(h.wx) || tgtX * h.wx < 0) h.wx += (tgtX - h.wx) * b;
+                if (Math.abs(tgtZ) > Math.abs(h.wz) || tgtZ * h.wz < 0) h.wz += (tgtZ - h.wz) * b;
+            }
+        }
+        for (const h of hangers) {
+            if (!h) continue;
+            for (const ax of ['x', 'z']) {
+                const a = 'a' + ax, w = 'w' + ax;
+                h[w] += (-SW.g * Math.sin(h[a]) - SW.damp * h[w]) * dt;
+                h[a] += h[w] * dt;
+                if (Math.abs(h[a]) > SW.max) { h[a] = Math.sign(h[a]) * SW.max; if (h[a] * h[w] > 0) h[w] *= -0.3; }
+                if (Math.abs(h[a]) < 1e-4 && Math.abs(h[w]) < 1e-3) { h[a] = 0; h[w] = 0; }
+            }
+        }
+    }
     function update(dt) {
         checkNear();
+        dt = Math.min(dt, 0.05);
         const k = 1 - Math.exp(-10 * dt);
+        knock(dt);
         for (const h of hangers) {
             if (!h) continue;
             h.shift += (h.shiftTo - h.shift) * k;

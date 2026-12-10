@@ -105,7 +105,7 @@ export async function createPhysics({
     }
     // The model's floor in some rooms only holds up things that walk on it (its surface is single-sided to loose objects), so
     // anything that has to rest on such a floor gets a solid slab laid under its top surface.
-    for (const o of solidBoxes) fixedBox(o.minX, o.maxX, o.minY, o.maxY, o.minZ, o.maxZ, 0.8);
+    for (const o of solidBoxes) fixedBox(o.minX, o.maxX, o.minY, o.maxY, o.minZ, o.maxZ, 0.8, o.playerOnly ? G_PLAYER_ONLY : undefined);
     for (const f of floorPads) fixedBox(f.minX, f.maxX, f.top - 0.4, f.top, f.minZ, f.maxZ, 0.9);
     const tStatic = performance.now();
     for (const node of statics) addStaticNode(node);
