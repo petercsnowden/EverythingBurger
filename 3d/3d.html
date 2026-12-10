@@ -21,6 +21,13 @@
     </script>
 </head>
 <body data-world="room">
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+        <!-- gives the hand-drawn outlines their slightly wobbly edge (used by 3d.css) -->
+        <filter id="rough" x="-3%" y="-3%" width="106%" height="106%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="4" result="n"/>
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="4"/>
+        </filter>
+    </svg>
     <div id="fade" class="on"></div>
     <canvas id="stage" aria-label="Navigable 3D room"></canvas>
 
@@ -34,21 +41,21 @@
 
     <div id="intro" class="panel hidden">
         <h1>Peter's Room</h1>
-        <button id="enter" type="button">Enter</button>
+        <p class="lede">Walk around, move things, and take ray-traced photos.</p>
         <ul class="keys">
-            <li><b>W A S D</b> walk</li>
-            <li><b>Mouse</b> look </li>
-            <li><b>Shift</b> kneel</li>
-            <li><b class="sym">+</b>  <b class="sym">&minus;</b> / scroll — zoom</li>
-            <li><b class="sym">[</b>  <b class="sym">]</b> photo focus,  scroll to fine-tune </li>
-            <li><b>L</b> photo album</li>
-            <li><b>C</b> camera settings (aperture, ISO)</li>
-            <li><b>E</b> pick up object</li>
-            <li><b>Click</b> shove object</li>
-            <li><b>P</b>  <b>R</b> take a photo</li>
-            <li><b>Esc</b> camera settings (releases the mouse)</li>
+            <li><span class="caps"><b>W</b><b>A</b><b>S</b><b>D</b></span><span>Walk</span></li>
+            <li><span class="caps"><b>Mouse</b></span><span>Look around</span></li>
+            <li><span class="caps"><b>Shift</b></span><span>Kneel</span></li>
+            <li><span class="caps"><b class="sym">+</b><b class="sym">&minus;</b></span><span>Zoom (or scroll)</span></li>
+            <li><span class="caps"><b>P</b></span><span>Take a photo</span></li>
+            <li><span class="caps"><b>L</b></span><span>Photo album</span></li>
+            <li><span class="caps"><b>C</b><b>Esc</b></span><span>Camera settings</span></li>
+            <li><span class="caps"><b class="sym">[</b><b class="sym">]</b></span><span>Photo focus</span></li>
+            <li><span class="caps"><b>Space</b></span><span>Pick up an object</span></li>
+            <li><span class="caps"><b>Click</b></span><span>Shove an object</span></li>
         </ul>
         <p class="touch-note">On a phone: left thumb walks, right thumb looks.</p>
+        <button id="enter" type="button">Enter</button>
     </div>
 
     <div id="hud" class="hidden">
@@ -59,9 +66,9 @@
                 <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
             </div>
             <div id="focus-group" class="zoom focus hidden" role="group" aria-label="Photo focus distance">
-                <button id="focus-near" type="button" aria-label="Focus nearer">Near</button>
-                <button id="focus-val" type="button" aria-label="Switch between automatic and manual focus">Focus: auto</button>
-                <button id="focus-far" type="button" aria-label="Focus farther">Far</button>
+                <button id="focus-near" type="button" aria-label="Focus nearer">&lsaquo;</button>
+                <button id="focus-val" type="button" aria-label="Switch between automatic and manual focus">auto</button>
+                <button id="focus-far" type="button" aria-label="Focus farther">&rsaquo;</button>
             </div>
             <button id="photo-btn" type="button">Take photo</button>
             <button id="album-btn" type="button">Album<span id="album-count"></span></button>
@@ -74,7 +81,7 @@
     <button id="leave-btn" type="button" class="door-btn hidden">Leave through the door</button>
 
     <div id="cross" aria-hidden="true"></div>
-    <div id="prompt" class="hidden">Hold <b>E</b> to carry · Click to shove</div>
+    <div id="prompt" class="hidden">Hold <b>Space</b> to carry · Click to shove</div>
 
     <div id="stick-l" class="stick hidden"><i></i></div>
     <div id="stick-r" class="stick hidden"><i></i></div>

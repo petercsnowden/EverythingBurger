@@ -213,7 +213,7 @@ scene.add(fill);
 let qualityIndex = THREE.MathUtils.clamp(Number(params.get('q') ?? (isTouch ? 0 : 1)) || 0, 0, QUALITIES.length - 1);
 let apertureT = THREE.MathUtils.clamp(Number(params.get('blur') ?? DEFAULT_APERTURE), 0, APERTURE_MAX);
 let isoStops = DEFAULT_ISO;
-const blurOn = () => apertureLens(apertureT) > 0;
+const blurOn = () => true;          // the focus controls stay available even at pin-sharp, where they only drive the orange focus line
 let denoiseOn = params.get('denoise') !== '0';
 let PT = null;                 // the path tracer module, once loaded
 let tracer = null;
@@ -315,7 +315,7 @@ function updateFocusLabel() {
     focusPanelSync?.();
     const el = $('focus-val');
     if (!el) return;
-    const t = focusManual == null ? 'Focus: auto' : `Focus: ${focusManual.toFixed(1)} m`;
+    const t = focusManual == null ? 'auto' : `${focusManual.toFixed(1)} m`;
     if (el.textContent !== t) el.textContent = t;
 }
 function nudgeFocus(k) {
@@ -907,14 +907,14 @@ addEventListener('keydown', e => {
     if (e.code === 'BracketRight') { if (!e.repeat) focusHoldStart(1); e.preventDefault(); return; }
     if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
-    if (e.code === 'KeyE' && !e.repeat && phys && entered) {
+    if (e.code === 'Space' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
         phys.grab(camera.position, aim);
     }
     keys.add(e.code);
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
-addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'BracketLeft') focusHoldEnd(-1, FOCUS.step); if (e.code === 'BracketRight') focusHoldEnd(1, FOCUS.step); if (e.code === 'KeyE') phys?.release(); });
+addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'BracketLeft') focusHoldEnd(-1, FOCUS.step); if (e.code === 'BracketRight') focusHoldEnd(1, FOCUS.step); if (e.code === 'Space') phys?.release(); });
 addEventListener('blur', () => { keys.clear(); phys?.release(); });
 const aim = new THREE.Vector3();
 
