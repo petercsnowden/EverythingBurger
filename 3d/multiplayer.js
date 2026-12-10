@@ -19,7 +19,8 @@ export const MULTIPLAYER = {
        Files that are missing are skipped. If none can be loaded, the built-in box camera is used. */
     heads: [
             { model: 'models/heads/polaroid.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] },
-            { model: 'models/heads/viewmaster.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] }
+            { model: 'models/heads/buddyltoy.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] },
+            { model: 'models/heads/viewmaster.glb', scale: 0.1, rotationY: 90, offset: [0.812, -0.027, -0.07] }
     ],
     tag: { height: 0.34, width: 0.8 },         // the name tag: how far above the head, and how wide it is (metres)
     sendHz: 15,                                // how often your position is sent
