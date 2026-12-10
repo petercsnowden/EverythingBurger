@@ -788,7 +788,7 @@ async function onLoaded(gltf) {
     setupCameraPanel();
     if (phys) {
         try {
-            const { createMultiplayer } = await import('./multiplayer bad.js');
+            const { createMultiplayer } = await import('./multiplayer.js');
             mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch });
         } catch (e) { console.warn('Multiplayer unavailable:', e); }
     }
