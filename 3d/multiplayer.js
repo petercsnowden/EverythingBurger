@@ -11,15 +11,12 @@
 
 export const MULTIPLAYER = {
     url: '',                                   // e.g. 'wss://everything-burger-multiplayer.yourname.workers.dev'
-    /* The heads. Every visitor is given one of these at random (and everyone sees the same head on the same visitor).
-       Add as many as you like. Each entry is either just a file name, or { model, scale, rotationY, offset } to adjust it:
-         scale      1 = the model is already the right size (about 0.3 m wide)
-         rotationY  degrees, if your model faces another way (the lens should face -Z, the glTF/Blender "forward")
-         offset     metres, [right, up, forward] from the eye position
-       Files that are missing are skipped. If none can be loaded, the built-in box camera is used. */
-    heads: [
-        'models/heads/polaroid.glb'
-    ],
+    head: {                                    // the camera model. Make it face -Z (the direction "forward" is in Blender/glTF).
+        model: 'models/player_head.glb',       // optional: if this file exists it's used instead of the built-in camera
+        scale: 1,                              // 1 = the model is already the right size (about 0.3 m wide)
+        rotationY: 0,                          // degrees, if your model faces another way
+        offset: [0, 0, 0],                     // metres, [right, up, forward] from the eye position
+    },
     tag: { height: 0.34, width: 0.8 },         // the name tag: how far above the head, and how wide it is (metres)
     sendHz: 15,                                // how often your position is sent
     nameKey: 'everythingBurger.playerName',
@@ -79,6 +76,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
 
     /* ------------------------------------------------------------ other players */
     const avatars = new Map();                 // id -> { group, head, tag, name, pos, yaw, pitch, target }
+    let headTemplate = null;                   // the loaded model (if any); otherwise the built-in camera is used
 
     function buildCamera() {                   // a simple box camera, lens toward -Z
         const g = new THREE.Group();
@@ -131,7 +129,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         if (avatars.has(id)) return avatars.get(id);
         const group = new THREE.Group();
         const head = new THREE.Group();
-        head.add(headFor(id));
+        head.add(headTemplate ? headTemplate.clone(true) : buildCamera());
         group.add(head);
         const tag = makeTag(name || `Guest ${id}`);
         tag.position.y = MULTIPLAYER.tag.height + 0.12;
@@ -163,32 +161,26 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         a.tag = makeTag(name); a.tag.position.copy(pos); a.group.add(a.tag);
     }
 
-    // Load the head models listed in MULTIPLAYER.heads. headTemplates[k] is the loaded model k, or null while it's loading / if it's missing.
-    const headSpecs = (MULTIPLAYER.heads || []).map(h => ({ model: typeof h === 'string' ? h : h.model, scale: h.scale ?? 1, rotationY: h.rotationY ?? 0, offset: h.offset ?? [0, 0, 0] }));
-    const headTemplates = headSpecs.map(() => null);
-    // The same visitor id always maps to the same head, on every browser (a scrambled number, so neighbours don't get neighbouring heads).
-    const headIndexFor = id => headSpecs.length ? mix(id) % headSpecs.length : -1;
-    const mix = n => { n = Math.imul(n ^ (n >>> 16), 0x85ebca6b); n = Math.imul(n ^ (n >>> 13), 0xc2b2ae35); return (n ^ (n >>> 16)) >>> 0; };   // scrambles a number (murmur3 finaliser)
-    function headFor(id) {
-        const t = headTemplates[headIndexFor(id)];
-        return t ? t.clone(true) : buildCamera();
-    }
-    headSpecs.forEach(async (spec, k) => {
+    // Use your own camera model if there is one (models/player_head.glb); the built-in camera is used until then.
+    (async () => {
         try {
-            const head = await fetch(spec.model, { method: 'HEAD' });
+            const head = await fetch(MULTIPLAYER.head.model, { method: 'HEAD' });
             if (!head.ok) return;
-            const gltf = await loader.loadAsync(spec.model);
+            const gltf = await loader.loadAsync(MULTIPLAYER.head.model);
             const wrap = new THREE.Group();
             const m = gltf.scene;
-            m.scale.setScalar(spec.scale);
-            m.rotation.y = THREE.MathUtils.degToRad(spec.rotationY);
-            m.position.set(...spec.offset);
+            m.scale.setScalar(MULTIPLAYER.head.scale);
+            m.rotation.y = THREE.MathUtils.degToRad(MULTIPLAYER.head.rotationY);
+            m.position.set(...MULTIPLAYER.head.offset);
             m.traverse(o => { if (o.isMesh) o.castShadow = true; });
             wrap.add(m);
-            headTemplates[k] = wrap;
-            for (const a of avatars.values()) if (headIndexFor(a.id) === k) { a.head.clear(); a.head.add(headFor(a.id)); }   // swap anyone already here who uses it
-        } catch { /* that head can't be loaded: its visitors keep the built-in camera */ }
-    });
+            headTemplate = wrap;
+            for (const a of avatars.values()) {               // swap anyone already here
+                a.head.clear();
+                a.head.add(headTemplate.clone(true));
+            }
+        } catch { /* no custom model: the built-in camera stays */ }
+    })();
 
     /* ------------------------------------------------------------ shared objects */
     const state = items.map(() => 'idle');                    // 'idle' | 'mine' | 'remote'

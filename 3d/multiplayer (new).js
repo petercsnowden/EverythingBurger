@@ -1,0 +1,400 @@
+/* Multiplayer for the bedroom and the museum.
+
+   What you see of other visitors: a floating camera "head" that looks where they look, with a name tag above it.
+   What is shared: the chairs, bottles and blocks. Whoever pushes, grabs or knocks something is "driving" it, and
+   everyone else sees it move; when it stops, its resting place is remembered for people who arrive later.
+   Photos, the album and every camera setting stay private to each browser.
+
+   To switch it on, put your server's address in MULTIPLAYER.url below (see multiplayer-server/README.md).
+   While that is empty, this file does nothing and the pages work exactly as before.
+   For testing, add ?mp=ws://localhost:8787 to the page address. Add ?room=somecode to meet in a private room. */
+
+export const MULTIPLAYER = {
+    url: '',                                   // e.g. 'wss://everything-burger-multiplayer.yourname.workers.dev'
+    /* The heads. Every visitor is given one of these at random (and everyone sees the same head on the same visitor).
+       Add as many as you like. Each entry is either just a file name, or { model, scale, rotationY, offset } to adjust it:
+         scale      1 = the model is already the right size (about 0.3 m wide)
+         rotationY  degrees, if your model faces another way (the lens should face -Z, the glTF/Blender "forward")
+         offset     metres, [right, up, forward] from the eye position
+       Files that are missing are skipped. If none can be loaded, the built-in box camera is used. */
+    heads: [
+        'models/heads/polaroid.glb'
+    ],
+    tag: { height: 0.34, width: 0.8 },         // the name tag: how far above the head, and how wide it is (metres)
+    sendHz: 15,                                // how often your position is sent
+    nameKey: 'everythingBurger.playerName',
+};
+
+const OBJ_ACTIVE_SPEED = 0.15;                 // m/s: a loose object moving faster than this counts as "being driven by me"
+const OBJ_QUIET_SPEED = 0.04;                  // m/s: below this it counts as at rest...
+const OBJ_QUIET_TIME = 0.6;                    // ...once it has stayed that way this many seconds
+const SETTLE_TIME = 2.0;                       // seconds after joining before my own physics may claim anything (it is still settling)
+
+const round = (n, d = 1000) => Math.round(n * d) / d;
+
+export async function createMultiplayer({ THREE, scene, camera, player, getPhys, world, loader, isTouch }) {
+    const params = new URLSearchParams(location.search);
+    const base = (params.get('mp') || MULTIPLAYER.url || '').replace(/\/+$/, '');
+    if (!base) return null;
+    const code = (params.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+    const wsUrl = `${base}/ws/${world}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
+
+    const phys = getPhys();
+    const items = phys?.chairs || [];
+    const itemIndex = new Map(items.map((it, i) => [it, i]));
+    const RAPIER = phys?.RAPIER;
+
+    /* ------------------------------------------------------------ the little "N here" pill */
+    const style = document.createElement('style');
+    style.textContent = `
+    #mp-status { position: fixed; left: max(14px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 46px); z-index: 20; padding: 4px 12px; background: var(--cream, #FFE49F); color: #000; border: 2px solid #000; border-radius: 999px; font: 400 14px var(--body, Georgia, serif); pointer-events: none; }
+    #mp-status b { font-family: var(--display, cursive); font-weight: 400; letter-spacing: .03em; }
+    #mp-status.off { opacity: .75; }
+    body.photo-on #mp-status, body.album-on #mp-status { display: none !important; }
+    #player-name-row { margin: 0 0 14px; font-size: 14px; }
+    #player-name-row label { display: block; margin-bottom: 4px; font-family: var(--display, cursive); letter-spacing: .03em; }
+    #player-name { width: min(260px, 80%); padding: 7px 12px; font: 400 16px var(--body, Georgia, serif); text-align: center; background: #fff; color: #000; border: 2px solid #000; border-radius: 999px; outline: none; -webkit-user-select: text; user-select: text; }
+    #player-name:focus { border-color: var(--orange, #FF6031); }`;
+    document.head.append(style);
+    const pill = document.createElement('div');
+    pill.id = 'mp-status'; pill.className = 'off'; pill.textContent = 'Not connected yet';
+    document.body.append(pill);
+
+    // The name box on the welcome panel.
+    const intro = document.getElementById('intro'), enterBtn = document.getElementById('enter');
+    let nameInput = document.getElementById('player-name');
+    if (!nameInput && intro && enterBtn) {
+        const row = document.createElement('div');
+        row.id = 'player-name-row';
+        row.innerHTML = '<label for="player-name">Your name</label>';
+        nameInput = document.createElement('input');
+        nameInput.id = 'player-name'; nameInput.type = 'text'; nameInput.maxLength = 20; nameInput.placeholder = 'Guest'; nameInput.autocomplete = 'off';
+        nameInput.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') enterBtn.click(); });   // typing here must not walk or take photos
+        row.append(nameInput);
+        enterBtn.before(row);
+    }
+    try { if (nameInput) nameInput.value = localStorage.getItem(MULTIPLAYER.nameKey) || ''; } catch { /* storage unavailable */ }
+    const myName = () => (nameInput?.value || '').trim().slice(0, 20);
+    const saveName = () => { try { localStorage.setItem(MULTIPLAYER.nameKey, myName()); } catch { /* storage unavailable */ } };
+
+    /* ------------------------------------------------------------ other players */
+    const avatars = new Map();                 // id -> { group, head, tag, name, pos, yaw, pitch, target }
+
+    function buildCamera() {                   // a simple box camera, lens toward -Z
+        const g = new THREE.Group();
+        const body = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.55, metalness: 0.2 });
+        const trim = new THREE.MeshStandardMaterial({ color: 0xffe49f, roughness: 0.6 });
+        const glass = new THREE.MeshStandardMaterial({ color: 0x95d4f0, roughness: 0.05, metalness: 0.6, emissive: 0x1d4a66, emissiveIntensity: 0.5 });
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.19, 0.12), body);
+        const top = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.125), trim); top.position.y = 0.105;
+        const bump = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.07), body); bump.position.set(-0.08, 0.14, 0);
+        const flash = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.02), trim); flash.position.set(0.1, 0.13, -0.04);
+        const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.075, 0.08, 24), body); lens.rotation.x = Math.PI / 2; lens.position.z = -0.095;
+        const lensGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.01, 24), glass); lensGlass.rotation.x = Math.PI / 2; lensGlass.position.z = -0.138;
+        g.add(box, top, bump, flash, lens, lensGlass);
+        g.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+        return g;
+    }
+
+    function makeTag(text) {
+        const W = 512, H = 128;
+        const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const draw = () => {
+            const c = cv.getContext('2d');
+            c.clearRect(0, 0, W, H);
+            let size = 64;
+            const font = s => `${s}px Damsterdam, "Averia Serif Libre", Georgia, sans-serif`;
+            c.font = font(size);
+            while (c.measureText(text).width > W - 70 && size > 22) { size -= 4; c.font = font(size); }
+            const w = Math.min(W - 8, c.measureText(text).width + 56);
+            const x = (W - w) / 2, y = 14, h = H - 28, r = h / 2;
+            c.beginPath(); c.roundRect(x, y, w, h, r);
+            c.fillStyle = '#FFE49F'; c.fill();
+            c.lineWidth = 6; c.strokeStyle = '#000'; c.stroke();
+            c.fillStyle = '#000'; c.textAlign = 'center'; c.textBaseline = 'middle';
+            c.fillText(text, W / 2, H / 2 + 3);
+            tex.needsUpdate = true;
+        };
+        draw();
+        document.fonts?.ready.then(draw);
+        const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthWrite: false });
+        const sp = new THREE.Sprite(mat);
+        sp.scale.set(MULTIPLAYER.tag.width, MULTIPLAYER.tag.width * H / W, 1);
+        sp.renderOrder = 10;
+        sp.raycast = () => {};                 // never in the way of the focus line / crosshair
+        return sp;
+    }
+
+    function addAvatar(id, name, pose) {
+        if (avatars.has(id)) return avatars.get(id);
+        const group = new THREE.Group();
+        const head = new THREE.Group();
+        head.add(headFor(id));
+        group.add(head);
+        const tag = makeTag(name || `Guest ${id}`);
+        tag.position.y = MULTIPLAYER.tag.height + 0.12;
+        group.add(tag);
+        scene.add(group);
+        const a = { id, group, head, tag, name, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }, fresh: true };
+        avatars.set(id, a);
+        if (pose) setPose(a, pose.p, pose.y, pose.pt);
+        updatePill();
+        return a;
+    }
+    function removeAvatar(id) {
+        const a = avatars.get(id);
+        if (!a) return;
+        scene.remove(a.group);
+        a.group.traverse(o => { o.geometry?.dispose?.(); if (o.material) { o.material.map?.dispose?.(); o.material.dispose?.(); } });
+        avatars.delete(id);
+        updatePill();
+    }
+    function setPose(a, p, yaw, pitch) {
+        a.target.pos.set(p[0], p[1], p[2]); a.target.yaw = yaw; a.target.pitch = pitch;
+        if (a.fresh) { a.fresh = false; a.pos.copy(a.target.pos); a.yaw = yaw; a.pitch = pitch; }
+    }
+    function renameAvatar(a, name) {
+        if (a.name === name) return;
+        a.name = name;
+        const old = a.tag, pos = old.position.clone();
+        a.group.remove(old); old.material.map.dispose(); old.material.dispose();
+        a.tag = makeTag(name); a.tag.position.copy(pos); a.group.add(a.tag);
+    }
+
+    // Load the head models listed in MULTIPLAYER.heads. headTemplates[k] is the loaded model k, or null while it's loading / if it's missing.
+    const headSpecs = (MULTIPLAYER.heads || []).map(h => ({ model: typeof h === 'string' ? h : h.model, scale: h.scale ?? 1, rotationY: h.rotationY ?? 0, offset: h.offset ?? [0, 0, 0] }));
+    const headTemplates = headSpecs.map(() => null);
+    // The same visitor id always maps to the same head, on every browser (a scrambled number, so neighbours don't get neighbouring heads).
+    const headIndexFor = id => headSpecs.length ? mix(id) % headSpecs.length : -1;
+    const mix = n => { n = Math.imul(n ^ (n >>> 16), 0x85ebca6b); n = Math.imul(n ^ (n >>> 13), 0xc2b2ae35); return (n ^ (n >>> 16)) >>> 0; };   // scrambles a number (murmur3 finaliser)
+    function headFor(id) {
+        const t = headTemplates[headIndexFor(id)];
+        return t ? t.clone(true) : buildCamera();
+    }
+    headSpecs.forEach(async (spec, k) => {
+        try {
+            const head = await fetch(spec.model, { method: 'HEAD' });
+            if (!head.ok) return;
+            const gltf = await loader.loadAsync(spec.model);
+            const wrap = new THREE.Group();
+            const m = gltf.scene;
+            m.scale.setScalar(spec.scale);
+            m.rotation.y = THREE.MathUtils.degToRad(spec.rotationY);
+            m.position.set(...spec.offset);
+            m.traverse(o => { if (o.isMesh) o.castShadow = true; });
+            wrap.add(m);
+            headTemplates[k] = wrap;
+            for (const a of avatars.values()) if (headIndexFor(a.id) === k) { a.head.clear(); a.head.add(headFor(a.id)); }   // swap anyone already here who uses it
+        } catch { /* that head can't be loaded: its visitors keep the built-in camera */ }
+    });
+
+    /* ------------------------------------------------------------ shared objects */
+    const state = items.map(() => 'idle');                    // 'idle' | 'mine' | 'remote'
+    const targets = items.map(() => null);                    // where a remote-driven object is heading: { p: Vector3, q: Quaternion }
+    const quietFor = items.map(() => 0);
+    const _p = new THREE.Vector3(), _q = new THREE.Quaternion();
+
+    function toKinematic(i) {
+        const it = items[i];
+        if (phys.grabbed === it) phys.release();
+        if (state[i] !== 'remote') it.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+        state[i] = 'remote';
+    }
+    function toDynamic(i) {
+        const it = items[i];
+        if (it.body.bodyType() !== RAPIER.RigidBodyType.Dynamic) it.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+        state[i] = 'idle'; targets[i] = null; quietFor[i] = 0;
+    }
+    function snapTo(i, tf) {                                  // tf = [px,py,pz,qx,qy,qz,qw]
+        const it = items[i];
+        it.body.setTranslation({ x: tf[0], y: tf[1], z: tf[2] }, true);
+        it.body.setRotation({ x: tf[3], y: tf[4], z: tf[5], w: tf[6] }, true);
+        it.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        it.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        it.synced = false;
+    }
+    function applyRest(i, tf) {
+        if (!items[i]) return;
+        if (phys.grabbed === items[i]) phys.release();
+        toDynamic(i);
+        snapTo(i, tf);
+        items[i].body.sleep();
+    }
+    function follow(i, tf) {
+        if (!items[i]) return;
+        if (state[i] !== 'remote') toKinematic(i);
+        if (tf) {
+            if (!targets[i]) { snapTo(i, tf); targets[i] = { p: new THREE.Vector3(), q: new THREE.Quaternion() }; }
+            targets[i].p.set(tf[0], tf[1], tf[2]);
+            targets[i].q.set(tf[3], tf[4], tf[5], tf[6]);
+        }
+    }
+    function transformOf(i) {
+        const b = items[i].body, t = b.translation(), r = b.rotation();
+        return [round(t.x), round(t.y), round(t.z), round(r.x, 10000), round(r.y, 10000), round(r.z, 10000), round(r.w, 10000)];
+    }
+
+    if (phys) {
+        phys.hooks.onTouch = it => {                          // I grabbed or shoved something: it's mine now (even if someone else had it)
+            const i = itemIndex.get(it);
+            if (i == null || !connected) return;
+            if (state[i] === 'remote') { toDynamic(i); }
+            if (state[i] !== 'mine') { state[i] = 'mine'; quietFor[i] = 0; send({ t: 'claim', i, force: true }); }
+        };
+        phys.hooks.onReset = () => {
+            for (let i = 0; i < items.length; i++) { if (state[i] === 'remote') toDynamic(i); state[i] = 'idle'; targets[i] = null; }
+            send({ t: 'reset' });
+        };
+    }
+
+    /* ------------------------------------------------------------ the connection */
+    let ws = null, connected = false, started = false, myId = null, retry = 1000, retryTimer = null, joinedAt = 0;
+    let lastPose = '', poseTimer = 0, objTimer = 0, heartbeat = 0;
+
+    function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+    function updatePill() {
+        if (!started) { pill.textContent = 'Not connected yet'; pill.className = 'off'; return; }
+        if (connected) { pill.innerHTML = `<b>Online</b> · ${avatars.size + 1} here`; pill.className = ''; }
+        else pill.textContent = retry > 1000 ? 'Offline · retrying…' : 'Connecting…', pill.className = 'off';
+    }
+
+    function connect() {
+        clearTimeout(retryTimer);
+        try { ws = new WebSocket(wsUrl); } catch { scheduleRetry(); return; }
+        updatePill();
+        ws.addEventListener('open', () => { retry = 1000; send({ t: 'hello', name: myName() }); });
+        ws.addEventListener('message', e => { let m; try { m = JSON.parse(e.data); } catch { return; } onMessage(m); });
+        ws.addEventListener('close', () => {
+            const wasConnected = connected;
+            connected = false;
+            for (const id of [...avatars.keys()]) removeAvatar(id);
+            for (let i = 0; i < items.length; i++) if (state[i] === 'remote') toDynamic(i);   // objects stay where they are
+            if (started) scheduleRetry();
+            if (wasConnected) console.log('multiplayer: disconnected');
+            updatePill();
+        });
+        ws.addEventListener('error', () => { /* 'close' follows */ });
+    }
+    function scheduleRetry() {
+        retryTimer = setTimeout(connect, retry);
+        retry = Math.min(retry * 2, 30000);
+        updatePill();
+    }
+
+    function onMessage(m) {
+        switch (m.t) {
+            case 'welcome': {
+                connected = true; myId = m.id; joinedAt = performance.now();
+                for (const p of m.players) addAvatar(p.id, p.name, p.pose);
+                for (const r of m.rests) applyRest(r[0], r.slice(1));
+                for (const o of m.owned) if (o.id !== myId) follow(o.i, o.tf);
+                updatePill();
+                console.log(`multiplayer: joined ${world} as "${m.name}" with ${m.players.length} other${m.players.length === 1 ? '' : 's'}`);
+                break;
+            }
+            case 'full': pill.textContent = 'This room is full'; pill.className = 'off'; started = false; break;
+            case 'join': addAvatar(m.id, m.name); break;
+            case 'leave': removeAvatar(m.id); break;
+            case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
+            case 'pose': { const a = avatars.get(m.id); if (a) setPose(a, m.p, m.y, m.pt); break; }
+            case 'own': {                                          // someone else is driving this object
+                if (m.id === myId) break;
+                follow(m.i, m.tf);
+                break;
+            }
+            case 'objs': for (const e of m.list) follow(e[0], e.slice(1)); break;
+            case 'rest': for (const e of m.list) applyRest(e[0], e.slice(1)); break;
+            case 'reset': phys?.resetChairs(true); for (let i = 0; i < items.length; i++) { toDynamic(i); } break;
+        }
+    }
+
+    /* ------------------------------------------------------------ each frame */
+    const angleLerp = (a, b, k) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * k; };
+    const euler = new THREE.Euler();
+
+    function update(dt) {
+        // other players glide to where they last said they were
+        const k = 1 - Math.exp(-14 * dt);
+        for (const a of avatars.values()) {
+            a.pos.lerp(a.target.pos, k);
+            a.yaw = angleLerp(a.yaw, a.target.yaw, k);
+            a.pitch = a.pitch + (a.target.pitch - a.pitch) * k;
+            a.group.position.copy(a.pos);
+            euler.set(a.pitch, a.yaw, 0);
+            a.head.quaternion.setFromEuler(euler);
+        }
+        if (!phys) return;
+
+        // objects someone else is driving: ease toward their latest position
+        const ko = 1 - Math.exp(-20 * dt);
+        for (let i = 0; i < items.length; i++) {
+            if (state[i] !== 'remote' || !targets[i]) continue;
+            const b = items[i].body, t = b.translation(), r = b.rotation();
+            _p.set(t.x, t.y, t.z).lerp(targets[i].p, ko);
+            _q.set(r.x, r.y, r.z, r.w).slerp(targets[i].q, ko);
+            b.setNextKinematicTranslation({ x: _p.x, y: _p.y, z: _p.z });
+            b.setNextKinematicRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+            items[i].synced = false;
+        }
+        if (!connected) return;
+
+        // my position
+        poseTimer += dt; heartbeat += dt;
+        if (poseTimer >= 1 / MULTIPLAYER.sendHz) {
+            poseTimer = 0;
+            const msg = [round(camera.position.x), round(camera.position.y), round(camera.position.z), round(player.yaw, 100), round(player.pitch, 100)].join(',');
+            if (msg !== lastPose || heartbeat > 1) {
+                lastPose = msg; heartbeat = 0;
+                send({ t: 'pose', p: [round(camera.position.x), round(camera.position.y), round(camera.position.z)], y: round(player.yaw, 100), pt: round(player.pitch, 100) });
+            }
+        }
+
+        // objects I'm driving: claim anything I've set moving, stream it, and let go once it has settled
+        objTimer += dt;
+        if (objTimer < 1 / MULTIPLAYER.sendHz) return;
+        const step = objTimer; objTimer = 0;
+        const settled = performance.now() - joinedAt > SETTLE_TIME * 1000;
+        const moving = [], resting = [];
+        for (let i = 0; i < items.length; i++) {
+            if (state[i] === 'remote') continue;
+            const it = items[i], b = it.body;
+            const asleep = b.isSleeping();
+            let speed = 0;
+            if (!asleep) { const l = b.linvel(), a = b.angvel(); speed = Math.max(Math.hypot(l.x, l.y, l.z), Math.hypot(a.x, a.y, a.z) * 0.3); }
+            const held = phys.grabbed === it;
+            if (state[i] === 'idle') {
+                if (settled && !asleep && speed > OBJ_ACTIVE_SPEED) { state[i] = 'mine'; quietFor[i] = 0; send({ t: 'claim', i }); }
+                else continue;
+            }
+            // state is 'mine'
+            if (!held && (asleep || speed < OBJ_QUIET_SPEED)) quietFor[i] += step; else quietFor[i] = 0;
+            const tf = transformOf(i);
+            if (quietFor[i] >= OBJ_QUIET_TIME) { resting.push([i, ...tf]); state[i] = 'idle'; quietFor[i] = 0; }
+            else moving.push([i, ...tf]);
+        }
+        if (moving.length) send({ t: 'objs', list: moving.slice(0, 64) });
+        if (resting.length) send({ t: 'rest', list: resting.slice(0, 64) });
+    }
+
+    function start() {                                       // called when the visitor presses Enter
+        saveName();
+        if (started) { if (connected) send({ t: 'name', name: myName() }); return; }
+        started = true;
+        connect();
+    }
+    nameInput?.addEventListener('change', () => { saveName(); if (connected) send({ t: 'name', name: myName() }); });
+
+    function setTagsVisible(on) { for (const a of avatars.values()) a.tag.visible = on; }
+
+    return {
+        start, update, setTagsVisible,
+        get connected() { return connected; },
+        get players() { return [...avatars.values()].map(a => ({ id: a.id, name: a.name, pos: a.pos.clone() })); },
+        get states() { return state.slice(); },
+        get myId() { return myId; },
+        sendReset() { send({ t: 'reset' }); },
+    };
+}
