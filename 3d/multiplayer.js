@@ -174,10 +174,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         const t = headTemplates[headIndexFor(id)];
         return t ? t.clone(true) : buildCamera();
     }
-    headSpecs.forEach(async (spec, k) => {
+        headSpecs.forEach(async (spec, k) => {
         try {
-            const head = await fetch(spec.model, { method: 'HEAD' });
-            if (!head.ok) return;
             const gltf = await loader.loadAsync(spec.model);
             const wrap = new THREE.Group();
             const m = gltf.scene;
@@ -187,8 +185,9 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             m.traverse(o => { if (o.isMesh) o.castShadow = true; });
             wrap.add(m);
             headTemplates[k] = wrap;
+            console.log(`multiplayer: head model loaded: ${spec.model}`);
             for (const a of avatars.values()) if (headIndexFor(a.id) === k) { a.head.clear(); a.head.add(headFor(a.id)); }   // swap anyone already here who uses it
-        } catch { /* that head can't be loaded: its visitors keep the built-in camera */ }
+        } catch (e) { console.warn(`multiplayer: head model could not be loaded: ${spec.model}`, e); }
     });
 
     /* ------------------------------------------------------------ shared objects */
