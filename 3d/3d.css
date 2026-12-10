@@ -584,3 +584,7 @@ body #cam-panel .lp-btns button:last-child:not(:first-child):hover { background:
 body #cam-panel .lp-btns button:last-child:not(:first-child):active { transform: scale(.94); box-shadow: 0 0 0 4px #c4c4bf, 0 0 0 6.5px var(--ink); }
 
 @media (max-width: 700px) { body #cam-panel { bottom: 120px; } }
+
+/* photo wall zoom: hide the HUD underneath */
+body.wall-zoom-on #cross, body.wall-zoom-on #prompt, body.wall-zoom-on #hud, body.wall-zoom-on #draw-meter { display: none !important; }
+#album-wall:disabled { opacity: .7; cursor: default; }

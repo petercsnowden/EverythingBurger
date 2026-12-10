@@ -12,6 +12,9 @@ const G_CHAIR  = 0x0002FFF7;   // chairs: collide with everything except the vis
 const G_PLAYER_ONLY = 0x00080001;   // invisible blockers that stop the visitor walking into furniture (nothing else sees them)
 const G_RAY    = 0x0010FFF7;   // pick rays ignore those blockers
 const G_BARRIER = 0x0020FFFF;  // the museum's invisible wall: solid to everything that moves, but invisible to focus rays
+const G_BALL_MINE   = 0x0040FFE6;   // a ball I threw: bounces off the walls, and knocks my objects about (but not me, and rays pass through it)
+const G_BALL_THEIRS = 0x0040FFE0;   // someone else's ball (a picture of it): bounces off the walls only; their own computer does the knocking
+const G_SHOT        = 0x0040FFE6;   // what a flying arrow can hit
 const G_FOCUS  = 0x0010FFD7;   // autofocus rays: they ignore the player-only blockers and the invisible wall
 
 export async function createPhysics({
@@ -75,7 +78,7 @@ export async function createPhysics({
                 _v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
                 verts.push(_v.x, _v.y, _v.z);
             }
-                        // skip zero-area triangles (stray lines in the model): physics treats them as invisible walls
+            // skip zero-area triangles (stray lines in the model): physics treats them as invisible walls
             const nT = (index ? index.count : pos.count) / 3;
             for (let t = 0; t < nT; t++) {
                 const a = index ? index.getX(t * 3) : t * 3, b = index ? index.getX(t * 3 + 1) : t * 3 + 1, c = index ? index.getX(t * 3 + 2) : t * 3 + 2;
@@ -452,6 +455,31 @@ export async function createPhysics({
         return true;
     }
 
+    /* ---------- thrown things (see toss.js) ---------- */
+    function addBall(pos, vel, mine = true, radius = 0.09) {
+        const body = world.createRigidBody(
+            RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setLinvel(vel.x, vel.y, vel.z).setCcdEnabled(true).setLinearDamping(0.05).setAngularDamping(0.8),
+        );
+        world.createCollider(
+            RAPIER.ColliderDesc.ball(radius).setMass(0.4).setRestitution(0.55).setFriction(0.5).setCollisionGroups(mine ? G_BALL_MINE : G_BALL_THEIRS),
+            body,
+        );
+        return body;
+    }
+    function removeBody(body) { try { world.removeRigidBody(body); } catch { /* already gone */ } }
+    /* Sweep a short line (one frame of an arrow's flight). Returns { dist, point, item } or null. */
+    function castShot(from, dir, maxDist) {
+        const hit = world.castRay(new RAPIER.Ray(from, dir), maxDist, true, undefined, G_SHOT, playerCollider);
+        if (!hit) return null;
+        const dist = hit.timeOfImpact ?? hit.toi ?? 0;
+        const body = hit.collider.parent();
+        return { dist, point: { x: from.x + dir.x * dist, y: from.y + dir.y * dist, z: from.z + dir.z * dist }, item: (body && itemByHandle.get(body.handle)) || null };
+    }
+    function pushItem(item, dir, impulse, point) {
+        hooks.onTouch?.(item);
+        item.body.applyImpulseAtPoint({ x: dir.x * impulse, y: dir.y * impulse, z: dir.z * impulse }, point, true);
+    }
+
     function step(dt, camPos, camDir) {
         world.timestep = Math.min(Math.max(dt, 1 / 144), 1 / 30);
         if (grabbed) {
@@ -492,7 +520,7 @@ export async function createPhysics({
 
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, chairsMoving, focusDistance, vertical, hooks, syncMeshes,
+        pickChair, grab, release, shove, chairsMoving, focusDistance, vertical, hooks, syncMeshes, addBall, removeBody, castShot, pushItem,
         get grabbed() { return grabbed; },
     };
 }

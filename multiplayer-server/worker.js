@@ -7,6 +7,9 @@ const WORLDS = new Set(['room', 'museum']);
 export default {
     async fetch(request, env) {
         const url = new URL(request.url);
+        const code0 = (url.searchParams.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+        const pm = url.pathname.match(/^\/photo\/([a-z]+)\/([a-f0-9]{8,32})$/);          // a photo from the wall (a plain picture, fetched by the page)
+        if (pm && WORLDS.has(pm[1])) return env.ROOMS.get(env.ROOMS.idFromName(`${pm[1]}:${code0 || 'public'}`)).fetch(request);
         const m = url.pathname.match(/^\/ws\/([a-z]+)$/);
         if (!m || !WORLDS.has(m[1])) return new Response('Everything Burger multiplayer server. Nothing to see here.', { status: 200 });
         if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
@@ -30,7 +33,15 @@ export class Room {
         // Load the remembered object positions before accepting anyone.
         this.ready = state.blockConcurrencyWhile(async () => {
             const rests = (await state.storage.get('rests')) || {};
-            this.logic = new RoomLogic({ rests, onRestsChanged: r => this.#save(r) });
+            const photos = [...(await state.storage.list({ prefix: 'photo:' })).values()];
+            this.logic = new RoomLogic({
+                rests, photos,
+                onRestsChanged: r => this.#save(r),
+                onPhotos: (added, dropped) => {                 // each photo is stored on its own (one value per picture)
+                    state.storage.put(`photo:${added.id}`, added).catch(() => {});
+                    for (const id of dropped) state.storage.delete(`photo:${id}`).catch(() => {});
+                },
+            });
         });
     }
 
@@ -39,8 +50,16 @@ export class Room {
         this.saveTimer = setTimeout(() => this.state.storage.put('rests', rests).catch(() => {}), 2000);
     }
 
-    async fetch() {
+    async fetch(request) {
         await this.ready;
+        const pm = new URL(request.url).pathname.match(/^\/photo\/[a-z]+\/([a-f0-9]{8,32})$/);
+        if (pm) {
+            const p = this.logic.photo(pm[1]);
+            const cors = { 'Access-Control-Allow-Origin': '*' };
+            if (!p) return new Response('That photo is gone', { status: 404, headers: cors });
+            const bytes = Uint8Array.from(atob(p.data.slice(23)), c => c.charCodeAt(0));
+            return new Response(bytes, { headers: { ...cors, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable' } });
+        }
         const pair = new WebSocketPair();
         const [client, server] = Object.values(pair);
         server.accept();

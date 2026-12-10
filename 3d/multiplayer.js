@@ -41,6 +41,9 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     if (!base) return null;
     const code = (params.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
     const wsUrl = `${base}/ws/${world}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
+    const httpBase = base.replace(/^ws/, 'http');                       // the same server answers plain web requests (photo wall pictures)
+    const photoUrl = id => `${httpBase}/photo/${world}/${id}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
+    let wallHandler = null, lastWall = null, tossHandler = null;      // the photo wall and the tossables plug in here
 
     const phys = getPhys();
     const items = phys?.chairs || [];
@@ -125,7 +128,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthTest: false, depthWrite: false });   // depthTest off = the tag shows through walls
         const sp = new THREE.Sprite(mat);
         sp.scale.set(MULTIPLAYER.tag.width, MULTIPLAYER.tag.width * H / W, 1);
-    999;
+        sp.renderOrder = 999;                   // drawn on top of everything
         sp.raycast = () => {};                 // never in the way of the focus line / crosshair
         return sp;
     }
@@ -175,9 +178,9 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     function headFor(id) {
         const t = headTemplates[headIndexFor(id)];
         if (t) return t.clone(true);
-const cam = buildCamera();
-focusAid?.(cam);
-return cam;
+        const cam = buildCamera();
+        focusAid?.(cam);                       // heads get the photo-focus line like everything else
+        return cam;
     }
         headSpecs.forEach(async (spec, k) => {
         try {
@@ -189,7 +192,7 @@ return cam;
             m.position.set(...spec.offset);
             m.traverse(o => { if (o.isMesh) o.castShadow = true; });
             wrap.add(m);
-            focusAid?.(wrap);
+            focusAid?.(wrap);                      // heads get the photo-focus line like everything else
             headTemplates[k] = wrap;
             console.log(`multiplayer: head model loaded: ${spec.model}`);
             for (const a of avatars.values()) if (headIndexFor(a.id) === k) { a.head.clear(); a.head.add(headFor(a.id)); }   // swap anyone already here who uses it
@@ -294,6 +297,7 @@ return cam;
         switch (m.t) {
             case 'welcome': {
                 connected = true; myId = m.id; joinedAt = performance.now();
+                lastWall = m.wall || []; wallHandler?.set(lastWall);
                 for (const p of m.players) addAvatar(p.id, p.name, p.pose);
                 for (const r of m.rests) applyRest(r[0], r.slice(1));
                 for (const o of m.owned) if (o.id !== myId) follow(o.i, o.tf);
@@ -301,6 +305,10 @@ return cam;
                 console.log(`multiplayer: joined ${world} as "${m.name}" with ${m.players.length} other${m.players.length === 1 ? '' : 's'}`);
                 break;
             }
+            case 'wall': wallHandler?.add(m.add, m.drop || []); break;
+            case 'wallno': wallHandler?.no(m.why); break;
+            case 'toss': tossHandler?.remote(m); break;
+            case 'hit': tossHandler?.hit(m); break;
             case 'full': pill.textContent = 'This room is full'; pill.className = 'off'; started = false; break;
             case 'join': addAvatar(m.id, m.name); break;
             case 'leave': removeAvatar(m.id); break;
@@ -385,7 +393,7 @@ return cam;
         if (resting.length) send({ t: 'rest', list: resting.slice(0, 64) });
     }
 
-        // Leaving the page (the door, back button, closing the tab): say goodbye at once so nobody is left looking at a ghost.
+    // Leaving the page (the door, back button, closing the tab): say goodbye at once so nobody is left looking at a ghost.
     // If the browser keeps the page frozen in its back/forward cache, reconnect when it wakes up.
     addEventListener('pagehide', () => { clearTimeout(retryTimer); try { ws?.close(1000, 'bye'); } catch { /* already closed */ } });
     addEventListener('pageshow', e => { if (e.persisted && started && (!ws || ws.readyState > 1)) { retry = 1000; connect(); } });
@@ -407,5 +415,14 @@ return cam;
         get states() { return state.slice(); },
         get myId() { return myId; },
         sendReset() { send({ t: 'reset' }); },
+        // the photo wall
+        photoUrl, get name() { return myName() || 'Guest'; },
+        setWallHandler(h) { wallHandler = h; if (h && lastWall) h.set(lastWall); },
+        sendPhoto(dataUrl) { if (!connected) return false; send({ t: 'photo', data: dataUrl }); return true; },
+        // tossables: everyone sees what you throw; the one who gets hit says so
+        setTossHandler(h) { tossHandler = h; },
+        sendToss(k, p, v) { send({ t: 'toss', k, p: p.map(x => round(x)), v: v.map(x => round(x)) }); },
+        sendHit(k, p) { send({ t: 'hit', k, p: p.map(x => round(x)) }); },
+        avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };
 }

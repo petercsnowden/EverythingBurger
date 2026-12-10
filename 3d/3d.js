@@ -45,8 +45,8 @@ const PHOTO_FRAME_MS = 30;
 
 /* Photo quality: output scale, how many samples to gather, and how deep the light paths go. */
 const QUALITIES = [
-    { name: 'low',    scale: 0.5,  samples: 30,  bounces: 4, transmissive: 6  },
-    { name: 'high',   scale: 1.0,  samples: 65, bounces: 8, transmissive: 10 },
+    { name: 'low',    scale: 0.5,  samples: 40,  bounces: 4, transmissive: 6  },
+    { name: 'high',   scale: 1.0,  samples: 100, bounces: 8, transmissive: 10 },
 ];
 
 /* Lighting. The room is lit by the ceiling fan's light fixture, by sunshine through the window
@@ -213,7 +213,7 @@ scene.add(fill);
 let qualityIndex = THREE.MathUtils.clamp(Number(params.get('q') ?? (isTouch ? 0 : 1)) || 0, 0, QUALITIES.length - 1);
 let apertureT = THREE.MathUtils.clamp(Number(params.get('blur') ?? DEFAULT_APERTURE), 0, APERTURE_MAX);
 let isoStops = DEFAULT_ISO;
-const blurOn = () => true;          // the focus controls stay available even at pin-sharp, where they only drive the orange focus line
+const blurOn = () => true;          // (was: apertureLens(apertureT) > 0) the focus controls stay available even at pin-sharp, where they only drive the orange focus line
 let denoiseOn = params.get('denoise') !== '0';
 let PT = null;                 // the path tracer module, once loaded
 let tracer = null;
@@ -315,7 +315,7 @@ function updateFocusLabel() {
     focusPanelSync?.();
     const el = $('focus-val');
     if (!el) return;
-    const t = focusManual == null ? 'auto' : `${focusManual.toFixed(1)} m`;
+    const t = focusManual == null ? 'auto' : `${focusManual.toFixed(1)} m`;       // the word FOCUS is drawn above it by the stylesheet
     if (el.textContent !== t) el.textContent = t;
 }
 function nudgeFocus(k) {
@@ -427,16 +427,6 @@ function museumSky(on) {
 }
 
 function setupMuseum(root) {
-        // Three parts of the model (the stairs: Plane005, Plane013, Plane012) have no material, so three.js gives them a
-    // black mirror-metal default. Give them the same white stone as the other steps, and draw both sides.
-    let stone = null;
-    root.traverse(o => { if (!stone && o.isMesh && o.material?.name === 'floor') stone = o.material; });
-    stone ??= new THREE.MeshStandardMaterial({ color: 0xd9cfbd, roughness: 0.9, metalness: 0 });
-    root.traverse(o => {
-        if (!o.isMesh || Array.isArray(o.material)) return;
-        const m = o.material;
-        if (!m.name && !m.map && m.metalness === 1 && m.roughness === 1) o.material = stone;   // anything else with no material gets it too
-    });
     const M = MUSEUM;
     const boundary = root.getObjectByName(M.boundary) || null;
     if (boundary) boundary.visible = false;                // invisible, but physics still uses it as the wall
@@ -723,6 +713,8 @@ loader.load(
 );
 
 let phys = null;
+let toss = null, wall = null;     // thrown things (toss.js) and the photo wall (photowall.js)
+const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
 
 async function onLoaded(gltf) {
@@ -805,8 +797,26 @@ async function onLoaded(gltf) {
             const { createMultiplayer } = await import('./multiplayer.js');
             mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch, focusAid: installFocusAid });
         } catch (e) { console.warn('Multiplayer unavailable:', e); }
+        // tossables (Q = ball, hold left click = bow)
+        try {
+            const { createToss } = await import('./toss.js');
+            toss = createToss({ THREE, scene, camera, player, phys, mp, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET });
+        } catch (e) { console.warn('Tossables unavailable:', e); }
+        // the photo wall (museum only, and only with multiplayer, since the pictures live on the server)
+        if (IS_MUSEUM && mp) {
+            try {
+                const { createPhotoWall } = await import('./photowall.js');
+                wall = createPhotoWall({ THREE, scene, camera, renderer, root, mp, onZoomChange: open => { if (open) { try { document.exitPointerLock(); } catch { /* fine */ } pointerLocked = false; } else relockOnClick = true; document.body.classList.toggle('wall-zoom-on', open); } });
+                wall.onNote = text => {
+                    const b = $('album-wall'); if (!b) return;
+                    b.textContent = text; b.disabled = true; clearTimeout(b._t);
+                    b._t = setTimeout(() => { b.textContent = 'Hang on the wall'; b.disabled = false; }, 2400);
+                };
+                $('album-wall')?.classList.remove('hidden');
+            } catch (e) { console.warn('Photo wall unavailable:', e); }
+        }
     }
-    window.__room = { get mp() { return mp; }, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get mp() { return mp; }, get toss() { return toss; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) { $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden'); }
     applyQuality();
@@ -817,7 +827,7 @@ async function onLoaded(gltf) {
     $('intro').classList.remove('hidden');
     if (params.has('enter')) enter();
     // Quietly fetch the path tracer's code while the visitor reads the intro, so the first photo starts sooner.
-        // It also builds the scene's ray-tracing structure then (the slow part of the first photo), while nobody is waiting for it.
+    // It also builds the scene's ray-tracing structure then (the slow part of the first photo), while nobody is waiting for it.
     if (photosSupported && !params.has('nopreload')) setTimeout(async () => {
         try {
             const t = await getTracer();
@@ -869,7 +879,8 @@ document.addEventListener('pointerlockchange', () => {
     pointerLocked = document.pointerLockElement === canvas;
     if (pointerLocked) relockOnClick = false;
     if (pointerLocked && (albumOpen || photo.state !== 'idle' || camPanelOpen)) { document.exitPointerLock(); pointerLocked = false; }   // never keep the mouse captured behind the album or a photo
-    if (!pointerLocked && entered && !isTouch && photo.state === 'idle' && !albumOpen && !camPanelOpen) {
+    if (!pointerLocked) toss?.cancel();               // (letting go of the mouse mid-draw drops the bow)
+    if (!pointerLocked && entered && !isTouch && photo.state === 'idle' && !albumOpen && !camPanelOpen && !wall?.zoomed) {
         // Esc (which releases the mouse) now opens the camera settings instead of the welcome message.
         if (camPanelAvailable) toggleCameraPanel(true);
         else $('intro').classList.remove('hidden'), entered = false;
@@ -877,6 +888,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 addEventListener('keydown', e => {
+    if (wall?.zoomed) { if (e.code === 'Escape' || e.code === 'Enter') wall.close(); e.preventDefault(); return; }     // a photo from the wall is on screen
     if (albumOpen) {
         if (e.code === 'KeyL' && !e.repeat) closeAlbum();            // L opens the album, so L closes it too
         else if (e.code === 'Escape') albumBack();
@@ -906,6 +918,7 @@ addEventListener('keydown', e => {
     if (e.code === 'BracketLeft') { if (!e.repeat) focusHoldStart(-1); e.preventDefault(); return; }
     if (e.code === 'BracketRight') { if (!e.repeat) focusHoldStart(1); e.preventDefault(); return; }
     if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
+    if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen) { toss.throwBall(); return; }
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if (e.code === 'Space' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
@@ -915,7 +928,7 @@ addEventListener('keydown', e => {
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
 addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'BracketLeft') focusHoldEnd(-1, FOCUS.step); if (e.code === 'BracketRight') focusHoldEnd(1, FOCUS.step); if (e.code === 'Space') phys?.release(); });
-addEventListener('blur', () => { keys.clear(); phys?.release(); });
+addEventListener('blur', () => { keys.clear(); phys?.release(); toss?.cancel(); });
 const aim = new THREE.Vector3();
 
 canvas.addEventListener('mousemove', e => {
@@ -931,9 +944,18 @@ canvas.addEventListener('pointerdown', e => {
         try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag-to-look still works */ }
         return;
     }
-    if (pointerLocked && e.button === 0 && doorNear && doorTo && !(phys && phys.pickChair(camera.position, (camera.getWorldDirection(aim), aim)))) { leaveTo(doorTo.href); return; }
-    if (pointerLocked && e.button === 0 && phys) { camera.getWorldDirection(aim); phys.shove(camera.position, aim); return; }
+    if (pointerLocked && e.button === 2) { toss?.cancel(); return; }           // right click: put the bow away
+    if (pointerLocked && e.button === 0 && phys) {
+        // A quick click shoves / opens the door / looks closer at a wall photo (decided when you let go);
+        // holding the button down pulls the bow back instead.
+        if (toss) toss.pressStart(); else tapAction();
+        return;
+    }
     if (!entered && !isTouch) return;
+    if (e.pointerType !== 'touch' && !pointerLocked && e.button === 0 && wall) {      // (mouse free: click a wall photo to look at it)
+        const ph = wall.pick(e.clientX, e.clientY);
+        if (ph) { wall.open(ph); return; }
+    }
     if (e.pointerType === 'touch') {
         const side = e.clientX < innerWidth / 2 ? 'l' : 'r';
         if (touchState[side]) return;
@@ -965,6 +987,18 @@ const endPointer = e => {
     }
 };
 canvas.addEventListener('pointerup', endPointer);
+// What a quick click does while the mouse is captured.
+function tapAction() {
+    if (!phys || !pointerLocked) return;
+    camera.getWorldDirection(aim);
+    const near = phys.pickChair(camera.position, aim);
+    if (doorNear && doorTo && !near) { leaveTo(doorTo.href); return; }
+    const ph = !near && wall?.pick();
+    if (ph) { wall.open(ph); return; }
+    phys.shove(camera.position, aim);
+}
+addEventListener('pointerup', e => { if (e.button === 0 && toss?.holding && toss.pressEnd()) tapAction(); });
+
 canvas.addEventListener('pointercancel', endPointer);
 
 function stickEl(side) { return $(side === 'l' ? 'stick-l' : 'stick-r'); }
@@ -1118,6 +1152,13 @@ $('photo-album').addEventListener('click', e => { exitPhoto(false); openAlbum();
 $('album-btn').addEventListener('click', e => { openAlbum(); e.currentTarget.blur(); });
 $('album-close').addEventListener('click', e => { closeAlbum(); e.currentTarget.blur(); });
 $('album-viewclose').addEventListener('click', e => { albumBack(); e.currentTarget.blur(); });
+$('album-wall')?.addEventListener('click', async e => {            // send this photo to the museum's photo wall
+    const b = e.currentTarget; b.blur();
+    if (!albumCurrent || !wall || b.disabled) return;
+    b.disabled = true; b.textContent = 'Hanging it up…';
+    const r = await wall.send(albumCurrent.blob);
+    wall.onNote(r.ok ? 'Hung on the wall!' : r.why === 'big' ? 'That photo is too big' : 'Not connected');
+});
 $('album-dl').addEventListener('click', e => { if (albumCurrent) downloadBlob(albumCurrent.blob, albumCurrent.id); e.currentTarget.blur(); });
 $('album-del').addEventListener('click', async e => { e.currentTarget.blur(); if (!albumCurrent) return; await albumDelete(albumCurrent.id); albumBack(); renderAlbum(); });
 $('reset-chairs').addEventListener('click', e => { phys?.resetChairs(); e.currentTarget.blur(); });
@@ -1211,7 +1252,7 @@ function developStep(now) {
     if (t.isCompiling) { setPhotoText('Compiling the ray tracer… (first photo only)'); photo.startedAt = now; return; }
 
     // Use the GPU's headroom: do more tiles per frame while frames are short, fewer when they stretch.
-        if (frameMs < PHOTO_FRAME_MS) photo.batch = Math.min(photo.batch + Math.max(1, Math.ceil(photo.batch * 0.25)), 96);
+    if (frameMs < PHOTO_FRAME_MS) photo.batch = Math.min(photo.batch + Math.max(1, Math.ceil(photo.batch * 0.25)), 96);
     else if (frameMs > PHOTO_FRAME_MS * 2) photo.batch = Math.max(1, Math.floor(photo.batch * 0.7));
 
     for (let i = 0; i < photo.batch; i++) {
@@ -1574,6 +1615,11 @@ function step(dt) {
             dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
             dz = (fwd.z * tmp.y + right.z * tmp.x) * speed * dt;
         }
+        if (knock.x || knock.z) {                       // being hit pushes you a little way, then fades
+            dx += knock.x * dt; dz += knock.z * dt;
+            const k = Math.exp(-7 * dt); knock.x *= k; knock.z *= k;
+            if (Math.abs(knock.x) + Math.abs(knock.z) < 0.02) knock.x = knock.z = 0;
+        }
         if (phys) {
             if (dx || dz || phys.vertical) {            // in the museum gravity runs every frame, even when standing still
                 const p = phys.movePlayer(dx, dz, dt);
@@ -1606,6 +1652,8 @@ function frame() {
     syncCamera();
     camera.getWorldDirection(aim);
     mp?.update(dt);
+    toss?.update(dt);
+    wall?.update(dt, entered && !camPanelOpen);
 
     if (phys) {
         phys.step(dt, camera.position, aim);

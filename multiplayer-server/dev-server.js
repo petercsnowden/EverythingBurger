@@ -1,19 +1,33 @@
 /* A plain Node version of the same room, for trying things on your own computer without Cloudflare:
        npm install   (once)      npm run local      then add ?mp=ws://localhost:8787 to the page address */
+import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { RoomLogic } from './room-logic.js';
 
 const PORT = Number(process.env.PORT || 8787);
 const rooms = new Map();
-const wss = new WebSocketServer({ port: PORT });
+const roomFor = (world, code) => {
+    const key = `${world}:${code || 'public'}`;
+    if (!rooms.has(key)) rooms.set(key, new RoomLogic());
+    return rooms.get(key);
+};
+// photos from the wall are plain pictures over HTTP, the same address shape the Cloudflare version uses
+const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const pm = url.pathname.match(/^\/photo\/([a-z]+)\/([a-f0-9]{8,32})$/);
+    const p = pm && roomFor(pm[1], (url.searchParams.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24)).photo(pm[2]);
+    if (!p) { res.writeHead(404, { 'Access-Control-Allow-Origin': '*' }); return res.end('gone'); }
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': '*' });
+    res.end(Buffer.from(p.data.slice(23), 'base64'));
+});
+const wss = new WebSocketServer({ server });
+server.listen(PORT);
 wss.on('connection', (ws, req) => {
     const url = new URL(req.url, 'http://x');
     const m = url.pathname.match(/^\/ws\/([a-z]+)$/);
     if (!m) return ws.close();
     const code = (url.searchParams.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
-    const key = `${m[1]}:${code || 'public'}`;
-    if (!rooms.has(key)) rooms.set(key, new RoomLogic());
-    const logic = rooms.get(key);
+    const logic = roomFor(m[1], code);
     const conn = { send: t => ws.send(t), close: () => ws.close() };
     logic.connect(conn);
     ws.on('message', d => logic.message(conn, d.toString()));

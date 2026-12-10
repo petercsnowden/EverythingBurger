@@ -14,7 +14,10 @@ export const LIMITS = {
     maxObjects: 512,
     burst: 120,            // a connection may send this many messages at once...
     perSecond: 60,         // ...and this many per second after that (more is dropped)
-    idleKickMs: 15000,     // a player we haven't heard from for this long has gone: remove them
+    idleKickMs: 15000,     // a player we haven't heard from for this long has gone (closed laptop, dropped wifi, left the page): remove them
+    maxPhotos: 12,         // the photo wall holds this many; a new photo replaces the oldest
+    maxPhotoChars: 380000, // size of one uploaded photo (a data: URL); the page shrinks photos to about a quarter of this
+    photoEveryMs: 8000,    // one wall photo per player per this long
     ownerTimeoutMs: 1500,  // an object nobody has updated for this long can be taken over
 };
 
@@ -29,11 +32,13 @@ export function cleanName(raw, fallback) {
 
 export class RoomLogic {
     /* options.onRestsChanged(restsObject): called (rarely) when the remembered object positions change, so the host can save them. */
-    constructor({ rests = {}, onRestsChanged = null, now = () => Date.now() } = {}) {
+    constructor({ rests = {}, photos = [], onRestsChanged = null, onPhotos = null, now = () => Date.now() } = {}) {
         this.players = new Map();          // id -> { conn, name, pose, tokens, last }
         this.owners = new Map();           // object index -> { id, last, tf }
         this.rests = new Map(Object.entries(rests).map(([k, v]) => [Number(k), v]));
         this.onRestsChanged = onRestsChanged;
+        this.photos = new Map(photos.map(p => [p.id, p]));   // the photo wall: id -> { id, name, slot, ts, data }
+        this.onPhotos = onPhotos;                            // (added, droppedIds) so the host can save them
         this.now = now;
         this.nextId = 1;
     }
@@ -42,7 +47,7 @@ export class RoomLogic {
 
     connect(conn) {
         conn.id = this.nextId++;
-        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now() });
+        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now(), seen: this.now() });
         return conn.id;
     }
 
@@ -64,13 +69,13 @@ export class RoomLogic {
         const me = this.players.get(conn.id);
         if (!me) return;
         const t = this.now();
-                me.seen = t;
+        me.seen = t;
         if (t - (this.lastSweep ?? 0) > 5000) { this.lastSweep = t; this.#sweep(t); }
         me.tokens = Math.min(LIMITS.burst, me.tokens + (t - me.last) / 1000 * LIMITS.perSecond);
         me.last = t;
         if (me.tokens < 1) return;
         me.tokens -= 1;
-        if (typeof text !== 'string' || text.length > 20000) return;
+        if (typeof text !== 'string' || text.length > (text.startsWith('{"t":"photo"') ? LIMITS.maxPhotoChars + 200 : 20000)) return;
         let m;
         try { m = JSON.parse(text); } catch { return; }
         if (!m || typeof m.t !== 'string') return;
@@ -89,6 +94,9 @@ export class RoomLogic {
                 this.#broadcast({ t: 'pose', id: conn.id, p: m.p, y: m.y, pt: m.pt }, conn.id);
                 break;
             }
+            case 'photo': return this.#photo(conn, me, m);
+            case 'toss': return this.#toss(conn, m);
+            case 'hit': return this.#hit(conn, m);
             case 'claim': return this.#claim(conn, m);
             case 'objs': return this.#objs(conn, m);
             case 'rest': return this.#rest(conn, m);
@@ -102,7 +110,7 @@ export class RoomLogic {
         }
     }
 
-        #sweep(t) {
+    #sweep(t) {
         for (const p of [...this.players.values()]) {
             if (p.conn.id === undefined || t - p.seen < LIMITS.idleKickMs) continue;
             try { p.conn.close(); } catch { /* already gone */ }
@@ -123,8 +131,45 @@ export class RoomLogic {
         for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose });
         const owned = [];
         for (const [i, o] of this.owners) owned.push({ i, id: o.id, tf: o.tf });
-        conn.send(JSON.stringify({ t: 'welcome', id: conn.id, name: me.name, players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
+        conn.send(JSON.stringify({ t: 'welcome', id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
         this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
+    }
+
+    wall() { return [...this.photos.values()].map(p => ({ id: p.id, name: p.name, slot: p.slot, ts: p.ts })); }
+    photo(id) { return this.photos.get(id) ?? null; }
+
+    // Someone hangs a photo on the wall. The picture itself is kept here and fetched by everyone over plain HTTP.
+    #photo(conn, me, m) {
+        const t = this.now();
+        if (typeof m.data !== 'string' || m.data.length > LIMITS.maxPhotoChars || !m.data.startsWith('data:image/jpeg;base64,') || !/^[A-Za-z0-9+/=]+$/.test(m.data.slice(23, 400))) return;
+        if (me.lastPhoto && t - me.lastPhoto < LIMITS.photoEveryMs) { conn.send(JSON.stringify({ t: 'wallno', why: 'wait' })); return; }
+        me.lastPhoto = t;
+        const id = Array.from({ length: 12 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
+        const used = new Set([...this.photos.values()].map(p => p.slot));
+        const dropped = [];
+        let slot = -1;
+        for (let i = 0; i < LIMITS.maxPhotos; i++) if (!used.has(i)) { slot = i; break; }
+        if (slot < 0) {                                           // the wall is full: the oldest photo makes room
+            const oldest = [...this.photos.values()].sort((a, b) => a.ts - b.ts)[0];
+            slot = oldest.slot; dropped.push(oldest.id); this.photos.delete(oldest.id);
+        }
+        const p = { id, name: me.name, slot, ts: Date.now(), data: m.data };
+        this.photos.set(id, p);
+        this.onPhotos?.(p, dropped);
+        const text = JSON.stringify({ t: 'wall', add: { id, name: p.name, slot, ts: p.ts }, drop: dropped });
+        for (const q of this.players.values()) if (q.name) { try { q.conn.send(text); } catch { /* gone */ } }
+    }
+
+    // A thrown ball or a shot arrow: relayed so everyone sees it fly. [kind, px,py,pz, vx,vy,vz]
+    #toss(conn, m) {
+        if (!['ball', 'arrow'].includes(m.k) || !vec(m.p, 3, 1e4) || !vec(m.v, 3, 500)) return;
+        this.#broadcast({ t: 'toss', id: conn.id, k: m.k, p: m.p, v: m.v }, conn.id);
+    }
+
+    // "I was hit": sent by the player who got hit; goes to the one who threw it (for a little feedback) and everyone else (for a splat).
+    #hit(conn, m) {
+        if (!vec(m.p, 3, 1e4) || !['ball', 'arrow'].includes(m.k)) return;
+        this.#broadcast({ t: 'hit', id: conn.id, k: m.k, p: m.p }, conn.id);
     }
 
     // A player starts moving an object (grabs it, shoves it, or knocks it with something they moved).
