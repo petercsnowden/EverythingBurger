@@ -14,6 +14,7 @@ export const LIMITS = {
     maxObjects: 512,
     burst: 120,            // a connection may send this many messages at once...
     perSecond: 60,         // ...and this many per second after that (more is dropped)
+    idleKickMs: 15000,     // a player we haven't heard from for this long has gone: remove them
     ownerTimeoutMs: 1500,  // an object nobody has updated for this long can be taken over
 };
 
@@ -63,6 +64,8 @@ export class RoomLogic {
         const me = this.players.get(conn.id);
         if (!me) return;
         const t = this.now();
+                me.seen = t;
+        if (t - (this.lastSweep ?? 0) > 5000) { this.lastSweep = t; this.#sweep(t); }
         me.tokens = Math.min(LIMITS.burst, me.tokens + (t - me.last) / 1000 * LIMITS.perSecond);
         me.last = t;
         if (me.tokens < 1) return;
@@ -96,6 +99,14 @@ export class RoomLogic {
                 this.#broadcast({ t: 'reset' }, conn.id);
                 break;
             }
+        }
+    }
+
+        #sweep(t) {
+        for (const p of [...this.players.values()]) {
+            if (p.conn.id === undefined || t - p.seen < LIMITS.idleKickMs) continue;
+            try { p.conn.close(); } catch { /* already gone */ }
+            this.disconnect(p.conn);
         }
     }
 

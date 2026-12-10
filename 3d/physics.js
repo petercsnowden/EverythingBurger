@@ -75,8 +75,17 @@ export async function createPhysics({
                 _v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
                 verts.push(_v.x, _v.y, _v.z);
             }
-            if (index) for (let i = 0; i < index.count; i++) idx.push(base + index.getX(i));
-            else for (let i = 0; i < pos.count; i++) idx.push(base + i);
+                        // skip zero-area triangles (stray lines in the model): physics treats them as invisible walls
+            const nT = (index ? index.count : pos.count) / 3;
+            for (let t = 0; t < nT; t++) {
+                const a = index ? index.getX(t * 3) : t * 3, b = index ? index.getX(t * 3 + 1) : t * 3 + 1, c = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+                const ax = verts[(base + a) * 3], ay = verts[(base + a) * 3 + 1], az = verts[(base + a) * 3 + 2];
+                const ux = verts[(base + b) * 3] - ax, uy = verts[(base + b) * 3 + 1] - ay, uz = verts[(base + b) * 3 + 2] - az;
+                const wx = verts[(base + c) * 3] - ax, wy = verts[(base + c) * 3 + 1] - ay, wz = verts[(base + c) * 3 + 2] - az;
+                const cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
+                if (cx * cx + cy * cy + cz * cz < 1e-10) continue;
+                idx.push(base + a, base + b, base + c);
+            }
             base += pos.count;
             staticTris += tris;
         });

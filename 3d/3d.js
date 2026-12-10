@@ -39,10 +39,14 @@ const LOOK_SPEED = 0.0024;       // radians per pixel (divided by the zoom, so a
 const BASE_FOV = 70;
 const ZOOM_MAX = 8;              // the most you can zoom in (4 = 4x). Raise this number to zoom in further.
 
+/* While a photo develops, the ray tracer keeps adding work until each screen frame takes about this long (milliseconds).
+   Higher = the photo finishes sooner but the page feels less smooth meanwhile (30 is about 33 fps). */
+const PHOTO_FRAME_MS = 30;
+
 /* Photo quality: output scale, how many samples to gather, and how deep the light paths go. */
 const QUALITIES = [
-    { name: 'low',    scale: 0.5,  samples: 40,  bounces: 4, transmissive: 6  },
-    { name: 'high',   scale: 1.0,  samples: 100, bounces: 8, transmissive: 10 },
+    { name: 'low',    scale: 0.5,  samples: 30,  bounces: 4, transmissive: 6  },
+    { name: 'high',   scale: 1.0,  samples: 65, bounces: 8, transmissive: 10 },
 ];
 
 /* Lighting. The room is lit by the ceiling fan's light fixture, by sunshine through the window
@@ -423,6 +427,16 @@ function museumSky(on) {
 }
 
 function setupMuseum(root) {
+        // Three parts of the model (the stairs: Plane005, Plane013, Plane012) have no material, so three.js gives them a
+    // black mirror-metal default. Give them the same white stone as the other steps, and draw both sides.
+    let stone = null;
+    root.traverse(o => { if (!stone && o.isMesh && o.material?.name === 'floor') stone = o.material; });
+    stone ??= new THREE.MeshStandardMaterial({ color: 0xd9cfbd, roughness: 0.9, metalness: 0 });
+    root.traverse(o => {
+        if (!o.isMesh || Array.isArray(o.material)) return;
+        const m = o.material;
+        if (!m.name && !m.map && m.metalness === 1 && m.roughness === 1) o.material = stone;   // anything else with no material gets it too
+    });
     const M = MUSEUM;
     const boundary = root.getObjectByName(M.boundary) || null;
     if (boundary) boundary.visible = false;                // invisible, but physics still uses it as the wall
@@ -803,7 +817,13 @@ async function onLoaded(gltf) {
     $('intro').classList.remove('hidden');
     if (params.has('enter')) enter();
     // Quietly fetch the path tracer's code while the visitor reads the intro, so the first photo starts sooner.
-    if (photosSupported && !params.has('nopreload')) setTimeout(() => { import('three-gpu-pathtracer').catch(() => {}); }, 2000);
+        // It also builds the scene's ray-tracing structure then (the slow part of the first photo), while nobody is waiting for it.
+    if (photosSupported && !params.has('nopreload')) setTimeout(async () => {
+        try {
+            const t = await getTracer();
+            if (photo.state === 'idle') { camera.updateMatrixWorld(true); t.setScene(scene, camera); photo.firstBuild = false; }
+        } catch (e) { /* the first photo will try again and report the problem */ }
+    }, 2500);
 }
 
 /* ------------------------------------------------------------------ navigation */
@@ -1191,8 +1211,8 @@ function developStep(now) {
     if (t.isCompiling) { setPhotoText('Compiling the ray tracer… (first photo only)'); photo.startedAt = now; return; }
 
     // Use the GPU's headroom: do more tiles per frame while frames are short, fewer when they stretch.
-    if (frameMs < 20) photo.batch = Math.min(photo.batch + 1, 24);
-    else if (frameMs > 45) photo.batch = Math.max(1, Math.floor(photo.batch * 0.7));
+        if (frameMs < PHOTO_FRAME_MS) photo.batch = Math.min(photo.batch + Math.max(1, Math.ceil(photo.batch * 0.25)), 96);
+    else if (frameMs > PHOTO_FRAME_MS * 2) photo.batch = Math.max(1, Math.floor(photo.batch * 0.7));
 
     for (let i = 0; i < photo.batch; i++) {
         t.renderSample();

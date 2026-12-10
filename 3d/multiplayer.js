@@ -385,6 +385,11 @@ return cam;
         if (resting.length) send({ t: 'rest', list: resting.slice(0, 64) });
     }
 
+        // Leaving the page (the door, back button, closing the tab): say goodbye at once so nobody is left looking at a ghost.
+    // If the browser keeps the page frozen in its back/forward cache, reconnect when it wakes up.
+    addEventListener('pagehide', () => { clearTimeout(retryTimer); try { ws?.close(1000, 'bye'); } catch { /* already closed */ } });
+    addEventListener('pageshow', e => { if (e.persisted && started && (!ws || ws.readyState > 1)) { retry = 1000; connect(); } });
+
     function start() {                                       // called when the visitor presses Enter
         saveName();
         if (started) { if (connected) send({ t: 'name', name: myName() }); return; }
