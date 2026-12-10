@@ -504,6 +504,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     return {
         start, update, setTagsVisible, setMyTie, setTieFactory,
         get myTie() { return myTie; },
+        get avatarTies() { return [...avatars.values()].map(a => ({ id: a.id, tie: a.tie, hasNode: !!a.tieNode })); },
         get connected() { return connected; },
         get players() { return [...avatars.values()].map(a => ({ id: a.id, name: a.name, pos: a.pos.clone() })); },
         get states() { return state.slice(); },

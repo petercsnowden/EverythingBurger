@@ -750,7 +750,8 @@ loader.load(
 );
 
 let phys = null;
-let toss = null, wall = null, weather = null, ties = null;     // thrown things (toss.js) and the photo wall (photowall.js)
+let toss = null, wall = null, weather = null, ties = null;
+let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
 
@@ -845,7 +846,12 @@ async function onLoaded(gltf) {
             try {
                 const { createTies } = await import('./ties.js');
                 const R = MUSEUM.tieRack;
-                ties = createTies({ THREE, scene, camera, player, mp, loader, spot: { x: R.x, y: MUSEUM.spawn.y, z: R.z, yaw: R.yaw, scale: R.scale }, isTouch });
+                ties = createTies({ THREE, scene, camera, player, mp, loader, spot: { x: R.x, y: MUSEUM.spawn.y, z: R.z, yaw: R.yaw, scale: R.scale }, isTouch,
+                    onModal: open => {
+                        modalOpen = open;
+                        if (open) { keys.clear?.(); toss?.cancel(); if (document.pointerLockElement) document.exitPointerLock(); }
+                        else if (!isTouch) relockOnClick = true;          // back to the game: one click captures the mouse again
+                    } });
             } catch (e) { console.warn('Tie rack unavailable:', e); }
         }
         // weather (museum only): the same for everyone, taken from the clock
@@ -931,9 +937,9 @@ $('enter').addEventListener('click', enter);
 document.addEventListener('pointerlockchange', () => {
     pointerLocked = document.pointerLockElement === canvas;
     if (pointerLocked) relockOnClick = false;
-    if (pointerLocked && (albumOpen || photo.state !== 'idle' || camPanelOpen)) { document.exitPointerLock(); pointerLocked = false; }   // never keep the mouse captured behind the album or a photo
+    if (pointerLocked && (modalOpen || albumOpen || photo.state !== 'idle' || camPanelOpen)) { document.exitPointerLock(); pointerLocked = false; }   // never keep the mouse captured behind the album or a photo
     if (!pointerLocked) toss?.cancel();               // (letting go of the mouse mid-draw drops the bow)
-    if (!pointerLocked && entered && !isTouch && photo.state === 'idle' && !albumOpen && !camPanelOpen && !wall?.zoomed) {
+    if (!pointerLocked && entered && !isTouch && !modalOpen && photo.state === 'idle' && !albumOpen && !camPanelOpen && !wall?.zoomed) {
         // Esc (which releases the mouse) now opens the camera settings instead of the welcome message.
         if (camPanelAvailable) toggleCameraPanel(true);
         else $('intro').classList.remove('hidden'), entered = false;
@@ -985,13 +991,13 @@ addEventListener('blur', () => { keys.clear(); phys?.release(); toss?.cancel(); 
 const aim = new THREE.Vector3();
 
 canvas.addEventListener('mousemove', e => {
-    if (pointerLocked) look(e.movementX, e.movementY);
+    if (pointerLocked && !modalOpen) look(e.movementX, e.movementY);
 });
 
 // Drag to look (mouse when not locked) / right-thumb look on touch.
 const touchState = { l: null, r: null };
 canvas.addEventListener('pointerdown', e => {
-    if (photo.state !== 'idle' || albumOpen) return;
+    if (photo.state !== 'idle' || albumOpen || modalOpen) return;
     if (relockOnClick && !pointerLocked && !camPanelOpen && e.pointerType !== 'touch') {         // back from the camera panel: click to capture the mouse again
         relockOnClick = false;
         try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag-to-look still works */ }
@@ -1117,7 +1123,7 @@ $('focus-val')?.addEventListener('click', e => { toggleFocusAuto(); e.currentTar
 $('zoom-in').addEventListener('click', e => { zoomBy(1.25); e.currentTarget.blur(); });
 $('zoom-out').addEventListener('click', e => { zoomBy(1 / 1.25); e.currentTarget.blur(); });
 canvas.addEventListener('wheel', e => {
-    if (photo.state !== 'idle' || albumOpen) return;
+    if (photo.state !== 'idle' || albumOpen || modalOpen) return;
     e.preventDefault();
     if (focusManual != null && blurOn()) { nudgeFocus(e.deltaY < 0 ? 1.06 : 1 / 1.06); return; }   // manual focus is set: the wheel moves it (scroll up = farther)
     zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12);                                                                   // otherwise the wheel zooms, as before
