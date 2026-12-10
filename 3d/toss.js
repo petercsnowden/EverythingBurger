@@ -163,11 +163,55 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         }
         hoopSm.end();
     }
+
+    /* a "?" pops up over the hoop when a ball goes up through it from underneath */
+    let qSm = null, qT = -1, qTick = -1;
+    const Q_STROKES = [[[-0.17, 0.2], [-0.12, 0.34], [0, 0.4], [0.13, 0.35], [0.17, 0.22], [0.1, 0.1], [0, 0.0], [-0.02, -0.12]]];
+    const Q_MARKS = [{ x: -0.2, y: 0.0, rot: 0.26, size: 1.0, delay: 0 }, { x: 0.22, y: 0.1, rot: -0.3, size: 0.8, delay: 0.12 }];      // two, leaning away from each other
+    const popOf = u => u <= 0 ? 0 : u < 0.2 ? u / 0.2 * 1.25 : u < 0.35 ? 1.25 - (u - 0.2) / 0.15 * 0.25 : 1;
+    function drawQ(seed, age, fade) {
+        qSm.begin();
+        let k = 0;
+        for (const m of Q_MARKS) {
+            const sc = m.size * popOf((age - m.delay) / 0.45) * fade, cs = Math.cos(m.rot), sn = Math.sin(m.rot);
+            if (sc <= 0.01) continue;
+            const place = (x, y, j) => {                                           // wobble, then scale, tilt and move into place
+                x += hash(seed + k++ * 1.7) * j; y += hash(seed + k++ * 2.3) * j;
+                x *= sc; y *= sc;
+                return V3(m.x + x * cs - y * sn, m.y + x * sn + y * cs, 0);
+            };
+            for (let pass = 0; pass < 2; pass++) {
+                const j = pass ? 0.02 : 0.012, r = (pass ? 0.011 : 0.016) * Math.max(0.6, sc);
+                for (const pts of Q_STROKES) qSm.add(pts.map(([x, y]) => place(x, y, j)), r);
+                const dot = [[-0.035, -0.26], [0.035, -0.26], [0.035, -0.2], [-0.035, -0.2], [-0.035, -0.26]];            // the dot, a little scribbled square
+                qSm.add(dot.map(([x, y]) => place(x, y, j)), r * 0.8);
+            }
+        }
+        qSm.end();
+    }
+    if (hoop) { qSm = strokeMesh(60, lineMat); qSm.mesh.visible = false; qSm.mesh.renderOrder = 997; scene.add(qSm.mesh); }
+    function updateQ(dt) {
+        if (qT < 0) return;
+        qT += dt;
+        const L = 1.6, u = qT / L;
+        if (u >= 1) { qT = -1; qSm.mesh.visible = false; return; }
+        const tick = Math.floor(qT * 8);
+        if (tick !== qTick) qTick = tick;
+        drawQ(qTick * 3.7 + 11, qT, u > 0.78 ? Math.max(0, (1 - u) / 0.22) : 1);        // the marks pop in one after the other, then shrink away
+        qSm.mesh.position.set(hoopRim.x, hoopRim.y + 0.8 * S + qT * 0.1, hoopRim.z);
+        camera.getWorldQuaternion(qSm.mesh.quaternion);
+        qSm.mesh.scale.setScalar(S * 0.8);
+    }
     function checkScore(b, t) {
         if (!hoopRim) return;
         const prev = b.prevY;
         b.prevY = t.y;
         if (prev === undefined || b.scoredAt && performance.now() - b.scoredAt < 2000) return;
+        if (prev < hoopRim.y && t.y >= hoopRim.y && Math.hypot(t.x - hoopRim.x, t.z - hoopRim.z) < HOOP.rimR - 0.05) {     // up through it from below: a question mark
+            b.scoredAt = performance.now(); hoopSwing = 0.5;
+            qT = 0; qTick = -1; qSm.mesh.visible = true;
+            return;
+        }
         if (prev > hoopRim.y && t.y <= hoopRim.y) {
             const dx = t.x - hoopRim.x, dz = t.z - hoopRim.z;
             if (Math.hypot(dx, dz) < HOOP.rimR - 0.05) {
@@ -447,7 +491,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         boilClock += dt;
         const tick = Math.floor(boilClock * 6);
         if (tick !== boilTick) { boilTick = tick; for (const m of sketched) redrawArrow(m, tick); redrawHoop(tick); }          // every arrow is redrawn with a fresh wobble
-        hoopSwing = Math.max(0, hoopSwing - dt);
+        hoopSwing = Math.max(0, hoopSwing - dt); updateQ(dt);
         updateBursts(dt); updateWaters(dt);
         bodyAxis();
         // balls: follow their physics bodies; a ball from someone else that reaches me bonks me

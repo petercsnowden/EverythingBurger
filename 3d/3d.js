@@ -499,16 +499,16 @@ function applyLights() {
     const sky = warmTint(lt.skyWarm);
     const gloom = new THREE.Color(0.62, 0.68, 0.78);                           // overcast: the sky is dimmer and greyer (photos show this; the live view uses fog)
     for (const d of skyDome) {
-        const dimSky = lt.sky * (1 - 0.4 * weatherDim);
-        d.basic.color.copy(sky).lerp(gloom, weatherDim * 0.6).multiplyScalar(dimSky);
+        const dimSky = lt.sky * (1 - 0.5 * weatherDim);
+        d.basic.color.copy(sky).lerp(gloom, weatherDim * 0.3).multiplyScalar(dimSky);
         d.emissive.emissiveIntensity = dimSky;
-        d.emissive.emissive.copy(sky).lerp(gloom, weatherDim * 0.6);
+        d.emissive.emissive.copy(sky).lerp(gloom, weatherDim * 0.3);
     }
     fill.intensity = lt.fill;
     for (const b of lightBase) b.light.intensity = b.base * lt.lights;
     if (sunLight) {
         const tint = warmTint(lt.sunWarm);
-        const amount = (lt.sun ?? (sunFound ? 1 : 0)) * (1 - 0.75 * weatherDim);
+        const amount = (lt.sun ?? (sunFound ? 1 : 0)) * (1 - 0.85 * weatherDim);
         if (sunFound) {
             sunLight.intensity = sunBase * amount;
             sunLight.color.copy(sunBaseColor).multiply(tint);
@@ -814,7 +814,7 @@ async function onLoaded(gltf) {
         if (IS_MUSEUM) {
             try {
                 const { createWeather } = await import('./weather.js');
-                weather = createWeather({ THREE, scene, camera, phys, onDim: d => { weatherDim = d; applyLights(); } });
+                weather = createWeather({ THREE, scene, camera, phys, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d; applyLights(); } });
             } catch (e) { console.warn('Weather unavailable:', e); }
         }
         // the photo wall (museum only, and only with multiplayer, since the pictures live on the server)
