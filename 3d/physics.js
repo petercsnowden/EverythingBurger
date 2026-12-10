@@ -11,6 +11,8 @@ const G_SMALL  = 0x0004FFF6;   // small props: collide with furniture, chairs an
 const G_CHAIR  = 0x0002FFF7;   // chairs: collide with everything except the visitor-only blockers below
 const G_PLAYER_ONLY = 0x00080001;   // invisible blockers that stop the visitor walking into furniture (nothing else sees them)
 const G_RAY    = 0x0010FFF7;   // pick rays ignore those blockers
+const G_BARRIER = 0x0020FFFF;  // the museum's invisible wall: solid to everything that moves, but invisible to focus rays
+const G_FOCUS  = 0x0010FFD7;   // autofocus rays: they ignore the player-only blockers and the invisible wall
 
 export async function createPhysics({
     THREE, chairNodes = [], propNodes = [], blockNodes = [], statics = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
@@ -54,7 +56,7 @@ export async function createPhysics({
     const MAX_TRIMESH_TRIS = 30000;     // anything denser (the mannequin head) just gets a box
     const _v = new THREE.Vector3();
     let staticTris = 0;
-    function addStaticNode(node, force = false) {      // force: no triangle limit, and hidden meshes count (the invisible barrier)
+    function addStaticNode(node, force = false, groups) {      // force: no triangle limit, and hidden meshes count (the invisible barrier)
         node.updateWorldMatrix(true, true);
         const verts = [], idx = [];
         let base = 0;
@@ -80,14 +82,16 @@ export async function createPhysics({
         });
         if (idx.length >= 3) {
             const flags = RAPIER.TriMeshFlags ? RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES : undefined;
-            world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(idx), flags).setFriction(0.8));
+            const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(idx), flags).setFriction(0.8);
+            if (groups !== undefined) desc.setCollisionGroups(groups);
+            world.createCollider(desc);
         }
     }
     const tStatic = performance.now();
     for (const node of statics) addStaticNode(node);
     let escapeBox = null;      // a block outside this (or far below) has got out of the structure
     if (boundary) {
-        addStaticNode(boundary, true); console.log('physics: invisible barrier added');
+        addStaticNode(boundary, true, G_BARRIER); console.log('physics: invisible barrier added');
         boundary.updateWorldMatrix(true, true);
         escapeBox = new THREE.Box3().setFromObject(boundary).expandByScalar(0.4);
     }
@@ -356,7 +360,10 @@ export async function createPhysics({
         }
     }
 
-    function resetChairs() {
+    // Hooks for multiplayer (all optional): onTouch(item) just before the visitor grabs or shoves something,
+    // onReset() when everything is put back (not called when resetChairs(true) is used by the network code).
+    const hooks = { onTouch: null, onReset: null };
+    function resetChairs(silent = false) {
         release();
         for (const ch of items) {
             ch.body.setTranslation(ch.center, true);
@@ -367,6 +374,7 @@ export async function createPhysics({
             if (ch.small || ch.block) ch.body.sleep();
         }
         syncMeshes();
+        if (!silent) hooks.onReset?.();
     }
 
     /* ---------- grab / shove ---------- */
@@ -405,9 +413,16 @@ export async function createPhysics({
         return best;
     }
 
+    // How far away is whatever is under the crosshair? (for depth-of-field autofocus)
+    function focusDistance(origin, dir, maxDist = 80) {
+        const hit = world.castRay(new RAPIER.Ray(origin, dir), maxDist, true, undefined, G_FOCUS, playerCollider);
+        return hit ? (hit.timeOfImpact ?? hit.toi ?? maxDist) : maxDist;
+    }
+
     function grab(origin, dir) {
         const h = pickChair(origin, dir);
         if (!h) return false;
+        hooks.onTouch?.(h.chair);
         grabbed = h.chair;
         grabDist = grabbed.small ? Math.min(1.5, Math.max(0.8, h.dist)) : grabbed.block ? Math.min(3.0, Math.max(1.9, h.dist + 0.6)) : Math.min(2.0, Math.max(1.1, h.dist + 0.3));
         grabbed.body.setGravityScale(0, true);
@@ -422,6 +437,7 @@ export async function createPhysics({
     function shove(origin, dir) {
         const h = pickChair(origin, dir, 2.6);
         if (!h) return false;
+        hooks.onTouch?.(h.chair);
         const k = h.chair.mass * 1.6;                  // about 1.6 m/s whatever the weight
         h.chair.body.applyImpulseAtPoint({ x: dir.x * k, y: h.chair.small ? 0.15 * k : 0, z: dir.z * k }, h.point, true);
         return true;
@@ -467,7 +483,7 @@ export async function createPhysics({
 
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, chairsMoving, vertical,
+        pickChair, grab, release, shove, chairsMoving, focusDistance, vertical, hooks, syncMeshes,
         get grabbed() { return grabbed; },
     };
 }

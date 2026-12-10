@@ -1,0 +1,169 @@
+/* The rules of one shared room, written so it runs anywhere (Cloudflare, Node). It knows nothing about networks:
+   the host program hands it "connections" ({ send(text), close() }) and passes it each message that arrives.
+
+   What it keeps track of:
+     players   who is here, their name tag and where they are (relayed to everyone else)
+     owners    which player is currently "driving" each movable object (chair, bottle, block)
+     rests     where objects were last left, so someone who joins later sees the room as it is now
+
+   Objects are numbered 0, 1, 2 ... in the order the page creates them (the same on every browser). */
+
+export const LIMITS = {
+    maxPlayers: 16,        // per room; the 17th visitor is told the room is full
+    maxNameLength: 20,
+    maxObjects: 512,
+    burst: 120,            // a connection may send this many messages at once...
+    perSecond: 60,         // ...and this many per second after that (more is dropped)
+    ownerTimeoutMs: 1500,  // an object nobody has updated for this long can be taken over
+};
+
+const finite = (n, lim = 1e5) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < lim;
+const vec = (a, n, lim) => Array.isArray(a) && a.length === n && a.every(x => finite(x, lim));
+
+export function cleanName(raw, fallback) {
+    let s = String(raw ?? '').normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩<>]/g, '').replace(/\s+/g, ' ').trim();
+    s = Array.from(s).slice(0, LIMITS.maxNameLength).join('');
+    return s || fallback;
+}
+
+export class RoomLogic {
+    /* options.onRestsChanged(restsObject): called (rarely) when the remembered object positions change, so the host can save them. */
+    constructor({ rests = {}, onRestsChanged = null, now = () => Date.now() } = {}) {
+        this.players = new Map();          // id -> { conn, name, pose, tokens, last }
+        this.owners = new Map();           // object index -> { id, last, tf }
+        this.rests = new Map(Object.entries(rests).map(([k, v]) => [Number(k), v]));
+        this.onRestsChanged = onRestsChanged;
+        this.now = now;
+        this.nextId = 1;
+    }
+
+    get size() { return this.players.size; }
+
+    connect(conn) {
+        conn.id = this.nextId++;
+        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now() });
+        return conn.id;
+    }
+
+    disconnect(conn) {
+        const me = this.players.get(conn.id);
+        if (!me) return;
+        this.players.delete(conn.id);
+        const dropped = [];
+        for (const [i, o] of this.owners) if (o.id === conn.id) {          // what they were moving is left where it last was
+            this.owners.delete(i);
+            if (o.tf) { this.rests.set(i, o.tf); dropped.push([i, ...o.tf]); }
+        }
+        if (dropped.length) this.#changed();
+        if (me.name) this.#broadcast({ t: 'leave', id: conn.id }, conn.id);
+        if (dropped.length) this.#broadcast({ t: 'rest', list: dropped }, conn.id);
+    }
+
+    message(conn, text) {
+        const me = this.players.get(conn.id);
+        if (!me) return;
+        const t = this.now();
+        me.tokens = Math.min(LIMITS.burst, me.tokens + (t - me.last) / 1000 * LIMITS.perSecond);
+        me.last = t;
+        if (me.tokens < 1) return;
+        me.tokens -= 1;
+        if (typeof text !== 'string' || text.length > 20000) return;
+        let m;
+        try { m = JSON.parse(text); } catch { return; }
+        if (!m || typeof m.t !== 'string') return;
+
+        if (m.t === 'hello') return this.#hello(conn, me, m);
+        if (!me.name) return;                                   // nothing else is accepted before hello
+        switch (m.t) {
+            case 'name': {
+                me.name = cleanName(m.name, me.name);
+                this.#broadcast({ t: 'name', id: conn.id, name: me.name }, conn.id);
+                break;
+            }
+            case 'pose': {
+                if (!vec(m.p, 3, 1e4) || !finite(m.y, 100) || !finite(m.pt, 100)) return;
+                me.pose = { p: m.p, y: m.y, pt: m.pt };
+                this.#broadcast({ t: 'pose', id: conn.id, p: m.p, y: m.y, pt: m.pt }, conn.id);
+                break;
+            }
+            case 'claim': return this.#claim(conn, m);
+            case 'objs': return this.#objs(conn, m);
+            case 'rest': return this.#rest(conn, m);
+            case 'reset': {
+                this.owners.clear();
+                this.rests.clear();
+                this.#changed();
+                this.#broadcast({ t: 'reset' }, conn.id);
+                break;
+            }
+        }
+    }
+
+    #hello(conn, me, m) {
+        if (me.name) return;
+        if (this.players.size > LIMITS.maxPlayers) {
+            conn.send(JSON.stringify({ t: 'full' }));
+            setTimeout(() => conn.close(), 50);
+            this.players.delete(conn.id);
+            return;
+        }
+        me.name = cleanName(m.name, `Guest ${conn.id}`);
+        const players = [];
+        for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose });
+        const owned = [];
+        for (const [i, o] of this.owners) owned.push({ i, id: o.id, tf: o.tf });
+        conn.send(JSON.stringify({ t: 'welcome', id: conn.id, name: me.name, players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
+        this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
+    }
+
+    // A player starts moving an object (grabs it, shoves it, or knocks it with something they moved).
+    #claim(conn, m) {
+        const i = m.i;
+        if (!Number.isInteger(i) || i < 0 || i >= LIMITS.maxObjects) return;
+        const cur = this.owners.get(i), t = this.now();
+        const free = !cur || cur.id === conn.id || !this.players.has(cur.id) || t - cur.last > LIMITS.ownerTimeoutMs;
+        if (free || m.force === true) {
+            if (cur && cur.id !== conn.id) this.players.get(cur.id)?.conn.send(JSON.stringify({ t: 'own', i, id: conn.id, tf: cur.tf }));
+            this.owners.set(i, { id: conn.id, last: t, tf: cur ? cur.tf : (this.rests.get(i) ?? null) });
+            this.#broadcast({ t: 'own', i, id: conn.id }, conn.id);
+        } else {
+            conn.send(JSON.stringify({ t: 'own', i, id: cur.id, tf: cur.tf }));      // someone else got there first: follow them
+        }
+    }
+
+    // Positions of objects the sender is driving: [[i, px,py,pz, qx,qy,qz,qw], ...]
+    #objs(conn, m) {
+        if (!Array.isArray(m.list) || m.list.length > 64) return;
+        const t = this.now(), out = [];
+        for (const e of m.list) {
+            if (!Array.isArray(e) || e.length !== 8 || !Number.isInteger(e[0]) || e[0] < 0 || e[0] >= LIMITS.maxObjects || !e.slice(1).every(x => finite(x, 1e4))) continue;
+            const o = this.owners.get(e[0]);
+            if (!o || o.id !== conn.id) continue;                // only the one driving an object may move it
+            o.last = t; o.tf = e.slice(1);
+            out.push(e);
+        }
+        if (out.length) this.#broadcast({ t: 'objs', list: out }, conn.id);
+    }
+
+    // The sender's objects have come to rest where they are now: remember that, and let go of them.
+    #rest(conn, m) {
+        if (!Array.isArray(m.list) || m.list.length > 64) return;
+        const out = [];
+        for (const e of m.list) {
+            if (!Array.isArray(e) || e.length !== 8 || !Number.isInteger(e[0]) || e[0] < 0 || e[0] >= LIMITS.maxObjects || !e.slice(1).every(x => finite(x, 1e4))) continue;
+            const o = this.owners.get(e[0]);
+            if (o && o.id !== conn.id && this.now() - o.last <= LIMITS.ownerTimeoutMs) continue;
+            this.owners.delete(e[0]);
+            this.rests.set(e[0], e.slice(1));
+            out.push(e);
+        }
+        if (out.length) { this.#changed(); this.#broadcast({ t: 'rest', list: out }, conn.id); }
+    }
+
+    #broadcast(obj, exceptId) {
+        const text = JSON.stringify(obj);
+        for (const [id, p] of this.players) if (id !== exceptId && p.name) { try { p.conn.send(text); } catch { /* that player has gone */ } }
+    }
+
+    #changed() { this.onRestsChanged?.(Object.fromEntries(this.rests)); }
+}

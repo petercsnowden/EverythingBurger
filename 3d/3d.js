@@ -296,6 +296,7 @@ function focusDistanceAtCrosshair() {
    Manual: [ and ] (or the Near / Far buttons) set the distance yourself; G or the label goes back to auto.
    While you adjust it, surfaces at the focus distance glow a faint cyan so you can see what will be sharp. */
 const FOCUS = { min: 0.3, max: IS_MUSEUM ? 150 : 12, step: 1.08, reach: IS_MUSEUM ? 300 : 60, fallback: IS_MUSEUM ? 60 : 6 };   // metres: how far you can set it, how far the crosshair looks, and the distance used when it hits nothing
+const FOCUS_LINE_THICKNESS = 2.3;   // 1 = as before, 2 = twice as thick, 3 = three times, 0.5 = thinner
 let focusManual = null;                       // metres, or null = auto
 let focusTarget = null;                       // where the focus is gliding to (metres)
 let focusHold = 0;                            // -1 / 0 / +1: a Near / Far button or [ ] key is being held
@@ -320,6 +321,8 @@ function nudgeFocus(k) {
     focusTarget = THREE.MathUtils.clamp((focusTarget ?? focusManual) * k, FOCUS.min, FOCUS.max);
     focusAidTime = 1.8;                                                           // (the distance itself glides there in updateFocusAid)
 }
+
+
 // Hold Near / Far (or [ / ]) and the focus slides smoothly; a quick tap still moves it one small step.
 let focusHoldSince = 0;
 function focusHoldStart(dir) { if (!blurOn() || focusHold === dir) return; focusHold = dir; focusHoldSince = performance.now(); if (focusManual == null) nudgeFocus(1); }
@@ -372,7 +375,7 @@ function installFocusAid(root) {
                         float n1 = 0.5 * sin( fc.x * 0.047 + fc.y * 0.031 + uFocusBoil ) + 0.5 * sin( fc.y * 0.071 - fc.x * 0.023 + uFocusBoil * 1.3 );
                         float n2 = sin( fc.x * 0.083 + fc.y * 0.059 - uFocusBoil * 0.7 );
                         float wander = n1 * px * 1.6;                                   // the line drifts about a pixel or two sideways
-                        float width = px * ( 1.9 + 0.6 * n2 );                          // and its thickness varies a little, like a marker
+                        float width = px * ( 1.9 + 0.6 * n2 ) * ${Math.max(0.1, FOCUS_LINE_THICKNESS).toFixed(3)};                         // and its thickness varies a little, like a marker
                         float e = abs( focusD - uFocus + wander );
                         float focusLine = 1.0 - smoothstep( width - px * 0.7, width, e ); // hard edge, anti-aliased
                         gl_FragColor.rgb = mix( gl_FragColor.rgb, vec3( 1.0, 0.376, 0.192 ), focusLine );
@@ -706,6 +709,7 @@ loader.load(
 );
 
 let phys = null;
+let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
 
 async function onLoaded(gltf) {
     const root = gltf.scene;
@@ -782,7 +786,13 @@ async function onLoaded(gltf) {
     installFocusAid(scene);
     if (IS_MUSEUM || params.has('lights')) setupLights(root);
     setupCameraPanel();
-    window.__room = { IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    if (phys) {
+        try {
+            const { createMultiplayer } = await import('./multiplayer.js');
+            mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch });
+        } catch (e) { console.warn('Multiplayer unavailable:', e); }
+    }
+    window.__room = { get mp() { return mp; }, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) { $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden'); }
     applyQuality();
@@ -828,6 +838,7 @@ function placeStart() {
 function enter() {
     $('intro').classList.add('hidden');
     entered = true;
+    mp?.start();
     if (!isTouch && !params.has('nolock')) {
         try { canvas.requestPointerLock?.(); } catch { /* drag-to-look still works */ }
     }
@@ -1139,6 +1150,7 @@ async function takePhoto() {
         scene.updateMatrixWorld(true);
         museumSky(true);
         softenSun(true);
+        mp?.setTagsVisible(false);          // (name tags are flat pictures the ray tracer can't draw; the camera heads do show up in photos)
         // Depth of field: hand the tracer a camera with a lens, focused on whatever the crosshair points at.
         let viewCam = camera;
         photo.iso = isoValue(isoStops);
@@ -1352,6 +1364,7 @@ function exitPhoto(relock = true) {
     photo.cancelDenoise?.();
     softenSun(false);
     museumSky(false);
+    mp?.setTagsVisible(true);
     renderer.toneMappingExposure = 1;
     photo.state = 'idle';
     document.body.classList.remove('photo-on');
@@ -1572,6 +1585,7 @@ function frame() {
 
     syncCamera();
     camera.getWorldDirection(aim);
+    mp?.update(dt);
 
     if (phys) {
         phys.step(dt, camera.position, aim);

@@ -1,0 +1,16 @@
+name = "everything-burger-multiplayer"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Which sites may connect, comma separated, exactly as the browser shows them (no trailing slash).
+# Add your real site here. Leave it empty ("") to let any site connect (not recommended once it's live).
+ALLOWED_ORIGINS = "https://shop.everythingburger.studio"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
