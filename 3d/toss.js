@@ -50,6 +50,9 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         const pos = new THREE.BufferAttribute(new Float32Array(maxSegs * 8 * 3), 3);
         pos.setUsage(THREE.DynamicDrawUsage);
         geo.setAttribute('position', pos);
+        const nrm = new Float32Array(maxSegs * 8 * 3); for (let i = 1; i < nrm.length; i += 3) nrm[i] = 1;      // (lit materials and the ray tracer want normals and uvs: these strokes are flat, so they just point up)
+        geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(maxSegs * 8 * 2), 2));
         const ix = new Uint16Array(maxSegs * 12);
         for (let i = 0; i < maxSegs * 2; i++) { const o = i * 4; ix.set([o, o + 1, o + 2, o, o + 2, o + 3], i * 6); }
         geo.setIndex(new THREE.BufferAttribute(ix, 1));
@@ -270,7 +273,16 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     /* ------------------------------------------------------------ fireworks and splashes, drawn as the same wobbly marker strokes */
     const bursts = [];
     const sprayMat = c => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false, fog: false });
-    const FW_N = 40, FW_LIFE = 3.2, FW_TRAIL = 1.1;
+    /* fireworks glow: in a photo they are truly emissive surfaces for the ray tracer (so they light the museum a little);
+       live they just show their colour. */
+    const fwMats = new Set();
+    let fwGlow = 1;
+    const fwMat = c => {
+        const m = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: c, emissiveIntensity: fwGlow, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false, fog: false });
+        fwMats.add(m); return m;
+    };
+    function setPhotoGlow(on) { fwGlow = on ? 14 : 1; for (const m of fwMats) m.emissiveIntensity = fwGlow; }
+    const FW_N = 40, FW_LIFE = 3.2, FW_TRAIL = 1.1, FW_SPARKS = 14;
     /* a firework takes its colours from the tie its shooter is wearing (no tie: the usual orange) */
     const FW_COLORS = [
         [0xff5fa2, 0xffd23f, 0x6ee7b7, 0x7cc6ff],      // candy
@@ -287,14 +299,15 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
        leaving a wobbly marker line behind it that shortens away at the end. */
     function firework(p, tie = -1) {
         const cols = FW_COLORS[tie] || [LINE_ORANGE, 0xffe49f];
-        const meshes = cols.map(c => { const s = strokeMesh(FW_N * 30, sprayMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
+        const meshes = cols.map(c => { const s = strokeMesh(FW_N * 30 + 400, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
         const parts = [];
         for (let i = 0; i < FW_N; i++) {
             const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), sp = 10 + Math.random() * 12;
-            parts.push({ v: V3(r * Math.cos(th) * sp, u * sp, r * Math.sin(th) * sp), q: V3(p.x, p.y, p.z), hist: [], c: i % cols.length, seed: Math.random() * 100 });
+            parts.push({ v: V3(r * Math.cos(th) * sp, u * sp, r * Math.sin(th) * sp), q: V3(p.x, p.y, p.z), hist: [], c: i % cols.length, dead: false, seed: Math.random() * 100 });
         }
-        bursts.push({ fw: true, parts, meshes, age: 0, last: -1, life: FW_LIFE, centre: V3(p.x, p.y, p.z), seed: Math.random() * 100 });
+        bursts.push({ fw: true, parts, meshes, sparks: [], sparkN: 0, age: 0, last: -1, life: FW_LIFE, centre: V3(p.x, p.y, p.z), seed: Math.random() * 100 });
     }
+    const _sp0 = new THREE.Vector3(), _spd = new THREE.Vector3();
     function updateBursts(dt) {
         for (let i = bursts.length - 1; i >= 0; i--) {
             const b = bursts[i]; b.age += dt;
@@ -304,9 +317,27 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             for (const m of b.meshes) m.begin();
             for (const [k, s] of b.parts.entries()) {
                 const v = s.v;
-                v.multiplyScalar(Math.pow(0.45, dt)); v.y -= 6 * dt;
-                s.q.addScaledVector(v, dt);
-                if (b.age - (s.t ?? -1) > 0.035) { s.hist.push({ q: s.q.clone(), t: b.age }); s.t = b.age; }
+                if (!s.dead) {
+                    v.multiplyScalar(Math.pow(0.45, dt)); v.y -= 6 * dt;
+                    _sp0.copy(s.q);
+                    s.q.addScaledVector(v, dt);
+                    if (b.sparkN < FW_SPARKS && b.age < 2.4) {                  // close enough to hit the museum (or anything solid)? it throws sparks
+                        const len = _sp0.distanceTo(s.q);
+                        if (len > 1e-3) {
+                            _spd.subVectors(s.q, _sp0).divideScalar(len);
+                            const hit = phys.castShot(_sp0, _spd, len);
+                            if (hit) {
+                                s.dead = true; s.q.set(hit.point.x, hit.point.y, hit.point.z); b.sparkN++;
+                                const n = hit.normal ? V3(hit.normal.x, hit.normal.y, hit.normal.z) : V3(0, 1, 0);
+                                for (let q = 0; q < 7; q++) {
+                                    const sv = n.clone().multiplyScalar(2 + Math.random() * 4).add(V3((Math.random() - 0.5) * 6, Math.random() * 2.5, (Math.random() - 0.5) * 6));
+                                    b.sparks.push({ q: s.q.clone().addScaledVector(n, 0.05), v: sv, c: s.c, age: 0, life: 0.45 + Math.random() * 0.5 });
+                                }
+                            }
+                        }
+                    }
+                    if (b.age - (s.t ?? -1) > 0.035) { s.hist.push({ q: s.q.clone(), t: b.age }); s.t = b.age; }
+                }
                 while (s.hist.length && b.age - s.hist[0].t > FW_TRAIL) s.hist.shift();      // the far end of the string fades away
                 if (s.hist.length < 2) continue;
                 const pts = s.hist.map((h, j) => {
@@ -316,16 +347,24 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 pts.push(s.q);
                 b.meshes[s.c].add(pts, r);
             }
+            for (let j = b.sparks.length - 1; j >= 0; j--) {                      // the little sparks: short bright dashes that bounce off and fall
+                const sp = b.sparks[j]; sp.age += dt;
+                if (sp.age > sp.life) { b.sparks.splice(j, 1); continue; }
+                sp.v.y -= 9 * dt; sp.q.addScaledVector(sp.v, dt);
+                const tail = sp.q.clone().addScaledVector(sp.v, -0.06);
+                b.meshes[sp.c].add([sp.q, tail], r * 0.7);
+            }
             for (const m of b.meshes) m.end();
             const o = Math.max(0, Math.min(1, (b.life - b.age) / 0.6));
             for (const m of b.meshes) m.mesh.material.opacity = o;
-            if (b.age > b.life) { for (const m of b.meshes) { scene.remove(m.mesh); m.dispose(); m.mesh.material.dispose(); } bursts.splice(i, 1); }
+            if (b.age > b.life + 0.2) { for (const m of b.meshes) { scene.remove(m.mesh); m.dispose(); m.mesh.material.dispose(); } bursts.splice(i, 1); }
         }
     }
-    /* Water gushing out of the tower where an arrow hit: a few wobbly marker lines that arc outwards and fall, flowing for a moment.
-       Each stream is the path of water leaving the hole: from the hole (while it is still flowing) out to the water that left first. */
+    /* Water gushing out of the tower where an arrow hit: drops pour out for a while and really fall: they hit the tower, the
+       mountain and the ground, bounce, and tumble on down the slope. Each drop is drawn as a short wobbly marker line. */
     const waters = [];
-    const WATER_FLOW = 5.5, WATER_LIFE = 9, WATER_FALL = 3.2;       // seconds it keeps pouring / until it is gone / how long each drop falls
+    const WATER_FLOW = 5.5, WATER_LIFE = 9, WATER_DROP_LIFE = 4.5, WATER_RATE = 22, WATER_MAX = 320;
+    const _wd = new THREE.Vector3(), _wp = new THREE.Vector3();
     function waterSplash(hit, dir) {
         const out = V3(-dir.x, 0, -dir.z); if (out.lengthSq() < 1e-6) out.set(1, 0, 0); out.normalize();     // back the way the arrow came
         const streams = [];
@@ -333,33 +372,58 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             const ang = (i - 1.5) * 0.35 + (Math.random() - 0.5) * 0.15, sp = 4 + Math.random() * 3;
             const v = V3(out.x * Math.cos(ang) - out.z * Math.sin(ang), 0, out.x * Math.sin(ang) + out.z * Math.cos(ang)).multiplyScalar(sp);
             v.y = 0.5 + Math.random() * 2.5;
-            streams.push({ v, seed: Math.random() * 100 });
+            streams.push({ v, acc: Math.random() });
         }
-        const main = strokeMesh(4 * 44, sprayMat(LINE_BLUE)), pale = strokeMesh(4 * 44, sprayMat(0xbfe6ff));
+        const main = strokeMesh(WATER_MAX * 10, sprayMat(LINE_BLUE)), pale = strokeMesh(WATER_MAX * 10, sprayMat(0xbfe6ff));
         for (const s of [main, pale]) { s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); }
-        waters.push({ p0: V3(hit.point.x, hit.point.y, hit.point.z), streams, main, pale, age: 0 });
+        waters.push({ p0: V3(hit.point.x, hit.point.y, hit.point.z), streams, drops: [], main, pale, age: 0 });
     }
     function updateWaters(dt) {
         for (let i = waters.length - 1; i >= 0; i--) {
             const w = waters[i]; w.age += dt;
-            const dist = camera.position.distanceTo(w.p0), r = Math.max(0.025, dist * 0.0018);
-            const wob = Math.floor(w.age * 10), aMin = Math.max(0, w.age - WATER_FLOW), aMax = Math.min(w.age, WATER_FALL);
-            w.main.begin(); w.pale.begin();
-            if (aMax > aMin) for (const [k, s] of w.streams.entries()) {
-                const pts = [], pts2 = [];
-                for (let j = 0; j <= 40; j++) {
-                    const a = aMin + (aMax - aMin) * (j / 40);
-                    const q = V3(w.p0.x + s.v.x * a, w.p0.y + s.v.y * a - 4.9 * a * a, w.p0.z + s.v.z * a);
-                    const jx = hash(s.seed + wob * 3.1 + j * 1.7) * 0.18 * a, jy = hash(s.seed + wob * 5.3 + j * 2.9) * 0.18 * a;
-                    pts.push(q.clone().add(V3(jx, jy, -jx)));
-                    pts2.push(q.add(V3(-jy * 1.6, jx * 1.6, jy)));                      // the second line, a little off from the first
+            if (w.age < WATER_FLOW) for (const s of w.streams) {                     // new drops leave the hole
+                s.acc += dt * WATER_RATE;
+                while (s.acc >= 1) {
+                    s.acc -= 1;
+                    if (w.drops.length >= WATER_MAX) continue;
+                    const j = () => (Math.random() - 0.5) * 0.8;
+                    w.drops.push({ q: w.p0.clone(), v: s.v.clone().add(V3(j(), j() * 0.6, j())), hist: [], age: 0, bounces: 0, seed: Math.random() * 100 });
                 }
+            }
+            const dist = camera.position.distanceTo(w.p0), r = Math.max(0.025, dist * 0.0018);
+            const wob = Math.floor(w.age * 10);
+            w.main.begin(); w.pale.begin();
+            for (let k = w.drops.length - 1; k >= 0; k--) {
+                const d = w.drops[k]; d.age += dt;
+                if (d.age > WATER_DROP_LIFE || d.bounces > 10 || d.q.y < w.p0.y - 150) { w.drops.splice(k, 1); continue; }
+                d.v.y -= 9.8 * dt;
+                const sp = d.v.length(), len = sp * dt;
+                if (len > 1e-4) {
+                    _wd.copy(d.v).divideScalar(sp);
+                    const hit = phys.castShot(d.q, _wd, len + 0.03);
+                    if (hit && hit.normal) {                                         // splash off whatever it met: a bounce that loses some speed, then it carries on down the slope
+                        const n = _wp.set(hit.normal.x, hit.normal.y, hit.normal.z);
+                        const vn = d.v.dot(n);
+                        if (vn < 0) d.v.addScaledVector(n, -(1 + 0.35) * vn).multiplyScalar(0.9);
+                        d.q.set(hit.point.x, hit.point.y, hit.point.z).addScaledVector(n, 0.04);
+                        d.bounces++;
+                    } else d.q.addScaledVector(d.v, dt);
+                } else d.q.addScaledVector(d.v, dt);
+                d.hist.push({ q: d.q.clone(), t: w.age });
+                while (d.hist.length && w.age - d.hist[0].t > 0.3) d.hist.shift();
+                if (d.hist.length < 2) continue;
+                const pts = [], pts2 = [];
+                d.hist.forEach((h, j) => {
+                    const jx = hash(d.seed + wob * 3.1 + j * 1.7) * 0.05, jy = hash(d.seed + wob * 5.3 + j * 2.9) * 0.05;
+                    pts.push(h.q.clone().add(V3(jx, jy, -jx)));
+                    pts2.push(h.q.clone().add(V3(-jy * 1.6, jx * 1.6, jy)));
+                });
                 w.main.add(pts, r); w.pale.add(pts2, r * 0.55);
             }
             w.main.end(); w.pale.end();
             const o = Math.min(1, (WATER_LIFE - w.age) / 0.5);
             w.main.mesh.material.opacity = w.pale.mesh.material.opacity = Math.max(0, o);
-            if (w.age > WATER_LIFE) { for (const s of [w.main, w.pale]) { scene.remove(s.mesh); s.dispose(); s.mesh.material.dispose(); } waters.splice(i, 1); }
+            if (w.age > WATER_LIFE || (w.age > WATER_FLOW && !w.drops.length)) { for (const s of [w.main, w.pale]) { scene.remove(s.mesh); s.dispose(); s.mesh.material.dispose(); } waters.splice(i, 1); }
         }
     }
 
@@ -587,5 +651,5 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         for (const a of arrows) if (!a.stuck) out.push({ x: a.p.x, y: a.p.y, z: a.p.z, vx: a.v.x, vy: a.v.y, vz: a.v.z, r: 0.04 });
         return out;
     }
-    return { update, movers, firework, waterSplash, spawnArrow, spawnBall, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
+    return { update, movers, firework, waterSplash, setPhotoGlow, spawnArrow, spawnBall, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
 }

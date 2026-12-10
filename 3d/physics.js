@@ -513,11 +513,11 @@ export async function createPhysics({
     function removeBody(body) { try { world.removeRigidBody(body); } catch { /* already gone */ } }
     /* Sweep a short line (one frame of an arrow's flight). Returns { dist, point, item } or null. */
     function castShot(from, dir, maxDist) {
-        const hit = world.castRay(new RAPIER.Ray(from, dir), maxDist, true, undefined, G_SHOT, playerCollider);
+        const hit = world.castRayAndGetNormal(new RAPIER.Ray(from, dir), maxDist, true, undefined, G_SHOT, playerCollider);
         if (!hit) return null;
         const dist = hit.timeOfImpact ?? hit.toi ?? 0;
         const body = hit.collider.parent();
-        return { dist, point: { x: from.x + dir.x * dist, y: from.y + dir.y * dist, z: from.z + dir.z * dist }, item: (body && itemByHandle.get(body.handle)) || null, tag: tagByHandle.get(hit.collider.handle) || null };
+        return { dist, normal: hit.normal ? { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z } : null, point: { x: from.x + dir.x * dist, y: from.y + dir.y * dist, z: from.z + dir.z * dist }, item: (body && itemByHandle.get(body.handle)) || null, tag: tagByHandle.get(hit.collider.handle) || null };
     }
     function pushItem(item, dir, impulse, point) {
         hooks.onTouch?.(item);

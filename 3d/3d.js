@@ -1369,6 +1369,7 @@ async function takePhoto() {
         camera.updateMatrixWorld(true);
         scene.updateMatrixWorld(true);
         museumSky(true);
+        toss?.setPhotoGlow(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
         weather?.setVisible(false);         // (rain and snow are only for the live view)
         mp?.setTagsVisible(false);          // (name tags are flat pictures the ray tracer can't draw; the camera heads do show up in photos)
@@ -1584,6 +1585,7 @@ function exitPhoto(relock = true) {
     photo.cancelDenoise?.();
     softenSun(false);
     museumSky(false);
+    toss?.setPhotoGlow(false);
     mp?.setTagsVisible(true);
     weather?.setVisible(true);
     renderer.toneMappingExposure = 1;
