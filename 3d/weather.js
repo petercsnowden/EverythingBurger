@@ -258,6 +258,54 @@ function createCloudLayer(THREE, skyDomes) {
 }
 
 
+/* The sky for photos: the same clouds / overcast / night as the live sky, worked out for every direction and painted onto a full
+   sphere picture (the ray tracer cannot run the live sky's shader, and the old dome picture is too coarse to carry cloud detail). */
+function paintSkySphere(THREE, { cloud, hazeLinear, night, dark, shift }) {
+    const W = 1536, H = 768, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), px = img.data;
+    const hs = (x, y) => { const q = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return q - Math.floor(q); };
+    const vn = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy); const a = hs(xi, yi), b = hs(xi + 1, yi), c = hs(xi, yi + 1), d = hs(xi + 1, yi + 1); return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy; };
+    const fbm = (x, y) => { let a = 0.55, sum = 0, tot = 0; for (let i = 0; i < 5; i++) { sum += a * vn(x, y); tot += a; const nx = x * 2.07 + 17.3, ny = y * 2.07 + 9.1; x = nx; y = ny; a *= 0.5; } return sum / tot; };
+    const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const mix = (a, b, t) => a + (b - a) * t;
+    const hz = hazeLinear.map(c => Math.pow(Math.max(0, c), 1 / 2.2));
+    const sheetA = Math.min(0.96, Math.max(0, (cloud - 0.04) / 0.4) * 0.96), cover = 0.12 + cloud * 0.62, op = Math.min(1, cloud * 2.4);
+    const dk = (1 - 0.55 * cloud * cloud) * (1 - 0.42 * dark) * (1 - 0.9 * night);
+    const an = night * 0.985;
+    for (let y = 0; y < H; y++) {
+        const th = (y + 0.5) / H * Math.PI, dy = Math.cos(th), sy = Math.sin(th);
+        for (let x = 0; x < W; x++) {
+            const ph = (x + 0.5) / W * Math.PI * 2, dx = -Math.cos(ph) * sy, dz = Math.sin(ph) * sy;
+            const el = Math.max(dy, 0);
+            // the sunset picture underneath: orange at the horizon, through plum, to deep violet overhead
+            const g1 = sm(0, 0.18, el), g2 = sm(0.1, 0.9, el);
+            let br = mix(mix(0.98, 0.62, g1), 0.2, g2), bg = mix(mix(0.62, 0.24, g1), 0.1, g2), bb = mix(mix(0.3, 0.36, g1), 0.34, g2);
+            // the live shader's cloud layer
+            const px2 = dx / (el + 0.14) * 2.2 + shift[0], py2 = dz / (el + 0.14) * 2.2 + shift[1];
+            const n = (fbm(px2, py2) - 0.5) * 2.3 + 0.5, nb = (fbm(px2 + 0.03, py2 + 0.03) - 0.5) * 2.3 + 0.5;
+            let t = Math.min(1, Math.max(0, (n - (1 - cover)) / 0.22)); t = t * t * (3 - 2 * t);
+            const shade = Math.min(1, Math.max(0, 0.55 + (n - nb) * 5 + (n - (1 - cover)) * 0.9));
+            let cr = mix(0.40, 0.87, shade) * dk, cg = mix(0.44, 0.89, shade) * dk, cb = mix(0.52, 0.94, shade) * dk;
+            const hf = sm(0.02, 0.45, el); cr = mix(hz[0], cr, hf); cg = mix(hz[1], cg, hf); cb = mix(hz[2], cb, hf);
+            const sf = sm(0.04, 0.85, el), sr = mix(hz[0] * 0.94, 0.45 * dk, sf), sg = mix(hz[1] * 0.94, 0.5 * dk, sf), sb = mix(hz[2] * 0.94, 0.58 * dk, sf);
+            const ca = t * sm(0.03, 0.34, el) * op, k = Math.min(1, Math.max(0, ca / Math.max(ca + sheetA * (1 - ca), 1e-4)));
+            cr = mix(sr, cr, k); cg = mix(sg, cg, k); cb = mix(sb, cb, k);
+            const a = ca + sheetA * (1 - ca);
+            // night: deep blue, lighter at the horizon
+            const nz = sm(0, 0.9, el), nr = mix(0.075, 0.016, nz), ng = mix(0.095, 0.022, nz), nbl = mix(0.2, 0.065, nz);
+            const oa = a + an * (1 - a);
+            if (oa > 1e-4) { cr = (cr * a + nr * an * (1 - a)) / oa; cg = (cg * a + ng * an * (1 - a)) / oa; cb = (cb * a + nbl * an * (1 - a)) / oa; }
+            // below the horizon everything is just haze
+            const below = dy < 0 ? 1 : 0;
+            const R = mix(mix(br, cr, oa), hz[0], below), G = mix(mix(bg, cg, oa), hz[1], below), B = mix(mix(bb, cb, oa), hz[2], below);
+            const p = (y * W + x) * 4; px[p] = Math.min(255, R * 255); px[p + 1] = Math.min(255, G * 255); px[p + 2] = Math.min(255, B * 255); px[p + 3] = 255;
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    return tex;
+}
+
 /* ------------------------------------------------------------ stars: little hand-drawn sparkles that twinkle (and re-draw themselves a few times a second) */
 function createStars(THREE) {
     // A texture sheet of marker drawings: top row = little dots (4 slightly different blobs), bottom row = hand-drawn five-point stars (4 different wobbles).
@@ -278,7 +326,7 @@ function createStars(THREE) {
         // star: a pentagram drawn in one continuous marker stroke (five long lines crossing in the middle), each line a little bowed,
         // the pen overshooting the corners and the start and end never quite meeting
         cx = v * C + C / 2; cy = C + C / 2 + 3;
-        const R = 54, order = [0, 2, 4, 1, 3, 0, 2], tilt = (rnd(v, 50)) * 0.12, V = k => { const t = -Math.PI / 2 + tilt + k * Math.PI * 2 / 5 + 0.09 * rnd(v + 2, k); const r = R * (1 + 0.14 * rnd(v + 7, k)); return [cx + Math.cos(t) * r, cy + Math.sin(t) * r]; };
+        const R = 38, order = [0, 2, 4, 1, 3, 0, 2], tilt = (rnd(v, 50)) * 0.12, V = k => { const t = -Math.PI / 2 + tilt + k * Math.PI * 2 / 5 + 0.09 * rnd(v + 2, k); const r = R * (1 + 0.14 * rnd(v + 7, k)); return [cx + Math.cos(t) * r, cy + Math.sin(t) * r]; };
         const pts = [];
         for (let i = 0; i < order.length; i++) {
             const p = V(order[i] + (i === 5 ? 0 : 0));
@@ -300,7 +348,7 @@ function createStars(THREE) {
         const y = 0.035 + Math.pow(hash(i * 3.3 + 1), 0.8) * 0.965, ph = hash(i * 7.9 + 2) * Math.PI * 2, r = Math.sqrt(1 - y * y);
         pos.set([Math.cos(ph) * r * 2200, y * 2200, Math.sin(ph) * r * 2200], i * 3);
         seed[i] = hash(i * 5.1 + 9); rot[i] = (hash(i * 4.4 + 6) - 0.5) * 0.9;
-        if (i < NS) { kind[i] = 1; size[i] = 2.3 + hash(i * 2.7 + 4) * 1.6; }
+        if (i < NS) { kind[i] = 1; size[i] = 1.8 + hash(i * 2.7 + 4) * 1.0; }
         else { kind[i] = 0; size[i] = 0.55 + Math.pow(hash(i * 2.7 + 4), 2.5) * 1.1; }
     }
     const geo = new THREE.BufferGeometry();
@@ -520,15 +568,17 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         const add = o => { o.matrixAutoUpdate = true; scene.add(o); made.objs.push(o); return o; };
         const stormy = target === 'storm' && cur.cloud > 0.6;
 
-        // 1. the sky picture: painted cloud (and a deep blue night) on a copy of it; the dome lights the whole scene in a photo
+        // 1. the sky: a full sphere picture of the same clouds / overcast / night as the live sky, standing in for the dome (the dome lights the scene in a photo)
         if ((cur.cloud > 0.02 || night > 0.02 || cur.dark > 0.02) && !dbg.includes('nosky')) {
             try {
-                const first = skyDomes.find(d => d.basic?.map?.image);
-                if (first) {
-                    sky = sky || createSkyPainter(THREE, first.basic.map);
-                    sky.paint(cur.cloud, haze, night, cur.dark);
-                    for (const d of skyDomes) { made.restore.push([d.emissive, d.emissive.map, d.emissive.emissiveMap]); d.emissive.map = sky.texture; d.emissive.emissiveMap = sky.texture; d.emissive.needsUpdate = true; }
-                }
+                const tex = paintSkySphere(THREE, { cloud: cur.cloud, hazeLinear: haze, night, dark: cur.dark, shift: [clock * 0.0085, clock * 0.003] });
+                const ref = skyDomes[0]?.emissive;
+                const mat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: ref ? ref.emissiveIntensity : 1, side: THREE.BackSide, fog: false, depthWrite: false });
+                const dome = new THREE.Mesh(new THREE.SphereGeometry(2300, 64, 32), mat);
+                dome.position.copy(cam); dome.renderOrder = -10; dome.raycast = () => {};
+                add(dome); made.dispose = [tex];
+                made.hidden = [];
+                for (const d of skyDomes) { if (d.mesh.visible) { d.mesh.visible = false; made.hidden.push(d.mesh); } }
             } catch (e) { console.warn('Photo sky unavailable:', e); }
         }
 
@@ -686,6 +736,8 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     function photoEnd(quiet = false) {
         if (!photo) return;
         for (const o of photo.objs) { scene.remove(o); o.geometry?.dispose(); o.material?.dispose?.(); }
+        for (const m of photo.hidden || []) m.visible = true;
+        for (const t of photo.dispose || []) t.dispose();
         for (const [m, map, em] of photo.restore) { m.map = map; m.emissiveMap = em; m.needsUpdate = true; }
         for (const [o, orig, clone] of photo.mats) { o.material = orig; clone.dispose(); }
         photo = null;
