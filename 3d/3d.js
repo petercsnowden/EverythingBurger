@@ -486,7 +486,8 @@ function setupMuseum(root) {
      sunElev / sunAz   height and compass direction of the added sun (only used when the model has no sun)
      lights   multiplier for the lamps in the model            fill   the soft fill light */
 const LIGHTS = { sky: MUSEUM.skyGlow, skyWarm: 0, sun: null, sunWarm: 0.5, sunElev: 30, sunAz: 200, lights: 1, fill: MUSEUM.fill };
-let weatherDim = 0;                              // 0 = clear ... 1 = stormy (set by weather.js)
+let weatherDim = 0, weatherDark = 0, weatherNight = 0;     // cloud cover (0 clear ... 1 overcast), how stormy-dark it is, and how night it is (all set by weather.js)
+const fillSky0 = fill.color.clone(), fillGround0 = fill.groundColor.clone(), moonSky = new THREE.Color(0x8ea6ff), moonGround = new THREE.Color(0x232a48);
 let sunLight = null, sunFound = false, sunBase = 1, sunBaseColor = new THREE.Color(1, 1, 1);
 const lightBase = [];                            // the model's other lights and their original brightness
 
@@ -498,17 +499,21 @@ function applyLights() {
     const lt = LIGHTS;
     const sky = warmTint(lt.skyWarm);
     const gloom = new THREE.Color(0.62, 0.68, 0.78);                           // overcast: the sky is dimmer and greyer (photos show this; the live view uses fog)
+    const wx = 1 - 0.5 * weatherDim - 0.3 * weatherDark;                       // how much daylight the weather lets through
+    const day = 1 - 0.93 * weatherNight;                                       // ...and how much the night does
     for (const d of skyDome) {
-        const dimSky = lt.sky * (1 - 0.5 * weatherDim);
-        d.basic.color.copy(sky).lerp(gloom, weatherDim * 0.3).multiplyScalar(dimSky);
-        d.emissive.emissiveIntensity = dimSky;
+        const dimSky = lt.sky * wx;
+        d.basic.color.copy(sky).lerp(gloom, weatherDim * 0.3).multiplyScalar(dimSky * day);
+        d.emissive.emissiveIntensity = dimSky;                                 // (in a photo the sky picture itself is painted dark at night)
         d.emissive.emissive.copy(sky).lerp(gloom, weatherDim * 0.3);
     }
-    fill.intensity = lt.fill;
-    for (const b of lightBase) b.light.intensity = b.base * lt.lights;
+    fill.intensity = lt.fill * (1 - 0.6 * weatherNight - 0.3 * weatherDark);
+    fill.color.copy(fillSky0).lerp(moonSky, weatherNight); fill.groundColor.copy(fillGround0).lerp(moonGround, weatherNight);
+    // the model's lamps: the two huge ones high in the sky are the outdoor light (they follow the weather and go out at night); the ones under the roofs stay on
+    for (const b of lightBase) b.light.intensity = b.base * lt.lights * (b.outdoor ? day * (1 - 0.3 * weatherDim - 0.42 * weatherDark) : 1);
     if (sunLight) {
         const tint = warmTint(lt.sunWarm);
-        const amount = (lt.sun ?? (sunFound ? 1 : 0)) * (1 - 0.85 * weatherDim);
+        const amount = (lt.sun ?? (sunFound ? 1 : 0)) * (1 - 0.85 * weatherDim) * (1 - weatherNight);
         if (sunFound) {
             sunLight.intensity = sunBase * amount;
             sunLight.color.copy(sunBaseColor).multiply(tint);
@@ -537,7 +542,7 @@ function setupLights(root) {
         sunLight.target.position.set(MUSEUM.spawn.x, MUSEUM.spawn.y, MUSEUM.spawn.z);
         scene.add(sunLight, sunLight.target);
     }
-    for (const l of found) if (l !== sunLight) lightBase.push({ light: l, base: l.intensity });
+    for (const l of found) if (l !== sunLight) { l.updateWorldMatrix(true, false); lightBase.push({ light: l, base: l.intensity, outdoor: l.getWorldPosition(new THREE.Vector3()).y > 50 }); }
     applyLights();
 }
 
@@ -814,7 +819,7 @@ async function onLoaded(gltf) {
         if (IS_MUSEUM) {
             try {
                 const { createWeather } = await import('./weather.js');
-                weather = createWeather({ THREE, scene, camera, phys, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d; applyLights(); } });
+                weather = createWeather({ THREE, scene, camera, phys, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d.cloud; weatherDark = d.dark; weatherNight = d.night; applyLights(); } });
             } catch (e) { console.warn('Weather unavailable:', e); }
         }
         // the photo wall (museum only, and only with multiplayer, since the pictures live on the server)

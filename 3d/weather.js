@@ -12,22 +12,32 @@ export const WEATHER = {
     blendSeconds: 12,        // how slowly one kind of weather turns into the next
     grid: { minX: -62, maxX: -17, minZ: -78, maxZ: 9, size: 1.5 },    // where roofs are looked up (the museum's footprint)
     groundBelow: -8,         // where rain stops if there's no roof or floor to catch it (outside the museum)
+    dayCycleSeconds: 1800,   // one whole day (and night) takes this long, the same for everyone
+    nightCentre: 0.8,        // where in the cycle it is darkest (0..1)
     mistLevels: [-4.5, -2, 0.5, 3],      // heights of the low mist layers (the walkways are at about 5.7)
 };
 
 const KINDS = {
-    //            rain  speed len  wind  snow  cloud fog     mist  fog colour
-    clear:   { rain: 0,   speed: 0,  len: 0,   wind: 0,   snow: 0,   cloud: 0,    fog: 0,      mist: 0,    color: [0.78, 0.82, 0.9] },
-    drizzle: { rain: 190, speed: 8,  len: 0.4, wind: 0.6, snow: 0,   cloud: 0.35, fog: 0.0016, mist: 0.3,  color: [0.62, 0.66, 0.72] },
-    rain:    { rain: 520, speed: 13, len: 0.7, wind: 1.6, snow: 0,   cloud: 0.65, fog: 0.0034, mist: 0.45, color: [0.5, 0.55, 0.62] },
-    storm:   { rain: 760, speed: 17, len: 0.95, wind: 3.6, snow: 0,  cloud: 1,    fog: 0.0055, mist: 0.35, color: [0.3, 0.34, 0.42] },
-    snow:    { rain: 0,   speed: 0,  len: 0,   wind: 0.4, snow: 430, cloud: 0.45, fog: 0.0028, mist: 0.5,  color: [0.82, 0.85, 0.92] },
-    fog:     { rain: 0,   speed: 0,  len: 0,   wind: 0.2, snow: 0,   cloud: 0.4,  fog: 0.0042, mist: 1,    color: [0.72, 0.75, 0.8] },
+    //            rain  speed len  wind  snow  cloud fog     mist  dark  fog colour
+    clear:   { rain: 0,   speed: 0,  len: 0,   wind: 0,   snow: 0,   cloud: 0,    fog: 0,      mist: 0,    dark: 0, color: [0.78, 0.82, 0.9] },
+    drizzle: { rain: 190, speed: 8,  len: 0.4, wind: 0.6, snow: 0,   cloud: 0.35, fog: 0.0016, mist: 0.3,  dark: 0.08, color: [0.62, 0.66, 0.72] },
+    rain:    { rain: 520, speed: 13, len: 0.7, wind: 1.6, snow: 0,   cloud: 0.65, fog: 0.0034, mist: 0.45, dark: 0.3, color: [0.5, 0.55, 0.62] },
+    storm:   { rain: 760, speed: 17, len: 0.95, wind: 3.6, snow: 0,  cloud: 1,    fog: 0.0055, mist: 0.35, dark: 1, color: [0.3, 0.34, 0.42] },
+    snow:    { rain: 0,   speed: 0,  len: 0,   wind: 0.4, snow: 430, cloud: 0.45, fog: 0.0028, mist: 0.5,  dark: 0.1, color: [0.82, 0.85, 0.92] },
+    fog:     { rain: 0,   speed: 0,  len: 0,   wind: 0.2, snow: 0,   cloud: 0.4,  fog: 0.0042, mist: 1,    dark: 0.12, color: [0.72, 0.75, 0.8] },
 };
 const NOTES = {
     clear: 'The sky is clearing up', drizzle: 'A light drizzle is starting', rain: 'It has started to rain',
     storm: 'A storm is rolling in', snow: 'It has started to snow', fog: 'Mist is settling in',
+    night: 'Night is falling', dawn: 'The sun is coming up',
 };
+
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+export function nightAt(ms) {                            // 0 = day ... 1 = deepest night (the same for everyone, from the clock)
+    const t = (ms / 1000 / WEATHER.dayCycleSeconds) % 1;
+    let d = Math.abs(t - WEATHER.nightCentre); if (d > 0.5) d = 1 - d;
+    return 1 - smooth(0.11, 0.25, d);
+}
 
 const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };    // 0..1
 
@@ -36,6 +46,34 @@ export function weatherAt(ms) {                          // what the weather is 
     let acc = 0;
     for (const [k, p] of WEATHER.chances) { acc += p; if (r < acc) return k; }
     return 'clear';
+}
+
+/* A realistic bolt: the main channel is built by repeatedly splitting it in two and nudging the middle sideways, so it
+   has jags at every size. Thinner forks branch off it and wander downwards. */
+function realBoltLines(THREE, seed, cx, cz, y0, y1) {
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    let pts = [V(cx, y0, cz), V(cx + (hash(seed) - 0.5) * 30, y1, cz + (hash(seed + 1) - 0.5) * 30)];
+    let off = 38;
+    for (let level = 0; level < 6; level++) {
+        const next = [pts[0]];
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i], b = pts[i + 1], k = seed * 3.1 + level * 17.3 + i * 1.7;
+            next.push(V((a.x + b.x) / 2 + (hash(k) - 0.5) * off, (a.y + b.y) / 2, (a.z + b.z) / 2 + (hash(k + 5.5) - 0.5) * off), b);
+        }
+        pts = next; off *= 0.55;
+    }
+    const forks = [];
+    for (let f = 0; f < 6; f++) {
+        const at = 6 + Math.floor(hash(seed * 7.7 + f * 5.3) * (pts.length - 14)), dir = hash(seed * 2.2 + f * 3.3) > 0.5 ? 1 : -1;
+        const fk = [pts[at].clone()];
+        let x = pts[at].x, y = pts[at].y, z = pts[at].z;
+        for (let i = 1; i <= 8; i++) {
+            x += dir * (3 + hash(seed + f * 11 + i) * 9); z += (hash(seed * 3 + f * 7 + i) - 0.5) * 12; y -= 4 + hash(seed + i * f) * 9;
+            fk.push(V(x, y, z));
+        }
+        forks.push(fk);
+    }
+    return { main: pts, forks };
 }
 
 /* ------------------------------------------------------------ small helpers */
@@ -124,12 +162,12 @@ function createSkyPainter(THREE, base) {
     }
     const tex = new THREE.CanvasTexture(cv);
     tex.flipY = base.flipY; tex.colorSpace = base.colorSpace; tex.wrapS = base.wrapS; tex.wrapT = base.wrapT; tex.anisotropy = base.anisotropy;
-    function paint(cloud, hazeLinear = [0.6, 0.64, 0.7]) {
+    function paint(cloud, hazeLinear = [0.6, 0.64, 0.7], night = 0, stormDark = 0) {
         const haze = hazeLinear.map(c => Math.pow(c, 1 / 2.2));          // (the fog colour is linear; the picture is in sRGB)
-        if (cloud <= 0.001) { ctx.putImageData(orig, 0, 0); tex.needsUpdate = true; return; }
+        if (cloud <= 0.001 && night <= 0.001 && stormDark <= 0.001) { ctx.putImageData(orig, 0, 0); tex.needsUpdate = true; return; }
         if (!noise) buildNoise();
         const cover = 0.2 + cloud * 0.55, soft = 0.28;      // how much of the sky is cloud, and how soft its edges are
-        const grey = Math.min(1, cloud * 1.4), dark = 1 - 0.5 * cloud * cloud;
+        const grey = Math.min(1, cloud * 1.4), dark = (1 - 0.5 * cloud * cloud) * (1 - 0.45 * stormDark) * (1 - 0.92 * night);
         const off = 5;                                                     // lit from above: the cloud is brighter where the neighbour towards the zenith is thinner
         for (let y = 0; y < N; y++) {
             for (let x = 0; x < N; x++) {
@@ -140,11 +178,13 @@ function createSkyPainter(THREE, base) {
                 const lr = 0.86, lg = 0.88, lb = 0.93, dr = 0.42, dg = 0.46, db = 0.55;
                 const cr = (dr + (lr - dr) * shade) * 255 * dark, cg = (dg + (lg - dg) * shade) * 255 * dark, cb = (db + (lb - db) * shade) * 255 * dark;
                 // the open sky between the clouds also goes grey (no orange sunset in the rain)
-                const r0 = src[p], g0 = src[p + 1], b0 = src[p + 2], l = (r0 * 0.3 + g0 * 0.59 + b0 * 0.11);
+                const dx0 = x - N / 2, dy0 = y - N / 2, rr0 = Math.min(1, Math.sqrt(dx0 * dx0 + dy0 * dy0) / (N / 2)), nk = Math.pow(rr0, 1.4);
+                // at night the sunset picture is replaced by a deep blue sky, a little lighter towards the horizon
+                const r0 = (src[p] + ((6 + 22 * nk) - src[p]) * night) * (1 - 0.4 * stormDark), g0 = (src[p + 1] + ((9 + 29 * nk) - src[p + 1]) * night) * (1 - 0.4 * stormDark), b0 = (src[p + 2] + ((26 + 54 * nk) - src[p + 2]) * night) * (1 - 0.4 * stormDark), l = (r0 * 0.3 + g0 * 0.59 + b0 * 0.11);
                 const sr = (r0 + (l * 0.82 - r0) * grey) * (1 - 0.35 * cloud), sg = (g0 + (l * 0.88 - g0) * grey) * (1 - 0.35 * cloud), sb = (b0 + (l * 1.0 + 12 - b0) * grey) * (1 - 0.3 * cloud);
                 let R = sr + (cr - sr) * t, G = sg + (cg - sg) * t, B = sb + (cb - sb) * t;
                 const dx = x - N / 2, dy = y - N / 2, rr = Math.sqrt(dx * dx + dy * dy) / (N / 2);      // near the rim = the horizon: it fades into the same haze as the ground
-                let hz = (rr - 0.5) / 0.4; hz = hz < 0 ? 0 : hz > 1 ? 1 : hz; hz = hz * hz * (3 - 2 * hz) * Math.min(1, cloud * 3);
+                let hz = (rr - 0.5) / 0.4; hz = hz < 0 ? 0 : hz > 1 ? 1 : hz; hz = hz * hz * (3 - 2 * hz) * Math.min(1, cloud * 3 + night * 0.5);
                 dst[p] = R + (haze[0] * 255 - R) * hz; dst[p + 1] = G + (haze[1] * 255 - G) * hz; dst[p + 2] = B + (haze[2] * 255 - B) * hz; dst[p + 3] = 255;
             }
         }
@@ -160,11 +200,11 @@ function createSkyPainter(THREE, base) {
    (nothing is repainted, so there are no steps or hitches). It is hidden for photos, which get painted cloud instead. */
 function createCloudLayer(THREE) {
     const mat = new THREE.ShaderMaterial({
-        uniforms: { uSheet: { value: 0 }, uCover: { value: 0 }, uDark: { value: 0 }, uOpacity: { value: 0 }, uShift: { value: new THREE.Vector2() }, uHaze: { value: new THREE.Color(0.7, 0.72, 0.78) }, uFlash: { value: 0 } },
+        uniforms: { uNight: { value: 0 }, uMoon: { value: new THREE.Vector3(0.35, 0.5, -0.79).normalize() }, uSheet: { value: 0 }, uCover: { value: 0 }, uDark: { value: 0 }, uOpacity: { value: 0 }, uShift: { value: new THREE.Vector2() }, uHaze: { value: new THREE.Color(0.7, 0.72, 0.78) }, uFlash: { value: 0 } },
         transparent: true, depthWrite: false, side: THREE.BackSide, fog: false,
         vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: `
-            varying vec3 vDir; uniform float uSheet, uCover, uDark, uOpacity, uFlash; uniform vec2 uShift; uniform vec3 uHaze;
+            varying vec3 vDir; uniform float uNight, uSheet, uCover, uDark, uOpacity, uFlash; uniform vec3 uMoon; uniform vec2 uShift; uniform vec3 uHaze;
             float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
             float vn(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
             float fbm(vec2 p) { float a = 0.55, s = 0.0, t = 0.0; for (int i = 0; i < 5; i++) { s += a * vn(p); t += a; p = p * 2.07 + vec2(17.3, 9.1); a *= 0.5; } return s / t; }
@@ -184,9 +224,20 @@ function createCloudLayer(THREE) {
                 float ca = t * fadeUp * uOpacity;
                 col = mix(sheet, col, clamp(ca / max(ca + uSheet * (1.0 - ca), 1e-4), 0.0, 1.0));
                 float a = ca + uSheet * (1.0 - ca);
+                // the night sky lies under everything: deep blue, lighter at the horizon, with a crescent moon and its halo
+                vec3 nz = mix(vec3(0.075, 0.095, 0.20), vec3(0.016, 0.022, 0.065), smoothstep(0.0, 0.9, d.y));
+                float md = acos(clamp(dot(d, uMoon), -1.0, 1.0));
+                vec3 mr = normalize(cross(uMoon, vec3(0.0, 1.0, 0.0)));
+                float md2 = acos(clamp(dot(d, normalize(uMoon + mr * 0.05)), -1.0, 1.0));
+                float moon = (1.0 - smoothstep(0.036, 0.040, md)) * (1.0 - (1.0 - smoothstep(0.034, 0.038, md2)) * 0.93);
+                float ring = 1.0 - smoothstep(0.0, 0.0035, abs(md - 0.0415));
+                nz += vec3(1.0, 0.93, 0.72) * moon + vec3(1.0, 0.9, 0.7) * ring * 0.35 + vec3(0.45, 0.52, 0.85) * exp(-md * 16.0) * 0.28;
+                float an = uNight * 0.985;
+                float oa = a + an * (1.0 - a);
+                col = (col * a + nz * an * (1.0 - a)) / max(oa, 1e-4);
                 col += vec3(uFlash * 0.55);
                 col += (h(gl_FragCoord.xy) - 0.5) / 255.0;                     // a hair of noise so there is never banding
-                gl_FragColor = vec4(col, a);
+                gl_FragColor = vec4(col, oa);
             }`,
     });
     const geo = new THREE.SphereGeometry(2300, 56, 26, 0, Math.PI * 2, 0, Math.PI / 2 + 0.22);
@@ -195,13 +246,58 @@ function createCloudLayer(THREE) {
     const u = mat.uniforms;
     return {
         mesh,
-        update(cloud, haze, time, flash) {
-            mesh.visible = cloud > 0.01;
+        update(cloud, haze, time, flash, night = 0, stormDark = 0) {
+            mesh.visible = cloud > 0.01 || night > 0.01;
+            u.uNight.value = night;
             u.uSheet.value = Math.min(0.96, Math.max(0, (cloud - 0.04) / 0.4) * 0.96);
-            u.uCover.value = 0.12 + cloud * 0.62; u.uDark.value = 1 - 0.55 * cloud * cloud; u.uOpacity.value = Math.min(1, cloud * 2.4);
+            u.uCover.value = 0.12 + cloud * 0.62; u.uDark.value = (1 - 0.55 * cloud * cloud) * (1 - 0.42 * stormDark) * (1 - 0.9 * night); u.uOpacity.value = Math.min(1, cloud * 2.4);
             u.uShift.value.set(time * 0.0085, time * 0.003); u.uHaze.value.setRGB(toSRGB(haze[0]), toSRGB(haze[1]), toSRGB(haze[2])); u.uFlash.value = flash;
         },
     };
+}
+
+
+/* ------------------------------------------------------------ stars: little hand-drawn sparkles that twinkle (and re-draw themselves a few times a second) */
+function createStars(THREE) {
+    const atlas = document.createElement('canvas'); atlas.width = 192; atlas.height = 64;
+    const g = atlas.getContext('2d'); g.lineCap = 'round';
+    for (let v = 0; v < 3; v++) {                                 // three slightly different drawings of the same star
+        const cx = v * 64 + 32, cy = 32, j = n => (Math.sin(v * 12.9 + n * 7.7) * 3.0);
+        const arms = [[0, -26, 0, 26], [-22, 0, 22, 0], [-12, -12, 12, 12], [12, -12, -12, 12]];
+        for (const [col, wd] of [['rgba(255,185,120,0.5)', 6], ['#fff3cf', 3.6]]) {
+            g.strokeStyle = col; g.lineWidth = wd;
+            arms.forEach(([x0, y0, x1, y1], i) => { const s = i < 2 ? 1 : 0.55; g.beginPath(); g.moveTo(cx + x0 * s + j(i), cy + y0 * s + j(i + 4)); g.lineTo(cx + x1 * s + j(i + 8), cy + y1 * s + j(i + 12)); g.stroke(); });
+        }
+    }
+    const map = new THREE.CanvasTexture(atlas); map.colorSpace = THREE.SRGBColorSpace;
+    const N = 420, pos = new Float32Array(N * 3), seed = new Float32Array(N), size = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+        const y = 0.035 + Math.pow(hash(i * 3.3 + 1), 0.8) * 0.965, ph = hash(i * 7.9 + 2) * Math.PI * 2, r = Math.sqrt(1 - y * y);
+        pos.set([Math.cos(ph) * r * 2200, y * 2200, Math.sin(ph) * r * 2200], i * 3);
+        seed[i] = hash(i * 5.1 + 9); size[i] = 0.5 + Math.pow(hash(i * 2.7 + 4), 3) * 1.1;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1)); geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    const mat = new THREE.ShaderMaterial({
+        uniforms: { uMap: { value: map }, uTime: { value: 0 }, uNight: { value: 0 }, uPx: { value: 26 } },
+        transparent: true, depthWrite: false, fog: false,
+        vertexShader: `attribute float aSeed, aSize; uniform float uTime, uNight, uPx; varying float vA, vS;
+            void main() {
+                float tw = 0.5 + 0.5 * sin(uTime * (1.2 + aSeed * 2.6) + aSeed * 60.0);
+                vA = uNight * (0.4 + 0.6 * tw); vS = aSeed;
+                gl_PointSize = aSize * uPx * (0.7 + 0.5 * tw);
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }`,
+        fragmentShader: `uniform sampler2D uMap; uniform float uTime; varying float vA, vS;
+            void main() {
+                float v = floor(mod(uTime * 4.0 + vS * 9.0, 3.0));
+                vec4 t = texture2D(uMap, (gl_PointCoord + vec2(v, 0.0)) / vec2(3.0, 1.0));
+                gl_FragColor = vec4(t.rgb, t.a * vA);
+            }`,
+    });
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false; points.renderOrder = -8; points.raycast = () => {};
+    return { points, update(night, time) { points.visible = night > 0.02; mat.uniforms.uNight.value = night; mat.uniforms.uTime.value = time; mat.uniforms.uPx.value = 15 * Math.min(2, window.devicePixelRatio || 1); } };
 }
 
 /* ------------------------------------------------------------ low mist: a few big soft layers lying below and around the walkways */
@@ -252,6 +348,10 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     scene.add(group);
     const clouds = createCloudLayer(THREE); group.add(clouds.mesh); clouds.mesh.visible = false;
     const mist = createMist(THREE, WEATHER.mistLevels); group.add(mist.group); mist.group.visible = false;
+    const stars = createStars(THREE); group.add(stars.points); stars.points.visible = false;
+    const params = new URLSearchParams(location.search);
+    const forcedNight = params.get('night') !== null ? Math.min(1, Math.max(0, +params.get('night') || 0)) : null;       // ?night=1 (or 0) to test
+    const nightNow = () => forcedNight !== null ? forcedNight : nightAt(Date.now());
     for (const d of skyDomes) { d.basic.fog = false; d.emissive.fog = false; d.basic.needsUpdate = d.emissive.needsUpdate = true; }     // the far sky is not fogged: it gets its own haze
     let sky = null;                                       // paints cloud onto a copy of the sky picture (made the first time a photo needs it)
 
@@ -259,12 +359,13 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     const far = [];
     scene.traverse(o => { if (o.isMesh && (o.material?.name === 'Material.003' || o.material?.name === 'Material.004') && !far.some(f => f.mat === o.material)) far.push({ mat: o.material, color: o.material.color.clone(), emissive: o.material.emissive.clone() }); });
     const _t = new THREE.Color();
-    function tintFar(dim, haze) {
+    function tintFar(dim, haze, night, stormDark) {
+        const amount = Math.min(1, Math.max(dim * 1.15, night));
         for (const f of far) {
             for (const [key, base] of [['color', f.color], ['emissive', f.emissive]]) {
                 const l = base.r * 0.3 + base.g * 0.59 + base.b * 0.11;
                 _t.setRGB(haze[0], haze[1], haze[2]).multiplyScalar(l * 1.25);
-                f.mat[key].copy(base).lerp(_t, Math.min(1, dim * 1.15)).multiplyScalar(1 - 0.3 * dim * dim);
+                f.mat[key].copy(base).lerp(_t, amount).multiplyScalar((1 - 0.3 * dim * dim) * (1 - 0.4 * stormDark) * (1 - 0.72 * night));
             }
         }
     }
@@ -272,7 +373,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     const forced = new URLSearchParams(location.search).get('weather');
     let kind = KINDS[forced] ? forced : null;           // null = follow the clock
     let target = kind || weatherAt(Date.now());
-    const cur = { ...KINDS[target], rain: 0, snow: 0, cloud: 0, fog: 0, mist: 0, rainN: 0, snowN: 0, speed: KINDS[target].speed, len: KINDS[target].len, color: [...KINDS[target].color] };
+    const cur = { ...KINDS[target], rain: 0, snow: 0, cloud: 0, fog: 0, mist: 0, dark: 0, rainN: 0, snowN: 0, speed: KINDS[target].speed, len: KINDS[target].len, color: [...KINDS[target].color] };
     let shown = null;
 
     /* a little message when the weather changes */
@@ -344,7 +445,8 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     const sPos = new THREE.BufferAttribute(new Float32Array(MAX_SNOW * 3), 3);
     sPos.setUsage(THREE.DynamicDrawUsage);
     sGeo.setAttribute('position', sPos);
-    const snow = new THREE.Points(sGeo, new THREE.PointsMaterial({ map: sTex, size: 0.2, sizeAttenuation: true, transparent: true, alphaTest: 0.05, depthWrite: false, toneMapped: false, fog: false }));
+    const snowMat = new THREE.PointsMaterial({ map: sTex, size: 0.2, sizeAttenuation: true, transparent: true, alphaTest: 0.05, depthWrite: false, toneMapped: false, fog: false });
+    const snow = new THREE.Points(sGeo, snowMat);
     snow.frustumCulled = false; snow.renderOrder = 5; snow.raycast = () => {};
     group.add(snow);
     const sw = new Float32Array(MAX_SNOW * 3), sph = new Float32Array(MAX_SNOW);
@@ -380,29 +482,51 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     function photoStart() {
         hiddenForPhoto = true; group.visible = false;
         photoEnd(true);
-        const made = { objs: [], restore: [] }, PT = getPT();
-        const cam = camera.position;
+        const made = { objs: [], restore: [], mats: [] };
+        const cam = camera.position, night = nightNow();
         camera.getWorldDirection(_f);
         const yaw = Math.atan2(_f.x, _f.z);
+        const dbg = new URLSearchParams(location.search).get('ptdbg') || '';
         const add = o => { o.matrixAutoUpdate = true; scene.add(o); made.objs.push(o); return o; };
-        // painted cloud on the sky picture (the dome lights the scene in a photo, so the whole scene goes overcast)
-        if (cur.cloud > 0.02 && !(new URLSearchParams(location.search).get('ptdbg') || '').includes('nosky')) {
+        const stormy = target === 'storm' && cur.cloud > 0.6;
+
+        // 1. the sky picture: painted cloud (and a deep blue night) on a copy of it; the dome lights the whole scene in a photo
+        if ((cur.cloud > 0.02 || night > 0.02 || cur.dark > 0.02) && !dbg.includes('nosky')) {
             try {
                 const first = skyDomes.find(d => d.basic?.map?.image);
                 if (first) {
                     sky = sky || createSkyPainter(THREE, first.basic.map);
-                    sky.paint(cur.cloud, cur.color);
+                    sky.paint(cur.cloud, haze, night, cur.dark);
                     for (const d of skyDomes) { made.restore.push([d.emissive, d.emissive.map, d.emissive.emissiveMap]); d.emissive.map = sky.texture; d.emissive.emissiveMap = sky.texture; d.emissive.needsUpdate = true; }
                 }
-            } catch (e) { console.warn('Photo sky clouds unavailable:', e); }
+            } catch (e) { console.warn('Photo sky unavailable:', e); }
         }
+
+        // 2. wet and snowy surfaces: whatever the rain or snow can reach goes darker and glossy (or white); sheltered surfaces stay dry
+        const wet = Math.min(1, cur.rainN / 320), snowy = Math.min(1, cur.snowN / 260);
+        if ((wet > 0.05 || snowy > 0.05) && !dbg.includes('nowet')) {
+            const bb = new THREE.Box3(), cen = new THREE.Vector3(), white = new THREE.Color(0.93, 0.95, 1);
+            scene.traverse(o => {
+                if (!o.isMesh || !o.material || Array.isArray(o.material) || o.renderOrder < 0 || o.parent === group) return;
+                const m = o.material;
+                if (!m.isMeshStandardMaterial || far.some(f => f.mat === m)) return;
+                bb.setFromObject(o); if (bb.isEmpty()) return; bb.getCenter(cen);
+                if (cen.x < -64 || cen.x > -15 || cen.z < -80 || cen.z > 11) return;                 // only the museum itself
+                if (surface(cen.x, cen.z) > bb.max.y + 0.6) return;                                    // something is above it: it stays dry
+                const m2 = m.clone();
+                if (wet > 0.05) { m2.roughness = m.roughness + (0.13 - m.roughness) * wet * 0.85; m2.color.multiplyScalar(1 - 0.4 * wet); }
+                if (snowy > 0.05) { m2.color.lerp(white, 0.62 * snowy); m2.roughness = m2.roughness + (0.95 - m2.roughness) * snowy; }
+                o.material = m2; made.mats.push([o, m, m2]);
+            });
+        }
+
         const inView = (minR, maxR, bias) => {                   // a random spot in front of the camera (a little wider than the lens sees)
             const r = minR + (maxR - minR) * Math.pow(Math.random(), bias), a = yaw + (Math.random() - 0.5) * 2.1;
             return [cam.x + Math.sin(a) * r, cam.y - 9 + Math.random() * 28, cam.z + Math.cos(a) * r, r];
         };
-        // rain: long streaks (a photo catches a little motion)
-        const dbgP = new URLSearchParams(location.search).get('ptdbg') || '';
-        const nRain = dbgP.includes('noprecip') ? 0 : Math.min(900, Math.round(cur.rainN * 1.3));
+
+        // 3. rain: thin clear streaks of water (a photo catches a little motion). They are almost see-through, so they show against the light and vanish against the dark.
+        const nRain = dbg.includes('noprecip') ? 0 : Math.min(800, Math.round(cur.rainN * 1.15));
         if (nRain > 8) {
             const pos = new Float32Array(nRain * 12), idx = new Uint32Array(nRain * 6);
             const ux = cur.wind, uy = -cur.speed, ul = Math.hypot(ux, uy), dx = ux / ul, dy = uy / ul;
@@ -410,7 +534,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
             for (let tries = 0; n < nRain && tries < nRain * 3; tries++) {
                 const [x, y, z, r] = inView(1.5, 46, 1.6);
                 if (y < surface(x, z) + 0.05) continue;
-                const w = 0.010 + 0.0014 * r, L = cur.len * 2.2 + r * 0.012 + Math.random() * 0.3;
+                const w = 0.006 + 0.0011 * r, L = cur.len * 1.9 + r * 0.012 + Math.random() * 0.3;
                 const vx = x - cam.x, vy = y - cam.y, vz = z - cam.z;
                 let nx = dy * vz, ny = -dx * vz, nz = dx * vy - dy * vx; const nl = Math.hypot(nx, ny, nz) || 1; nx = nx / nl * w; ny = ny / nl * w; nz = nz / nl * w;
                 const tx = x - dx * L, ty = y - dy * L, o = n * 12;
@@ -418,9 +542,10 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                 idx.set([n * 4, n * 4 + 1, n * 4 + 2, n * 4, n * 4 + 2, n * 4 + 3], n * 6); n++;
             }
             const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, n * 12), 3)); g.setIndex(new THREE.BufferAttribute(idx.subarray(0, n * 6), 1)); g.computeVertexNormals();
-            add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x9fd2f4, emissive: 0x6fb9ee, emissiveIntensity: 0.9, side: THREE.DoubleSide, roughness: 0.4 })));
+            add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe6f1ff, emissive: 0xb4d4f4, emissiveIntensity: 0.05 + 0.2 * (1 - night), transparent: true, opacity: 0.3, side: THREE.DoubleSide, roughness: 0.04, metalness: 0 })));
         }
-        // snow: little asterisks (three crossed slivers), near ones go soft in the camera's depth of field
+
+        // 4. snow: little asterisks (three crossed slivers), near ones go soft in the camera's depth of field
         const nSnow = Math.min(600, Math.round(cur.snowN * 1.4));
         if (nSnow > 8) {
             const pos = new Float32Array(nSnow * 3 * 12), idx = new Uint32Array(nSnow * 3 * 6);
@@ -429,8 +554,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                 const [x, y, z, r] = inView(1.2, 40, 1.5);
                 if (y < surface(x, z) + 0.05) continue;
                 const s = 0.035 + 0.0022 * r, w = s * 0.22, rot = Math.random() * 3.14;
-                // a camera-facing frame: right = horizontal sideways, up = world up
-                const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+                const rx = Math.cos(yaw), rz = -Math.sin(yaw);                                    // a camera-facing frame: right = horizontal sideways, up = world up
                 for (let a = 0; a < 3; a++) {
                     const an = rot + a * Math.PI / 3, ex = Math.cos(an) * s, ey = Math.sin(an) * s, px = -Math.sin(an) * w, py = Math.cos(an) * w, o = (n * 3 + a) * 12, v = (n * 3 + a) * 4;
                     const P = (u, vv) => [x + rx * u, y + vv, z + rz * u];
@@ -440,23 +564,63 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                 n++;
             }
             const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, n * 36), 3)); g.setIndex(new THREE.BufferAttribute(idx.subarray(0, n * 18), 1)); g.computeVertexNormals();
-            add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfffaf0, emissiveIntensity: 0.8, side: THREE.DoubleSide, roughness: 0.9 })));
+            add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfffaf0, emissiveIntensity: 0.55 * (1 - 0.7 * night), side: THREE.DoubleSide, roughness: 0.9 })));
         }
-        // a bolt of lightning in view, glowing (it lights the scene a little too)
-        if (target === 'storm' && cur.cloud > 0.6 && Math.random() < 0.75) {
-            const a = yaw + (Math.random() - 0.5) * 0.8, dist = 190 + Math.random() * 90;
-            const lines = boltLines(THREE, Math.random() * 1000, cam.x + Math.sin(a) * dist, cam.z + Math.cos(a) * dist, 170, -6, 22);
-            const outer = makeStrokes(THREE, 90, new THREE.MeshStandardMaterial({ color: 0xff6031, emissive: 0xff6031, emissiveIntensity: 2.5, side: THREE.DoubleSide }));
-            const core = makeStrokes(THREE, 90, new THREE.MeshStandardMaterial({ color: 0xfff1a8, emissive: 0xfff1a8, emissiveIntensity: 9, side: THREE.DoubleSide }));
-            strokeBolt(outer, core, lines, dist, Math.floor(Math.random() * 50)); outer.geo.computeVertexNormals(); core.geo.computeVertexNormals();
-            add(outer.mesh); add(core.mesh); made.bolt = [outer, core];
+
+        // 5. lightning: a white-hot thin core with a pale blue glow, forking like the real thing, and a hard cold light that throws sharp shadows
+        if (stormy && Math.random() < 0.85 && !dbg.includes('nobolt')) {
+            const a = yaw + (Math.random() - 0.5) * 0.7, dist = 200 + Math.random() * 90, bx = cam.x + Math.sin(a) * dist, bz = cam.z + Math.cos(a) * dist;
+            const lines = realBoltLines(THREE, Math.random() * 1000, bx, bz, 175, -6);
+            const core = makeStrokes(THREE, 260, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xeef4ff, emissiveIntensity: 45, side: THREE.DoubleSide }));
+            const glow = makeStrokes(THREE, 260, new THREE.MeshStandardMaterial({ color: 0xaac4ff, emissive: 0x8fb0ff, emissiveIntensity: 3, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+            core.begin(); glow.begin();
+            core.add(lines.main, dist * 0.0021); glow.add(lines.main, dist * 0.0075);
+            for (const f of lines.forks) { core.add(f, dist * 0.0011); glow.add(f, dist * 0.004); }
+            core.end(); glow.end(); core.geo.computeVertexNormals(); glow.geo.computeVertexNormals();
+            add(core.mesh); add(glow.mesh);
+            const light = new THREE.DirectionalLight(0xd2e0ff, 3.2);
+            light.position.set(bx, 175, bz); light.target.position.set(cam.x, cam.y - 2, cam.z); light.target.updateMatrixWorld();
+            add(light);
         }
-        // haze: the ray tracer's own fog volumes come out black here, so the haze is built from see-through sheets instead.
-        // Flat sheets across your view at growing distances (each one hides a little of what is behind it), and a few
+
+        // 6. night: the moon, a moonlit glow, and sketched stars (as many as the cloud allows)
+        if (night > 0.3) {
+            const m = new THREE.Vector3(0.35, 0.5, -0.79).normalize();
+            const open = 1 - Math.min(1, cur.cloud * 1.4);
+            const moon = new THREE.Mesh(new THREE.SphereGeometry(70, 24, 16), new THREE.MeshStandardMaterial({ color: 0xfff1c9, emissive: 0xfff1c9, emissiveIntensity: 7 * open + 0.5 }));
+            moon.position.set(cam.x + m.x * 1900, cam.y + m.y * 1900, cam.z + m.z * 1900);
+            const r = new THREE.Vector3().crossVectors(m, new THREE.Vector3(0, 1, 0)).normalize();
+            const bite = new THREE.Mesh(new THREE.SphereGeometry(68, 24, 16), new THREE.MeshBasicMaterial({ color: 0x03050d }));
+            bite.position.copy(moon.position).addScaledVector(r, 52).addScaledVector(m, -60);
+            add(moon); add(bite);
+            const ml = new THREE.DirectionalLight(0xaebcff, 0.6 * open + 0.2);
+            ml.position.set(cam.x + m.x * 500, cam.y + m.y * 500, cam.z + m.z * 500); ml.target.position.copy(cam); ml.target.updateMatrixWorld();
+            add(ml);
+            const nStars = Math.round(230 * open * night);
+            if (nStars > 4 && !dbg.includes('nostars')) {
+                const st = makeStrokes(THREE, nStars * 4, new THREE.MeshStandardMaterial({ color: 0xfff3cf, emissive: 0xfff3cf, emissiveIntensity: 6, side: THREE.DoubleSide }));
+                st.begin();
+                const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), rt = new THREE.Vector3(), uu = new THREE.Vector3(), c = new THREE.Vector3();
+                for (let i = 0; i < nStars; i++) {
+                    const az = yaw + (Math.random() - 0.5) * 2.7, y = 0.05 + Math.pow(Math.random(), 0.85) * 0.93, rr = Math.sqrt(1 - y * y);
+                    dir.set(Math.sin(az) * rr, y, Math.cos(az) * rr);
+                    c.set(cam.x + dir.x * 1900, cam.y + dir.y * 1900, cam.z + dir.z * 1900);
+                    rt.crossVectors(up, dir).normalize(); uu.crossVectors(dir, rt).normalize();
+                    const L = 9 + Math.pow(Math.random(), 2) * 22, jit = () => (Math.random() - 0.5) * L * 0.12;
+                    const P = (x, yv) => c.clone().addScaledVector(rt, x + jit()).addScaledVector(uu, yv + jit());
+                    st.add([P(0, -L), P(0, L)], 0.8); st.add([P(-L * 0.8, 0), P(L * 0.8, 0)], 0.8);
+                    st.add([P(-L * 0.4, -L * 0.4), P(L * 0.4, L * 0.4)], 0.6); st.add([P(L * 0.4, -L * 0.4), P(-L * 0.4, L * 0.4)], 0.6);
+                }
+                st.end(); st.geo.computeVertexNormals(); add(st.mesh);
+            }
+        }
+
+        // 7. haze: the ray tracer's own fog volumes come out black here, so the haze is built from see-through sheets instead.
+        // Flat sheets across your view at growing distances (each one hides a little of what is behind it), and a couple of
         // horizontal sheets of low mist lying below the walkways.
-        const hazeMat = (alpha, k) => new THREE.MeshStandardMaterial({ color: new THREE.Color(cur.color[0] * 1.05, cur.color[1] * 1.05, cur.color[2] * 1.05), emissive: new THREE.Color(cur.color[0], cur.color[1], cur.color[2]), emissiveIntensity: k, transparent: true, opacity: alpha, side: THREE.DoubleSide, roughness: 1, depthWrite: false });
+        const hazeMat = (alpha, k) => new THREE.MeshStandardMaterial({ color: new THREE.Color(haze[0] * 1.05, haze[1] * 1.05, haze[2] * 1.05), emissive: new THREE.Color(haze[0], haze[1], haze[2]), emissiveIntensity: k * (1 - 0.85 * night), transparent: true, opacity: alpha, side: THREE.DoubleSide, roughness: 1, depthWrite: false });
         const dens = cur.fog * 0.9 + cur.mist * 0.0018;
-        if (dens > 0.0004 && !(new URLSearchParams(location.search).get('ptdbg') || '').includes('nohaze')) {
+        if (dens > 0.0004 && !dbg.includes('nohaze')) {
             let prev = 0;
             for (const d of [22, 70, 200, 500]) {
                 const alpha = Math.min(0.9, 1 - Math.exp(-dens * (d - prev) * 1.6));
@@ -467,7 +631,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                 add(sheet);
             }
         }
-        if (cur.mist > 0.05 && !(new URLSearchParams(location.search).get('ptdbg') || '').includes('nohaze')) {
+        if (cur.mist > 0.05 && !dbg.includes('nohaze')) {
             [WEATHER.mistLevels[1], WEATHER.mistLevels[3]].forEach(y => {
                 const sheet = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), hazeMat(Math.min(0.32, 0.08 + cur.mist * 0.2), 0.3));
                 sheet.rotation.x = -Math.PI / 2; sheet.position.set(cam.x, y, cam.z);
@@ -480,12 +644,14 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         if (!photo) return;
         for (const o of photo.objs) { scene.remove(o); o.geometry?.dispose(); o.material?.dispose?.(); }
         for (const [m, map, em] of photo.restore) { m.map = map; m.emissiveMap = em; m.needsUpdate = true; }
+        for (const [o, orig, clone] of photo.mats) { o.material = orig; clone.dispose(); }
         photo = null;
     }
 
     /* ------------------------------------------------------------ each frame */
     const _c = new THREE.Color();
-    let hiddenForPhoto = false, wobble = 0, wobTick = -1, clock = 0, lastDim = -1;
+    let hiddenForPhoto = false, wobble = 0, wobTick = -1, clock = 0, lastDim = -1, lastDark = -1, lastNight = -1, lastBand = null;
+    const haze = [0.5, 0.55, 0.62], NIGHT_HAZE = [0.012, 0.017, 0.05];
     function update(dt) {
         clock += dt;
         scanGrid(500);
@@ -493,7 +659,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         if (want !== target) { target = want; }
         if (shown === null) shown = target; else if (shown !== target) { shown = target; announce(target); }
         const T = KINDS[target], k = 1 - Math.exp(-dt / (WEATHER.blendSeconds / 3));
-        for (const key of ['cloud', 'fog', 'mist', 'speed', 'len', 'wind']) cur[key] += (T[key] - cur[key]) * k;
+        for (const key of ['cloud', 'fog', 'mist', 'dark', 'speed', 'len', 'wind']) cur[key] += (T[key] - cur[key]) * k;
         cur.rainN += (T.rain - cur.rainN) * k; cur.snowN += (T.snow - cur.snowN) * k;
         for (let i = 0; i < 3; i++) cur.color[i] += (T.color[i] - cur.color[i]) * k;
 
@@ -519,15 +685,20 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         flashAmt += (flash - flashAmt) * (1 - Math.exp(-dt * 30));
 
         // the fog does the overcast look; the far sky and mountains are tinted separately (they are too far to fog sensibly)
+        const night = nightNow();
+        if (lastBand === null) lastBand = night > 0.5; else if ((night > 0.5) !== lastBand) { lastBand = night > 0.5; announce(lastBand ? 'night' : 'dawn'); }
+        for (let i = 0; i < 3; i++) haze[i] = cur.color[i] * (1 - 0.45 * cur.dark) * (1 - night) + NIGHT_HAZE[i] * night;     // the colour of distance: grey by day, deep blue at night
         const f = scene.fog;
         f.density = cur.fog;
-        f.color.setRGB(cur.color[0], cur.color[1], cur.color[2]).lerp(_c.setRGB(1, 1, 0.95), flashAmt * 0.7);
+        f.color.setRGB(haze[0], haze[1], haze[2]).lerp(_c.setRGB(1, 1, 0.95), flashAmt * 0.7);
         const dim = cur.cloud;
-        tintFar(dim, cur.color);
-        if (Math.abs(dim - lastDim) > 0.004) { lastDim = dim; onDim?.(dim); }
+        tintFar(dim, haze, night, cur.dark);
+        if (Math.abs(dim - lastDim) > 0.004 || Math.abs(cur.dark - lastDark) > 0.004 || Math.abs(night - lastNight) > 0.004) { lastDim = dim; lastDark = cur.dark; lastNight = night; onDim?.({ cloud: dim, dark: cur.dark, night }); }
 
-        clouds.update(dim, cur.color, clock, flashAmt);
-        mist.update(cur.mist, cur.color, clock, camera.position);
+        clouds.update(dim, haze, clock, flashAmt, night, cur.dark);
+        stars.update(night * (1 - Math.min(1, dim * 1.4)), clock);
+        mist.update(cur.mist, haze, clock, camera.position);
+        rainMat.color.setHex(0x4aa8e6).multiplyScalar(1 - 0.55 * night); snowMat.color.setScalar(1 - 0.5 * night);
         clouds.mesh.position.copy(camera.position);
         // rain
         const nr = Math.min(MAX_RAIN, Math.round(cur.rainN));
