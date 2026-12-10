@@ -111,8 +111,20 @@ const SHADOWS = true;            // sun shadows in the live view (the photo alwa
 /* ------------------------------------------------------------------ helpers */
 const $ = id => document.getElementById(id);
 const canvas = $('stage');
-const isTouch = matchMedia('(pointer: coarse)').matches;
 const params = new URLSearchParams(location.search);
+const isTouch = params.has('touch') || matchMedia('(pointer: coarse)').matches;      // (?touch pretends to be a phone, for testing on a computer)
+if (isTouch) document.body.classList.add('touch');
+// Touch settings the player can change (the "More" menu): left-handed layout and how fast the right thumb turns the view.
+const touchPrefs = { lefty: false, look: 1 };
+try { Object.assign(touchPrefs, JSON.parse(localStorage.getItem('eb_touch') || '{}')); } catch { /* fine */ }
+if (touchPrefs.lefty) document.body.classList.add('lefty');
+const saveTouchPrefs = () => { try { localStorage.setItem('eb_touch', JSON.stringify(touchPrefs)); } catch { /* fine */ } document.body.classList.toggle('lefty', !!touchPrefs.lefty); };
+let toastEl = null, toastTimer = 0;
+function toast(text, ms = 2200) {                      // a small message at the top (read out by screen readers too)
+    if (!toastEl) { toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.setAttribute('aria-live', 'polite'); document.body.append(toastEl); }
+    toastEl.textContent = text; toastEl.classList.add('on');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), ms);
+}
 
 // The blur / denoise / focus controls are created here if a page's HTML doesn't have them yet, so an older
 // museum.html (or any other page using this script) still gets them.
@@ -166,7 +178,7 @@ try {
     fatal('This page needs WebGL2, and your browser could not start it.');
     throw e;
 }
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));      // (phones: a lighter picture, far less graphics memory)
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -750,7 +762,7 @@ loader.load(
 );
 
 let phys = null;
-let toss = null, wall = null, weather = null, ties = null;
+let toss = null, wall = null, weather = null, ties = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
@@ -877,7 +889,40 @@ async function onLoaded(gltf) {
     }
     window.__room = { get ties() { return ties; }, get mp() { return mp; }, get toss() { return toss; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
-    if (isTouch) { $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden'); }
+    if (isTouch) {
+        $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
+        try {
+            const { createTouchUI } = await import('./touch.js');
+            touchUI = createTouchUI({
+                prefs: touchPrefs, savePrefs: saveTouchPrefs, toast,
+                has: { toss: () => !!toss, phys: () => !!phys },
+                grab: () => { if (!phys || photo.state !== 'idle') return; camera.getWorldDirection(aim); phys.grab(camera.position, aim); },
+                release: () => phys?.release(),
+                throwBall: () => { if (entered && toss && !modalOpen) toss.throwBall(); },
+                snap: () => snapPhoto(),
+                openAlbum: () => openAlbum(),
+                setKneel: on => { if (on) keys.add('ShiftLeft'); else keys.delete('ShiftLeft'); },
+                isKneeling: () => keys.has('ShiftLeft'),
+                resetObjects: () => $('reset-chairs')?.click(),
+                resetJenga: () => $('reset-jenga')?.click(),
+                canResetObjects: () => !!$('reset-chairs') && !$('reset-chairs').classList.contains('hidden'),
+                canResetJenga: () => !!$('reset-jenga') && !$('reset-jenga').classList.contains('hidden'),
+            });
+        } catch (e) { console.warn('touch controls unavailable', e); }
+        // the welcome card talks about fingers, not keys, and says what the buttons do
+        const lede = document.querySelector('#intro .lede');
+        if (lede) lede.textContent = IS_MUSEUM ? 'Wander the museum, stack blocks, shoot arrows, and try on a tie.' : 'Look around the room, push things about, and take snapshots.';
+        const note = document.querySelector('#intro .touch-note');
+        if (note) note.innerHTML = `<ul class="touch-help">
+            <li><b>Left thumb</b> drag to walk</li>
+            <li><b>Right thumb</b> drag to look</li>
+            ${IS_MUSEUM ? '<li><b>Hold</b> on the right side, then let go to shoot the bow</li>' : ''}
+            <li><b>Tap</b> to shove things or open a photo</li>
+            <li><b>Carry</b> (hold) and <b>Ball</b> buttons, bottom corner</li>
+        </ul>`;
+        const hint = document.querySelector('#wall-hint'); if (hint) hint.textContent = 'Tap to look closer';
+        const wz = document.querySelector('.wz-hint'); if (wz) wz.textContent = 'Tap to close';
+    }
     applyQuality();
     refreshAlbumCount();
     if (!photosSupported) { $('photo-btn').disabled = true; $('photo-btn').textContent = 'Photos unavailable'; }
@@ -887,7 +932,7 @@ async function onLoaded(gltf) {
     if (params.has('enter')) enter();
     // Quietly fetch the path tracer's code while the visitor reads the intro, so the first photo starts sooner.
     // It also builds the scene's ray-tracing structure then (the slow part of the first photo), while nobody is waiting for it.
-    if (photosSupported && !params.has('nopreload')) setTimeout(async () => {
+    if (photosSupported && !isTouch && !params.has('nopreload')) setTimeout(async () => {      // (never on phones and tablets: ray-traced photos are off there)
         try {
             const t = await getTracer();
             if (photo.state === 'idle') { camera.updateMatrixWorld(true); t.setScene(scene, camera); photo.firstBuild = false; }
@@ -928,6 +973,7 @@ function enter() {
     $('intro').classList.add('hidden');
     entered = true;
     mp?.start();
+    touchUI?.coach();
     if (!isTouch && !params.has('nolock')) {
         try { canvas.requestPointerLock?.(); } catch { /* drag-to-look still works */ }
     }
@@ -994,8 +1040,10 @@ canvas.addEventListener('mousemove', e => {
     if (pointerLocked && !modalOpen) look(e.movementX, e.movementY);
 });
 
-// Drag to look (mouse when not locked) / right-thumb look on touch.
+// Drag to look (mouse when not locked). On a touch screen one thumb walks (a floating stick) and the other looks;
+// on the looking side, pressing and holding draws the bow and letting go shoots, a quick tap shoves / opens a photo.
 const touchState = { l: null, r: null };
+const moveSide = () => (touchPrefs.lefty ? 'r' : 'l'), lookSide = () => (touchPrefs.lefty ? 'l' : 'r');
 canvas.addEventListener('pointerdown', e => {
     if (photo.state !== 'idle' || albumOpen || modalOpen) return;
     if (relockOnClick && !pointerLocked && !camPanelOpen && e.pointerType !== 'touch') {         // back from the camera panel: click to capture the mouse again
@@ -1016,9 +1064,13 @@ canvas.addEventListener('pointerdown', e => {
         if (ph) { wall.open(ph); return; }
     }
     if (e.pointerType === 'touch') {
+        if ($('intro') && !$('intro').classList.contains('hidden')) return;           // the welcome card is up: touches are not for walking yet
         const side = e.clientX < innerWidth / 2 ? 'l' : 'r';
         if (touchState[side]) return;
-        touchState[side] = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, lx: e.clientX, ly: e.clientY };
+        const bow = side === lookSide() && !!toss && !!phys;
+        touchState[side] = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, lx: e.clientX, ly: e.clientY, bow, moved: false, t0: performance.now() };
+        if (bow) toss.pressStart();                                                    // (turns into a drawn bow if the thumb stays put)
+        touchUI?.dismissCoach();
         placeStick(side, e.clientX, e.clientY);
     } else if (!pointerLocked) {
         dragId = e.pointerId;
@@ -1031,7 +1083,13 @@ canvas.addEventListener('pointermove', e => {
         for (const side of ['l', 'r']) {
             const t = touchState[side];
             if (!t || t.id !== e.pointerId) continue;
-            if (side === 'r') { look((e.clientX - t.lx) * 1.4, (e.clientY - t.ly) * 1.4); t.lx = e.clientX; t.ly = e.clientY; }
+            if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 12) t.moved = true;
+            if (side === lookSide()) {
+                if (t.bow && !toss.drawing && Math.hypot(e.clientX - t.x, e.clientY - t.y) > 16) { toss.cancel(); t.bow = false; }     // it was a swipe to look, not a hold
+                const aimSlow = t.bow && toss.drawing ? 0.6 : 1;                                                                        // steadier while aiming
+                look((e.clientX - t.lx) * 1.4 * touchPrefs.look * aimSlow, (e.clientY - t.ly) * 1.4 * touchPrefs.look * aimSlow);
+                t.lx = e.clientX; t.ly = e.clientY;
+            }
             t.dx = e.clientX - t.x; t.dy = e.clientY - t.y;
             moveStick(side, t);
         }
@@ -1042,28 +1100,38 @@ canvas.addEventListener('pointermove', e => {
 const endPointer = e => {
     if (dragId === e.pointerId) { dragId = null; canvas.classList.remove('looking'); }
     for (const side of ['l', 'r']) {
-        if (touchState[side]?.id === e.pointerId) { touchState[side] = null; resetStick(side); }
+        const t = touchState[side];
+        if (t?.id !== e.pointerId) continue;
+        touchState[side] = null; resetStick(side);
+        if (t.bow && toss) {
+            if (e.type === 'pointercancel') toss.cancel();
+            else {
+                const wasDrawing = toss.drawing;
+                if (toss.pressEnd()) tapAction(t.x, t.y);                // a quick tap
+                else if (wasDrawing) navigator.vibrate?.(15);            // the arrow left the bow
+            }
+        } else if (!t.bow && !t.moved && side === lookSide() && e.type !== 'pointercancel' && performance.now() - t.t0 < 350) tapAction(t.x, t.y);       // (no bow here: a quick tap still shoves / opens a photo)
     }
 };
 canvas.addEventListener('pointerup', endPointer);
-// What a quick click does while the mouse is captured.
-function tapAction() {
-    if (!phys || !pointerLocked) return;
+// What a quick click (or tap) does: shove a block / look closer at a wall photo / (mouse only) open the door.
+function tapAction(x, y) {
+    if (!phys || (!pointerLocked && !isTouch)) return;
     camera.getWorldDirection(aim);
     const near = phys.pickChair(camera.position, aim);
-    if (doorNear && doorTo && !near) { leaveTo(doorTo.href); return; }
-    const ph = !near && wall?.pick();
+    if (pointerLocked && doorNear && doorTo && !near) { leaveTo(doorTo.href); return; }
+    const ph = !near && wall && (pointerLocked ? wall.pick() : wall.pick(x, y));
     if (ph) { wall.open(ph); return; }
     phys.shove(camera.position, aim);
 }
-addEventListener('pointerup', e => { if (e.button === 0 && toss?.holding && toss.pressEnd()) tapAction(); });
+addEventListener('pointerup', e => { if (e.pointerType !== 'touch' && e.button === 0 && toss?.holding && toss.pressEnd()) tapAction(); });
 
 canvas.addEventListener('pointercancel', endPointer);
 
 function stickEl(side) { return $(side === 'l' ? 'stick-l' : 'stick-r'); }
 function placeStick(side, x, y) {
     const el = stickEl(side);
-    el.style.left = `${x - 60}px`; el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.top = `${y - 60}px`;
+    el.style.left = `${x - 60}px`; el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.top = `${y - 60}px`; el.classList.add('on');
 }
 function moveStick(side, t) {
     const r = 44, d = Math.hypot(t.dx, t.dy) || 1, k = Math.min(1, r / d);
@@ -1071,7 +1139,7 @@ function moveStick(side, t) {
 }
 function resetStick(side) {
     const el = stickEl(side);
-    el.firstElementChild.style.transform = '';
+    el.firstElementChild.style.transform = ''; el.classList.remove('on');
     el.style.top = ''; el.style.bottom = ''; el.style.left = ''; el.style.right = '';
     if (side === 'l') el.style.left = 'max(28px, env(safe-area-inset-left))';
     else el.style.right = 'max(28px, env(safe-area-inset-right))';
@@ -1229,7 +1297,29 @@ $('quality').addEventListener('click', e => {
     applyQuality(); e.currentTarget.blur();
 });
 
+/* On phones and tablets a photo is just a snapshot of what is on screen: instant, no ray tracing (that kept crashing phones). */
+async function snapPhoto() {
+    if (photo.state !== 'idle' || albumOpen || modalOpen) return;
+    mp?.sendFlash?.();
+    renderer.render(scene, camera);                                   // a fresh frame, copied straight away
+    const k = Math.min(1, 1280 / canvas.width);
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(canvas.width * k); cv.height = Math.round(canvas.height * k);
+    cv.getContext('2d').drawImage(canvas, 0, 0, cv.width, cv.height);
+    const fl = $('snap-flash') || Object.assign(document.body.appendChild(document.createElement('div')), { id: 'snap-flash' });
+    fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
+    navigator.vibrate?.(20);
+    try {
+        const blob = await framedBlob(cv);
+        if (!blob) throw new Error('no picture');
+        await albumAdd(blob);
+        refreshAlbumCount();
+        toast('Photo saved to your album');
+    } catch (e) { console.warn('snapshot failed', e); toast('Could not save that photo'); }
+}
+
 async function takePhoto() {
+    if (isTouch) return snapPhoto();
     if (photo.state !== 'idle' || albumOpen || !photosSupported || $('hud').classList.contains('hidden')) return;
     mp?.sendFlash?.();                       // other players see the alert marks around you; you don't
     photo.state = 'preparing';
@@ -1456,8 +1546,7 @@ function applyHalation(cv, { threshold = HALATION.threshold, strength = HALATION
 }
 
 // The saved picture is the whole polaroid: the photo inside a cream frame with the wide chin.
-async function framedBlob() {
-    const src = $('photo-view');
+async function framedBlob(src = $('photo-view')) {
     const W = src.width, H = src.height;
     const side = Math.round(W * 0.045), chin = Math.round(W * 0.15);
     const out = document.createElement('canvas');
@@ -1638,7 +1727,7 @@ function closeAlbum() {
 
 /* ------------------------------------------------------------------ resize */
 function resize() {
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
     renderer.setSize(innerWidth, innerHeight, false);
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
@@ -1665,10 +1754,11 @@ function step(dt) {
     if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) s += 1;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) s -= 1;
-    if (touchState.l) {
+    const mv = touchState[moveSide()];
+    if (mv) {
         const r = 44;
-        f -= THREE.MathUtils.clamp(touchState.l.dy / r, -1, 1);
-        s += THREE.MathUtils.clamp(touchState.l.dx / r, -1, 1);
+        f -= THREE.MathUtils.clamp(mv.dy / r, -1, 1);
+        s += THREE.MathUtils.clamp(mv.dx / r, -1, 1);
     }
     if (entered || isTouch) {
         let dx = 0, dz = 0;
@@ -1759,5 +1849,6 @@ function updatePrompt() {
     if (entered && !phys.grabbed) show = !!phys.pickChair(camera.position, aim);
     else if (entered && phys.grabbed) show = false;
     if (show !== promptShown) { promptShown = show; promptEl.classList.toggle('hidden', !show); }
+    touchUI?.update({ canCarry: show, holding: !!phys?.grabbed });
 }
 frame();

@@ -652,3 +652,136 @@ body.photo-on #tie-prompt, body.album-on #tie-prompt { display: none !important;
 #tie-lb .lb-hint { margin-top: 12px; font-size: 12.5px; opacity: .65; }
 #tie-lb kbd { margin: 0 2px; padding: 0 5px; font: 700 11.5px var(--body); }
 @media (max-height: 640px) { #tie-lb .tie-card { padding: 14px 20px 14px; } #tie-lb .lb-lede { display: none; } #tie-lb canvas { height: 34vh; } }
+
+
+/* =====================================================================
+   Phones and tablets (body.touch): fewer controls, bigger targets
+   ===================================================================== */
+body.touch { -webkit-touch-callout: none; }
+body.touch button, body.touch .tbtn { touch-action: manipulation; }
+/* ray-traced photos are off on touch screens, so all of their controls go; only the album stays */
+body.touch #photo-btn, body.touch #quality, body.touch #aperture, body.touch #focus-group, body.touch .hud-btns .zoom,
+body.touch #reset-chairs, body.touch #reset-jenga, body.touch #cam-panel { display: none !important; }
+body.touch #hud { bottom: auto; top: 0; }
+/* the thumbs' circles only appear while a finger is down */
+body.touch .stick { opacity: 0; transition: opacity .12s ease; border-color: rgba(255, 255, 255, .7); background: rgba(28, 24, 20, .22); }
+body.touch .stick.on { opacity: 1; }
+body.touch .stick i { background: rgba(255, 243, 207, .85); border: 2px solid var(--ink); }
+body.touch #cross { opacity: .9; }
+
+#touch-ui { position: fixed; inset: 0; z-index: 14; pointer-events: none; display: none; }
+body.touch #touch-ui { display: block; }
+body.photo-on #touch-ui, body.album-on #touch-ui, body.wall-zoom-on #touch-ui { display: none !important; }
+#t-cluster { position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+body.lefty #t-cluster { right: auto; left: max(16px, env(safe-area-inset-left)); align-items: flex-start; }
+.t-row { display: flex; gap: 12px; }
+body.lefty .t-row { flex-direction: row-reverse; }
+.tbtn {
+    pointer-events: auto; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    width: 74px; height: 74px; padding: 0; color: var(--ink); background: var(--cream);
+    border: var(--ink-line); border-radius: 50% 46% 52% 48% / 48% 52% 46% 50%; box-shadow: 3px 4px 0 var(--ink);
+    font: 400 14px/1 var(--body); -webkit-user-select: none; user-select: none; cursor: pointer;
+}
+.tbtn[hidden] { display: none; }
+.tbtn span { font: 700 13px/1 var(--body); }
+.tbtn svg { width: 30px; height: 30px; fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tbtn.sm { width: 56px; height: 56px; background: var(--paper); }
+.tbtn.sm svg { width: 22px; height: 22px; }
+.tbtn.sm span { font-size: 11.5px; }
+.tbtn:active, .tbtn.held { transform: translate(2px, 3px); box-shadow: 1px 1px 0 var(--ink); background: var(--orange); }
+#t-carry.ready { background: var(--blue); animation: t-nudge 1.1s ease-in-out infinite; }
+#t-carry.held { animation: none; }
+@keyframes t-nudge { 50% { transform: scale(1.07) rotate(-3deg); } }
+.tbtn.on { background: var(--blue); }
+#t-menu {
+    pointer-events: auto; position: absolute; right: calc(max(16px, env(safe-area-inset-right)) + 176px); bottom: max(14px, env(safe-area-inset-bottom)); width: min(400px, calc(100vw - 230px));
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px; max-height: calc(100vh - 28px); overflow-y: auto;
+    background: var(--paper); border: var(--ink-line); border-radius: var(--wob-card); box-shadow: 5px 6px 0 var(--orange);
+}
+body.lefty #t-menu { right: auto; left: calc(max(16px, env(safe-area-inset-left)) + 176px); }
+@media (max-width: 620px) {      /* narrow (a phone held upright): one column, above the buttons */
+    #t-menu { right: max(16px, env(safe-area-inset-right)); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 168px); width: min(300px, calc(100vw - 32px)); grid-template-columns: 1fr; }
+    body.lefty #t-menu { right: auto; left: max(16px, env(safe-area-inset-left)); }
+}
+#t-menu[hidden] { display: none; }
+#t-menu button { min-height: 46px; padding: 8px 16px; font: 400 16px var(--body); color: var(--ink); background: var(--cream); border: var(--ink-line); border-radius: var(--wob-pill); box-shadow: 2px 3px 0 var(--ink); cursor: pointer; text-align: left; }
+#t-menu button[hidden] { display: none; }
+#t-menu button[aria-pressed="true"] { background: var(--blue); }
+#t-menu button:active { transform: translate(1px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+
+#t-coach { position: absolute; inset: 0; pointer-events: none; }
+#t-coach[hidden] { display: none; }
+#t-coach span { position: absolute; top: 24%; max-width: 38vw; padding: 9px 14px; text-align: center; font-size: 15px; line-height: 1.3; background: var(--paper); border: var(--ink-line); border-radius: var(--wob-pill); box-shadow: 3px 4px 0 var(--ink); animation: t-pulse 1.6s ease-in-out infinite; }
+#t-coach b { font-family: var(--display); font-weight: 400; color: var(--orange); font-size: 1.15em; }
+#t-coach .c-left { left: max(24px, env(safe-area-inset-left)); }
+#t-coach .c-right { right: max(24px, env(safe-area-inset-right)); }
+body.lefty #t-coach .c-left { left: auto; right: max(24px, env(safe-area-inset-right)); }
+body.lefty #t-coach .c-right { right: auto; left: max(24px, env(safe-area-inset-left)); }
+@keyframes t-pulse { 50% { transform: translateY(-5px); } }
+#t-rotate { position: absolute; left: 50%; top: max(66px, calc(env(safe-area-inset-top) + 56px)); transform: translateX(-50%); pointer-events: auto; display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100vw - 28px); padding: 8px 8px 8px 16px; font-size: 14.5px; background: var(--cream); border: var(--ink-line); border-radius: var(--wob-pill); box-shadow: 3px 4px 0 var(--ink); }
+#t-rotate[hidden] { display: none; }
+#t-rotate button { width: 36px; height: 36px; border: var(--ink-line); border-radius: 50%; background: #fff; font-size: 14px; color: var(--ink); }
+
+#toast { position: fixed; left: 50%; top: max(14px, env(safe-area-inset-top)); transform: translate(-50%, -12px); z-index: 60; max-width: calc(100vw - 32px); padding: 9px 18px; opacity: 0; pointer-events: none; font-size: 15px; background: var(--paper); border: var(--ink-line); border-radius: var(--wob-pill); box-shadow: 3px 4px 0 var(--ink); transition: opacity .2s ease, transform .2s ease; }
+#toast.on { opacity: 1; transform: translate(-50%, 0); }
+#snap-flash { position: fixed; inset: 0; z-index: 55; background: #fff; opacity: 0; pointer-events: none; }
+#snap-flash.go { animation: snap-flash .35s ease-out; }
+@keyframes snap-flash { 0% { opacity: .85; } 100% { opacity: 0; } }
+
+/* welcome card: the touch instructions, and everything fits in a short landscape screen */
+.touch-help { list-style: none; margin: 10px auto 0; padding: 0; display: grid; gap: 7px; text-align: left; font-size: 15px; max-width: 30em; }
+.touch-help li { padding-left: 18px; position: relative; line-height: 1.3; }
+.touch-help li::before { content: ""; position: absolute; left: 2px; top: .5em; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); border: 1.5px solid var(--ink); }
+.touch-help b { font-weight: 700; }
+@media (max-height: 520px) {
+    body.touch #intro { width: min(760px, calc(100vw - 32px)); padding: 16px 24px 16px; display: grid; grid-template-columns: 1.15fr 1fr; column-gap: 24px; align-items: center; text-align: left; }
+    body.touch #intro h1 { grid-column: 1 / -1; font-size: 34px; margin: 0 0 2px; text-align: center; }
+    body.touch #intro .lede { grid-column: 1 / -1; margin: 0 0 6px; font-size: 14.5px; text-align: center; }
+    body.touch #intro .touch-note { grid-column: 1; grid-row: 3 / span 3; margin: 0; }
+    body.touch #intro .touch-help { margin: 0; font-size: 14px; gap: 5px; }
+    body.touch #intro #player-name-row, body.touch #intro #enter { grid-column: 2; }
+    body.touch #intro #enter { margin-top: 8px; padding: 12px 18px; font-size: 20px; }
+}
+body.touch #enter { min-height: 52px; }
+
+/* tie rack on a touch screen: bigger targets, and side by side in landscape */
+body.touch #tie-prompt { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 96px); padding: 12px 22px 11px; font-size: 17px; min-height: 48px; }
+body.touch #tie-lb .lb-arrow, body.touch #tie-lb .lb-x { width: 52px; height: 52px; }
+body.touch #tie-lb .lb-thumbs button { width: 48px; height: 62px; }
+body.touch #tie-lb .lb-actions button { min-height: 50px; }
+@media (max-height: 520px) and (orientation: landscape) {
+    #tie-lb { padding: 8px; align-items: flex-start; }
+    #tie-lb .tie-card { width: min(780px, 100%); display: grid; grid-template-columns: auto 1fr; column-gap: 18px; text-align: left; padding: 12px 20px 12px; }
+    #tie-lb h2 { grid-column: 2; font-size: 30px; margin-top: 2px; padding-right: 50px; }
+    #tie-lb .lb-lede { display: none; }
+    #tie-lb .lb-stage { grid-column: 1; grid-row: 1 / span 5; margin: 0; }
+    #tie-lb canvas { width: min(230px, 32vw); height: min(300px, calc(100vh - 40px)); }
+    #tie-lb .lb-name, #tie-lb .lb-thumbs, #tie-lb .lb-actions, #tie-lb .lb-hint { grid-column: 2; justify-content: flex-start; text-align: left; }
+    #tie-lb .lb-thumbs { margin: 8px 0 10px; }
+    #tie-lb .lb-hint { margin-top: 6px; }
+}
+
+/* keyboard / switch / screen-reader users: always show where focus is */
+button:focus-visible, a:focus-visible, input:focus-visible, .tbtn:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; box-shadow: 0 0 0 6px var(--ink); }
+/* people who ask for less motion get none */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    #t-carry.ready { animation: none; outline: 4px solid var(--ink); }
+}
+#intro:not(.hidden) ~ #touch-ui, #fatal:not(.hidden) ~ #touch-ui { display: none !important; }
+
+body.touch .door-btn::after, body.touch .door-btn kbd { display: none !important; }
+body.touch .door-btn { bottom: max(14px, env(safe-area-inset-bottom)); min-height: 52px; padding-left: 22px; padding-right: 22px; }
+@media (max-height: 520px) and (orientation: landscape) {
+    #tie-lb .tie-card { padding: 10px 18px; }
+    #tie-lb h2 { font-size: 26px; }
+    #tie-lb .lb-name { margin-top: 2px; }
+    #tie-lb .lb-name span { font-size: 22px; }
+    #tie-lb .lb-name small { font-size: 12.5px; }
+    #tie-lb .lb-thumbs { gap: 5px; flex-wrap: wrap; margin: 6px 0 8px; }
+    body.touch #tie-lb .lb-thumbs button, #tie-lb .lb-thumbs button { width: 40px; height: 50px; flex: none; }
+    #tie-lb .lb-actions { gap: 8px; }
+    #tie-lb .lb-actions button { padding: 8px 14px 7px; font-size: 15px; min-width: 0; }
+    #tie-lb .lb-hint { display: none; }
+    #tie-lb canvas { height: min(290px, calc(100vh - 28px)); }
+}
