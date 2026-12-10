@@ -10,7 +10,7 @@
    For testing, add ?mp=ws://localhost:8787 to the page address. Add ?room=somecode to meet in a private room. */
 
 export const MULTIPLAYER = {
-    url: '',                                   // e.g. 'wss://everything-burger-multiplayer.yourname.workers.dev'
+    url: 'wss://everything-burger-multiplayer.petercsnowden.workers.dev',                                   // e.g. 'wss://everything-burger-multiplayer.yourname.workers.dev'
     /* The heads. Every visitor is given one of these at random (and everyone sees the same head on the same visitor).
        Add as many as you like. Each entry is either just a file name, or { model, scale, rotationY, offset } to adjust it:
          scale      1 = the model is already the right size (about 0.3 m wide)
@@ -18,7 +18,7 @@ export const MULTIPLAYER = {
          offset     metres, [right, up, forward] from the eye position
        Files that are missing are skipped. If none can be loaded, the built-in box camera is used. */
     heads: [
-        'models/heads/polaroid.glb'
+            { model: 'models/heads/polaroid.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] },
     ],
     tag: { height: 0.34, width: 0.8 },         // the name tag: how far above the head, and how wide it is (metres)
     sendHz: 15,                                // how often your position is sent
