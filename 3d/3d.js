@@ -535,6 +535,8 @@ function setupLights(root) {
    Settings are remembered in this browser. */
 const CAM_KEY = 'everythingBurger.camera';
 let camPanelAvailable = false, camPanelOpen = false;
+let camPanelOpenedAt = 0;                    // when the panel last opened (so the same Esc press can't also close it)
+let relockOnClick = false;                   // set when Esc closes the panel: the next click on the scene captures the mouse again
 
 function camText() {
     return `Camera: ${apertureName(apertureT)} · ISO ${Math.round(isoValue(isoStops))}`;
@@ -570,6 +572,7 @@ function toggleCameraPanel(force) {
     const open = force ?? !camPanelOpen;
     if (open === camPanelOpen) return;
     camPanelOpen = open;
+    if (open) camPanelOpenedAt = performance.now();
     $('cam-panel').classList.toggle('hidden', !open);
     if (open) {
         keys.clear();
@@ -605,7 +608,7 @@ function setupCameraPanel() {
 
     const panel = document.createElement('div');
     panel.id = 'cam-panel'; panel.className = 'hidden';
-    panel.innerHTML = `<h3>Camera</h3><p class="lp-note">Aperture changes the blur. ISO changes how bright (and grainy) your photos come out. Press C to close.</p>`;
+    panel.innerHTML = `<h3>Camera</h3><p class="lp-note">Aperture changes the blur. ISO changes how bright (and grainy) your photos come out. Press C or Esc to close.</p>`;
     const rows = [
         ['Aperture', APERTURE_MAX, 0.005, () => apertureT, v => { apertureT = v; }, () => apertureName(apertureT), ['wide open · very blurry', 'pin-sharp']],
         ['ISO (photos)', ISO_STOPS, 0.02, () => isoStops, v => { isoStops = v; }, () => String(Math.round(isoValue(isoStops))), ['darker · clean', 'brighter · grainy']],
@@ -833,8 +836,13 @@ $('enter').addEventListener('click', enter);
 
 document.addEventListener('pointerlockchange', () => {
     pointerLocked = document.pointerLockElement === canvas;
+    if (pointerLocked) relockOnClick = false;
     if (pointerLocked && (albumOpen || photo.state !== 'idle' || camPanelOpen)) { document.exitPointerLock(); pointerLocked = false; }   // never keep the mouse captured behind the album or a photo
-    if (!pointerLocked && entered && !isTouch && photo.state === 'idle' && !albumOpen && !camPanelOpen) $('intro').classList.remove('hidden'), entered = false;
+    if (!pointerLocked && entered && !isTouch && photo.state === 'idle' && !albumOpen && !camPanelOpen) {
+        // Esc (which releases the mouse) now opens the camera settings instead of the welcome message.
+        if (camPanelAvailable) toggleCameraPanel(true);
+        else $('intro').classList.remove('hidden'), entered = false;
+    }
 });
 
 addEventListener('keydown', e => {
@@ -857,7 +865,13 @@ addEventListener('keydown', e => {
     if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.code === 'PageDown') { zoomBy(1 / 1.25); e.preventDefault(); return; }
     if (e.code === 'Digit0' || e.code === 'Numpad0') { zoomTarget = 1; return; }
     if (e.code === 'KeyC' && !e.repeat && camPanelAvailable) { toggleCameraPanel(); return; }
-    if (e.code === 'Escape' && camPanelOpen) { toggleCameraPanel(false); return; }
+    if (e.code === 'Escape' && camPanelOpen) {
+        if (performance.now() - camPanelOpenedAt > 300) {                      // (not the very Esc press that just opened it)
+            toggleCameraPanel(false);
+            relockOnClick = entered && !isTouch && !params.has('nolock');      // Esc can't re-capture the mouse itself; a click can
+        }
+        return;
+    }
     if (e.code === 'BracketLeft') { if (!e.repeat) focusHoldStart(-1); e.preventDefault(); return; }
     if (e.code === 'BracketRight') { if (!e.repeat) focusHoldStart(1); e.preventDefault(); return; }
     if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
@@ -881,6 +895,11 @@ canvas.addEventListener('mousemove', e => {
 const touchState = { l: null, r: null };
 canvas.addEventListener('pointerdown', e => {
     if (photo.state !== 'idle' || albumOpen) return;
+    if (relockOnClick && !pointerLocked && !camPanelOpen && e.pointerType !== 'touch') {         // back from the camera panel: click to capture the mouse again
+        relockOnClick = false;
+        try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag-to-look still works */ }
+        return;
+    }
     if (pointerLocked && e.button === 0 && doorNear && doorTo && !(phys && phys.pickChair(camera.position, (camera.getWorldDirection(aim), aim)))) { leaveTo(doorTo.href); return; }
     if (pointerLocked && e.button === 0 && phys) { camera.getWorldDirection(aim); phys.shove(camera.position, aim); return; }
     if (!entered && !isTouch) return;
