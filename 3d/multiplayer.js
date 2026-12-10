@@ -361,8 +361,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         }
         pos.needsUpdate = true;
     }
-    function flashAvatar(id) {
-        const a = avatars.get(id);
+    function flashAvatar(id, headOverride = null, size = 1) {
+        const a = headOverride ? { head: headOverride } : avatars.get(id);
         if (!a) return;
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FLASH_SEGS * 4 * 3), 3));
@@ -374,7 +374,11 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         drawFlash(mesh, seed);
         a.head.getWorldPosition(_fp); mesh.position.copy(_fp).add(new THREE.Vector3(0, 0.05, 0)); mesh.quaternion.copy(camera.quaternion);
         scene.add(mesh);
-        flashes.push({ mesh, seed, tick: 0, head: a.head, age: 0 });
+        flashes.push({ mesh, seed, tick: 0, head: a.head, age: 0, size });
+    }
+    function flashAt(p, size = 1) {                                      // the same doodle around any point (a scored basket)
+        const at = p.clone(), fake = { getWorldPosition(v) { return v.copy(at).setY(at.y - 0.05); } };
+        flashAvatar(null, fake, size);
     }
     function updateFlashes(dt) {
         for (let i = flashes.length - 1; i >= 0; i--) {
@@ -383,7 +387,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             if (tick !== f.tick) { f.tick = tick; drawFlash(f.mesh, f.seed + tick * 5.31); }
             f.head.getWorldPosition(_fp); _fp.y += 0.05;
             f.mesh.position.copy(_fp); f.mesh.quaternion.copy(camera.quaternion);
-            f.mesh.scale.setScalar(1.0 + Math.sin(Math.min(1, t * 2.5) * Math.PI) * 0.12);
+            f.mesh.scale.setScalar((1.0 + Math.sin(Math.min(1, t * 2.5) * Math.PI) * 0.12) * f.size);
             f.mesh.material.opacity = Math.max(0, Math.min(1, (1 - t) * 2.2));
             if (t >= 1) { scene.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); flashes.splice(i, 1); }
         }
@@ -484,6 +488,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         setTossHandler(h) { tossHandler = h; },
         sendToss(k, p, v) { send({ t: 'toss', k, p: p.map(x => round(x)), v: v.map(x => round(x)) }); },
         sendFlash() { send({ t: 'flash' }); },
+        flashAt,
         sendHit(k, p) { send({ t: 'hit', k, p: p.map(x => round(x)) }); },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };

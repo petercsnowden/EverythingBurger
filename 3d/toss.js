@@ -21,7 +21,7 @@ export const TOSS = {
     fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null }) {
     const BALL_R = 0.09;
     const ORANGE = 0xff6031, INK = 0x1c1814, CREAM = 0xffe49f, BLUE = 0x95d4f0;
 
@@ -108,6 +108,74 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     }
     function disposeArrow(g) { scene.remove(g); const m = g.userData.sketch; if (m) { sketched.delete(m); m.userData.sm.dispose(); } }
     let boilClock = 0, boilTick = 0;
+
+
+    /* ------------------------------------------------------------ the basketball hoop (orange marker lines on a tower wall)
+       hoop = { wall: Vector3 (a point on the wall where the rim hangs), out: horizontal unit vector pointing away from the wall, rimY } */
+    let hoopSm = null, hoopSwing = 0, hoopSeed = 7;
+    const S = 1.9;                                                   // the tower is big, so the hoop is a bit bigger than a real one would be next to a ball
+    const HOOP = { rimR: 0.2 * S, armLen: 0.5 * S, boardW: 0.5 * S, boardLo: -0.1 * S, boardHi: 0.55 * S };
+    let hoopRim = null, hoopRight = null;
+    if (hoop) {
+        const out = hoop.out.clone().setY(0).normalize();
+        hoopRight = new THREE.Vector3(0, 1, 0).cross(out).normalize();
+        hoopRim = hoop.wall.clone().addScaledVector(out, HOOP.armLen); hoopRim.y = hoop.rimY;
+        hoopSm = strokeMesh(170, lineMat); hoopSm.mesh.renderOrder = 5; scene.add(hoopSm.mesh);
+        // solid bits so balls bounce off the backboard and the rim (they only touch balls and arrows)
+        const R = phys.RAPIER, G = 0x01000040;
+        const bx = Math.abs(out.x) > 0.5;
+        phys.world.createCollider(R.ColliderDesc.cuboid(bx ? 0.03 : HOOP.boardW, (HOOP.boardHi - HOOP.boardLo) / 2, bx ? HOOP.boardW : 0.03)
+            .setTranslation(hoop.wall.x + out.x * 0.1, hoop.rimY + (HOOP.boardHi + HOOP.boardLo) / 2, hoop.wall.z + out.z * 0.1).setRestitution(0.6).setCollisionGroups(G));
+        for (let i = 0; i < 14; i++) {
+            const a = (i / 14) * Math.PI * 2;
+            phys.world.createCollider(R.ColliderDesc.ball(0.03).setTranslation(hoopRim.x + Math.cos(a) * HOOP.rimR * out.x + Math.sin(a) * HOOP.rimR * hoopRight.x + 0, hoopRim.y, hoopRim.z + Math.cos(a) * HOOP.rimR * out.z + Math.sin(a) * HOOP.rimR * hoopRight.z).setRestitution(0.5).setCollisionGroups(G));
+        }
+        hoop = { ...hoop, out };
+    }
+    function redrawHoop(tick) {
+        if (!hoopSm) return;
+        const seed = tick * 6.37 + hoopSeed, J = (k, a) => hash(seed + k * 1.93) * a;
+        let k = 0;
+        const out = hoop.out, P = (x, y, z) => V3(hoopRim.x + hoopRight.x * x + out.x * z, hoopRim.y + y, hoopRim.z + hoopRight.z * x + out.z * z);
+        const sw = hoopSwing > 0 ? Math.sin(hoopSwing * 22) * hoopSwing * 0.12 : 0;
+        hoopSm.begin();
+        const zb = -HOOP.armLen + 0.1, w = HOOP.boardW;
+        for (let pass = 0; pass < 2; pass++) {                       // each line is gone over twice
+            const j = pass ? 0.012 : 0.008, r = pass ? 0.0075 : 0.0105;
+            const c = [[-w, HOOP.boardLo], [w, HOOP.boardLo], [w, HOOP.boardHi], [-w, HOOP.boardHi], [-w, HOOP.boardLo]];
+            hoopSm.add(c.map(([x, y]) => P(x + J(k++, j), y + J(k++, j), zb)), r);                           // backboard
+            const s = [[-0.17 * S, 0.02 * S], [0.17 * S, 0.02 * S], [0.17 * S, 0.3 * S], [-0.17 * S, 0.3 * S], [-0.17 * S, 0.02 * S]];
+            hoopSm.add(s.map(([x, y]) => P(x + J(k++, j), y + J(k++, j), zb)), r * 0.8);                    // target square
+            const ring = []; for (let i = 0; i <= 16; i++) { const a = (i / 16) * Math.PI * 2 + (pass ? 0.3 : 0); ring.push(P(Math.sin(a) * HOOP.rimR + J(k++, j), J(k++, j * 0.6), Math.cos(a) * HOOP.rimR + J(k++, j))); }
+            hoopSm.add(ring, r * 1.15);                                                                       // the rim
+            hoopSm.add([P(J(k++, j), 0, zb + 0.02), P(J(k++, j), 0, -HOOP.rimR)], r);                    // the arm holding the rim out
+        }
+        const strands = 9, depth = 0.34 * S;                              // the net: loose strands that cross like a real one
+        for (let i = 0; i < strands; i++) {
+            const a0 = (i / strands) * Math.PI * 2, a1 = ((i + 1.5) / strands) * Math.PI * 2;
+            const top = P(Math.sin(a0) * HOOP.rimR, 0, Math.cos(a0) * HOOP.rimR), bot = P(Math.sin(a1) * HOOP.rimR * 0.55 + sw, -depth + J(k++, 0.015), Math.cos(a1) * HOOP.rimR * 0.55);
+            const mid = P(Math.sin((a0 + a1) / 2) * HOOP.rimR * 0.85 + sw * 0.5 + J(k++, 0.01), -depth * 0.5, Math.cos((a0 + a1) / 2) * HOOP.rimR * 0.85);
+            hoopSm.add([top, mid, bot], 0.0055);
+        }
+        for (const [yy, rr] of [[-0.12 * S, 0.8], [-0.24 * S, 0.65]]) {       // a couple of rings of cross-stitching
+            const ring = []; for (let i = 0; i <= strands; i++) { const a = ((i + (yy < -0.2 * S ? 0.5 : 0)) / strands) * Math.PI * 2; ring.push(P(Math.sin(a) * HOOP.rimR * rr + sw * (yy < -0.2 * S ? 1 : 0.5) + J(k++, 0.01), yy + (i % 2 ? 0.03 : -0.03) * S + J(k++, 0.01), Math.cos(a) * HOOP.rimR * rr)); }
+            hoopSm.add(ring, 0.0035);
+        }
+        hoopSm.end();
+    }
+    function checkScore(b, t) {
+        if (!hoopRim) return;
+        const prev = b.prevY;
+        b.prevY = t.y;
+        if (prev === undefined || b.scoredAt && performance.now() - b.scoredAt < 2000) return;
+        if (prev > hoopRim.y && t.y <= hoopRim.y) {
+            const dx = t.x - hoopRim.x, dz = t.z - hoopRim.z;
+            if (Math.hypot(dx, dz) < HOOP.rimR - 0.05) {
+                b.scoredAt = performance.now(); hoopSwing = 0.8;
+                mp?.flashAt?.(_v.set(hoopRim.x, hoopRim.y + 0.05, hoopRim.z), 2.6);
+            }
+        }
+    }
 
     /* ------------------------------------------------------------ everything in flight */
     const balls = [];                                    // { mesh, body, born, mine }
@@ -378,7 +446,8 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
 
         boilClock += dt;
         const tick = Math.floor(boilClock * 6);
-        if (tick !== boilTick) { boilTick = tick; for (const m of sketched) redrawArrow(m, tick); }          // every arrow is redrawn with a fresh wobble
+        if (tick !== boilTick) { boilTick = tick; for (const m of sketched) redrawArrow(m, tick); redrawHoop(tick); }          // every arrow is redrawn with a fresh wobble
+        hoopSwing = Math.max(0, hoopSwing - dt);
         updateBursts(dt); updateWaters(dt);
         bodyAxis();
         // balls: follow their physics bodies; a ball from someone else that reaches me bonks me
@@ -387,6 +456,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             phys.guardBall?.(b.body, BALL_R);
             const t = b.body.translation(), r = b.body.rotation();
             b.mesh.position.set(t.x, t.y, t.z); b.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+            checkScore(b, t);
             if (performance.now() - b.born > TOSS.ballLife * 1000 || t.y < -200) { removeBall(i); continue; }
             if (!b.mine && hitCool <= 0) {
                 const lv = b.body.linvel();
