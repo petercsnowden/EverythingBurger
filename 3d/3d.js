@@ -434,7 +434,7 @@ function setupMuseum(root) {
     // The stair mesh only has its outer faces, so the steps vanish when seen from above: draw both sides.
     // ...and they're plain white (the original material rendered dark grey).
     const stairMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
-    root.traverse(o => { if (o.isMesh && o.name === 'Plane013') o.material = stairMat; });
+    root.traverse(o => { if (o.isMesh && (o.name === 'Plane013' || o.name === 'Plane005')) o.material = stairMat; });      // (Plane005 is the exhibit interior beside the stairs, same problem)
 
     // The model's point lights come in candela from Blender, thousands of times too strong here.
     root.traverse(o => { if (o.isLight) { o.intensity /= M.lightDivisor; o.castShadow = false; } });
@@ -486,6 +486,7 @@ function setupMuseum(root) {
      sunElev / sunAz   height and compass direction of the added sun (only used when the model has no sun)
      lights   multiplier for the lamps in the model            fill   the soft fill light */
 const LIGHTS = { sky: MUSEUM.skyGlow, skyWarm: 0, sun: null, sunWarm: 0.5, sunElev: 30, sunAz: 200, lights: 1, fill: MUSEUM.fill };
+let weatherDim = 0;                              // 0 = clear ... 1 = stormy (set by weather.js)
 let sunLight = null, sunFound = false, sunBase = 1, sunBaseColor = new THREE.Color(1, 1, 1);
 const lightBase = [];                            // the model's other lights and their original brightness
 
@@ -496,16 +497,18 @@ function warmTint(w) {                           // -1 cool ... 0 neutral ... +1
 function applyLights() {
     const lt = LIGHTS;
     const sky = warmTint(lt.skyWarm);
+    const gloom = new THREE.Color(0.62, 0.68, 0.78);                           // overcast: the sky is dimmer and greyer (photos show this; the live view uses fog)
     for (const d of skyDome) {
-        d.basic.color.copy(sky).multiplyScalar(lt.sky);
-        d.emissive.emissiveIntensity = lt.sky;
-        d.emissive.emissive.copy(sky);
+        const dimSky = lt.sky * (1 - 0.4 * weatherDim);
+        d.basic.color.copy(sky).lerp(gloom, weatherDim * 0.6).multiplyScalar(dimSky);
+        d.emissive.emissiveIntensity = dimSky;
+        d.emissive.emissive.copy(sky).lerp(gloom, weatherDim * 0.6);
     }
     fill.intensity = lt.fill;
     for (const b of lightBase) b.light.intensity = b.base * lt.lights;
     if (sunLight) {
         const tint = warmTint(lt.sunWarm);
-        const amount = lt.sun ?? (sunFound ? 1 : 0);
+        const amount = (lt.sun ?? (sunFound ? 1 : 0)) * (1 - 0.75 * weatherDim);
         if (sunFound) {
             sunLight.intensity = sunBase * amount;
             sunLight.color.copy(sunBaseColor).multiply(tint);
@@ -717,7 +720,7 @@ loader.load(
 );
 
 let phys = null;
-let toss = null, wall = null;     // thrown things (toss.js) and the photo wall (photowall.js)
+let toss = null, wall = null, weather = null;     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
 
@@ -807,6 +810,13 @@ async function onLoaded(gltf) {
             const { createToss } = await import('./toss.js');
             toss = createToss({ THREE, scene, camera, player, phys, mp, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
+        // weather (museum only): the same for everyone, taken from the clock
+        if (IS_MUSEUM) {
+            try {
+                const { createWeather } = await import('./weather.js');
+                weather = createWeather({ THREE, scene, camera, phys, onDim: d => { weatherDim = d; applyLights(); } });
+            } catch (e) { console.warn('Weather unavailable:', e); }
+        }
         // the photo wall (museum only, and only with multiplayer, since the pictures live on the server)
         if (IS_MUSEUM && mp) {
             try {
@@ -821,7 +831,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get mp() { return mp; }, get toss() { return toss; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get mp() { return mp; }, get toss() { return toss; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) { $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden'); }
     applyQuality();
@@ -1219,6 +1229,7 @@ async function takePhoto() {
         scene.updateMatrixWorld(true);
         museumSky(true);
         softenSun(true);
+        weather?.setVisible(false);         // (rain and snow are only for the live view)
         mp?.setTagsVisible(false);          // (name tags are flat pictures the ray tracer can't draw; the camera heads do show up in photos)
         // Depth of field: hand the tracer a camera with a lens, focused on whatever the crosshair points at.
         let viewCam = camera;
@@ -1434,6 +1445,7 @@ function exitPhoto(relock = true) {
     softenSun(false);
     museumSky(false);
     mp?.setTagsVisible(true);
+    weather?.setVisible(true);
     renderer.toneMappingExposure = 1;
     photo.state = 'idle';
     document.body.classList.remove('photo-on');
@@ -1661,6 +1673,7 @@ function frame() {
     camera.getWorldDirection(aim);
     mp?.update(dt);
     toss?.update(dt);
+    weather?.update(dt);
     wall?.update(dt, entered && !camPanelOpen);
 
     if (phys) {

@@ -339,44 +339,53 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         [[0.82, 0.60], [0.93, 0.61]], [[0.16, 0.85], [0.22, 0.76]], [[0.84, 0.72], [0.70, 0.82], [0.83, 0.90]], [[0.60, 0.92], [0.63, 0.98]],
     ];
     const fhash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
-    function drawFlash(c, tex, seed) {
-        const S = c.width, g = c.getContext('2d');
-        g.clearRect(0, 0, S, S);
-        g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#ff6031';
-        let k = 0;
+    const FLASH_W = 1.0;                                                // the doodle is about this many metres across
+    const FLASH_SEGS = FLASH_STROKES.reduce((n, s) => n + s.length - 1, 0) * 2;      // (two passes)
+    const flashMat = new THREE.MeshBasicMaterial({ color: 0xff6031, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false });
+    const _fp = new THREE.Vector3();
+    /* real geometry (flat ribbons that always face the camera), rewritten in place for each wobble */
+    function drawFlash(mesh, seed) {
+        const pos = mesh.geometry.attributes.position;
+        let k = 0, v = 0;
         for (let pass = 0; pass < 2; pass++) {
-            g.lineWidth = S * (pass ? 0.03 : 0.045);
+            const half = pass ? 0.011 : 0.017, j = 0.022 * (pass ? 2 : 1);
             for (const pts of FLASH_STROKES) {
-                g.beginPath();
-                pts.forEach(([x, y], i) => {
-                    const j = S * 0.022, px = x * S + fhash(seed + k++ * 1.7) * j * (pass ? 2 : 1), py = y * S + fhash(seed + k++ * 2.3) * j * (pass ? 2 : 1);
-                    if (i) g.lineTo(px, py); else g.moveTo(px, py);
-                });
-                g.stroke();
+                const P = pts.map(([x, y]) => [(x - 0.5 + fhash(seed + k++ * 1.7) * j) * FLASH_W, (0.5 - y + fhash(seed + k++ * 2.3) * j) * FLASH_W]);
+                for (let i = 0; i < P.length - 1; i++) {
+                    const [x0, y0] = P[i], [x1, y1] = P[i + 1], dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, nx = -dy / l * half, ny = dx / l * half;
+                    const ex = dx / l * half, ey = dy / l * half;               // stretch each end a touch so the ends look rounded off
+                    pos.setXYZ(v++, x0 - ex + nx, y0 - ey + ny, 0); pos.setXYZ(v++, x0 - ex - nx, y0 - ey - ny, 0);
+                    pos.setXYZ(v++, x1 + ex - nx, y1 + ey - ny, 0); pos.setXYZ(v++, x1 + ex + nx, y1 + ey + ny, 0);
+                }
             }
         }
-        tex.needsUpdate = true;
+        pos.needsUpdate = true;
     }
     function flashAvatar(id) {
         const a = avatars.get(id);
         if (!a) return;
-        const c = document.createElement('canvas'); c.width = c.height = 256;
-        const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FLASH_SEGS * 4 * 3), 3));
+        const ix = []; for (let i = 0; i < FLASH_SEGS; i++) ix.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+        geo.setIndex(ix);
+        const mesh = new THREE.Mesh(geo, flashMat.clone());
+        mesh.frustumCulled = false; mesh.raycast = () => {}; mesh.renderOrder = 996;
         const seed = Math.random() * 100;
-        drawFlash(c, tex, seed);
-        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
-        s.raycast = () => {}; s.renderOrder = 996; s.scale.setScalar(1.5); s.position.set(0, 0.05, 0);
-        a.head.add(s);
-        flashes.push({ s, c, tex, seed, tick: 0, head: a.head, age: 0 });
+        drawFlash(mesh, seed);
+        a.head.getWorldPosition(_fp); mesh.position.copy(_fp).add(new THREE.Vector3(0, 0.05, 0)); mesh.quaternion.copy(camera.quaternion);
+        scene.add(mesh);
+        flashes.push({ mesh, seed, tick: 0, head: a.head, age: 0 });
     }
     function updateFlashes(dt) {
         for (let i = flashes.length - 1; i >= 0; i--) {
             const f = flashes[i]; f.age += dt;
-            const t = f.age / 0.9, tick = Math.floor(f.age * 8);
-            if (tick !== f.tick) { f.tick = tick; drawFlash(f.c, f.tex, f.seed + tick * 5.31); }
-            f.s.scale.setScalar(1.5 + Math.sin(Math.min(1, t * 2.5) * Math.PI) * 0.18);
-            f.s.material.opacity = Math.max(0, Math.min(1, (1 - t) * 2.2));
-            if (t >= 1) { f.head.remove(f.s); f.tex.dispose(); f.s.material.dispose(); flashes.splice(i, 1); }
+            const t = f.age / 0.6, tick = Math.floor(f.age * 8);
+            if (tick !== f.tick) { f.tick = tick; drawFlash(f.mesh, f.seed + tick * 5.31); }
+            f.head.getWorldPosition(_fp); _fp.y += 0.05;
+            f.mesh.position.copy(_fp); f.mesh.quaternion.copy(camera.quaternion);
+            f.mesh.scale.setScalar(1.0 + Math.sin(Math.min(1, t * 2.5) * Math.PI) * 0.12);
+            f.mesh.material.opacity = Math.max(0, Math.min(1, (1 - t) * 2.2));
+            if (t >= 1) { scene.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); flashes.splice(i, 1); }
         }
     }
 
