@@ -8,7 +8,8 @@
 export const WEATHER = {
     spellSeconds: 420,       // how long each spell of weather lasts
     // how likely each kind is (they're picked from the clock, the same for everyone)
-    chances: [['clear', 0.38], ['drizzle', 0.15], ['rain', 0.13], ['storm', 0.08], ['snow', 0.13], ['fog', 0.13]],
+    // How common each weather is. These are relative weights (bigger = more often); edit freely, they do not need to add up to anything.
+    odds: { clear: 12, drizzle: 4, rain: 3, fog: 2, snow: 2.5, storm: 1.5 },
     blendSeconds: 12,        // how slowly one kind of weather turns into the next
     grid: { minX: -62, maxX: -17, minZ: -78, maxZ: 9, size: 1.5 },    // where roofs are looked up (the museum's footprint)
     groundBelow: -8,         // where rain stops if there's no roof or floor to catch it (outside the museum)
@@ -43,8 +44,9 @@ const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x
 
 export function weatherAt(ms) {                          // what the weather is at a moment in time (the same for everyone)
     const r = hash(Math.floor(ms / 1000 / WEATHER.spellSeconds) * 1.37 + 5.1);
+    const list = Object.entries(WEATHER.odds), total = list.reduce((a, [, w]) => a + w, 0);
     let acc = 0;
-    for (const [k, p] of WEATHER.chances) { acc += p; if (r < acc) return k; }
+    for (const [k, w] of list) { acc += w / total; if (r < acc) return k; }
     return 'clear';
 }
 
@@ -198,60 +200,59 @@ function createSkyPainter(THREE, base) {
    A drifting layer of cloud on a hemisphere that follows the camera. It is worked out per pixel in a shader from
    smooth noise, so it never has a resolution, and as the weather changes the clouds thicken or thin continuously
    (nothing is repainted, so there are no steps or hitches). It is hidden for photos, which get painted cloud instead. */
-function createCloudLayer(THREE) {
-    const mat = new THREE.ShaderMaterial({
-        uniforms: { uNight: { value: 0 }, uMoon: { value: new THREE.Vector3(0.35, 0.5, -0.79).normalize() }, uSheet: { value: 0 }, uCover: { value: 0 }, uDark: { value: 0 }, uOpacity: { value: 0 }, uShift: { value: new THREE.Vector2() }, uHaze: { value: new THREE.Color(0.7, 0.72, 0.78) }, uFlash: { value: 0 } },
-        transparent: true, depthWrite: false, side: THREE.BackSide, fog: false,
-        vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: `
-            varying vec3 vDir; uniform float uNight, uSheet, uCover, uDark, uOpacity, uFlash; uniform vec3 uMoon; uniform vec2 uShift; uniform vec3 uHaze;
-            float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-            float vn(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
-            float fbm(vec2 p) { float a = 0.55, s = 0.0, t = 0.0; for (int i = 0; i < 5; i++) { s += a * vn(p); t += a; p = p * 2.07 + vec2(17.3, 9.1); a *= 0.5; } return s / t; }
-            void main() {
-                vec3 d = normalize(vDir);
-                if (d.y < -0.2) discard;
-                d.y = max(d.y, 0.0);
-                vec2 p = d.xz / (d.y + 0.14) * 2.2 + uShift;                 // like looking up at a flat layer of cloud: it shrinks towards the horizon
-                float n = (fbm(p) - 0.5) * 2.3 + 0.5, nb = (fbm(p + vec2(0.03)) - 0.5) * 2.3 + 0.5;
-                float t = clamp((n - (1.0 - uCover)) / 0.22, 0.0, 1.0); t = t * t * (3.0 - 2.0 * t);
-                float shade = clamp(0.55 + (n - nb) * 5.0 + (n - (1.0 - uCover)) * 0.9, 0.0, 1.0);
-                vec3 col = mix(vec3(0.40, 0.44, 0.52), vec3(0.87, 0.89, 0.94), shade) * uDark;
-                float fadeUp = smoothstep(0.03, 0.34, d.y);                    // thin out and blend into the haze near the horizon
-                col = mix(uHaze, col, smoothstep(0.02, 0.45, d.y));
-                // under the separate clouds lies a plain overcast sheet that hides the sunset colours of the sky picture
-                vec3 sheet = mix(uHaze * 0.94, vec3(0.45, 0.5, 0.58) * uDark, smoothstep(0.04, 0.85, d.y));
-                float ca = t * fadeUp * uOpacity;
-                col = mix(sheet, col, clamp(ca / max(ca + uSheet * (1.0 - ca), 1e-4), 0.0, 1.0));
-                float a = ca + uSheet * (1.0 - ca);
-                // the night sky lies under everything: deep blue, lighter at the horizon, with a crescent moon and its halo
-                vec3 nz = mix(vec3(0.075, 0.095, 0.20), vec3(0.016, 0.022, 0.065), smoothstep(0.0, 0.9, d.y));
-                float md = acos(clamp(dot(d, uMoon), -1.0, 1.0));
-                vec3 mr = normalize(cross(uMoon, vec3(0.0, 1.0, 0.0)));
-                float md2 = acos(clamp(dot(d, normalize(uMoon + mr * 0.05)), -1.0, 1.0));
-                float moon = (1.0 - smoothstep(0.036, 0.040, md)) * (1.0 - (1.0 - smoothstep(0.034, 0.038, md2)) * 0.93);
-                float ring = 1.0 - smoothstep(0.0, 0.0035, abs(md - 0.0415));
-                nz += vec3(1.0, 0.93, 0.72) * moon + vec3(1.0, 0.9, 0.7) * ring * 0.35 + vec3(0.45, 0.52, 0.85) * exp(-md * 16.0) * 0.28;
-                float an = uNight * 0.985;
-                float oa = a + an * (1.0 - a);
-                col = (col * a + nz * an * (1.0 - a)) / max(oa, 1e-4);
-                col += vec3(uFlash * 0.55);
-                col += (h(gl_FragCoord.xy) - 0.5) / 255.0;                     // a hair of noise so there is never banding
-                gl_FragColor = vec4(col, oa);
-            }`,
-    });
-    const geo = new THREE.SphereGeometry(2300, 56, 26, 0, Math.PI * 2, 0, Math.PI / 2 + 0.22);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.frustumCulled = false; mesh.renderOrder = -9; mesh.raycast = () => {};
-    const u = mat.uniforms;
+function createCloudLayer(THREE, skyDomes) {
+    // The sky dome itself carries the weather: every pixel of the dome works out which way it points and blends day, overcast,
+    // cloud and night sky on top of the sky picture. Because it is the dome (not a second shell) the change is one smooth fade.
+    const U = { uNight: { value: 0 }, uMoon: { value: new THREE.Vector3(0.35, 0.5, -0.79).normalize() }, uSheet: { value: 0 }, uCover: { value: 0 }, uDark: { value: 0 }, uOpacity: { value: 0 }, uShift: { value: new THREE.Vector2() }, uHaze: { value: new THREE.Color(0.7, 0.72, 0.78) }, uFlash: { value: 0 } };
+    const frag = `
+        varying vec3 vSkyDir; uniform float uNight, uSheet, uCover, uDark, uOpacity, uFlash; uniform vec3 uMoon; uniform vec2 uShift; uniform vec3 uHaze;
+        float wh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float wvn(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f); return mix(mix(wh(i), wh(i + vec2(1, 0)), u.x), mix(wh(i + vec2(0, 1)), wh(i + vec2(1, 1)), u.x), u.y); }
+        float wfbm(vec2 p) { float a = 0.55, s = 0.0, t = 0.0; for (int i = 0; i < 5; i++) { s += a * wvn(p); t += a; p = p * 2.07 + vec2(17.3, 9.1); a *= 0.5; } return s / t; }
+        vec4 weatherSky() {
+            vec3 d = normalize(vSkyDir);
+            d.y = max(d.y, 0.0);
+            vec2 p = d.xz / (d.y + 0.14) * 2.2 + uShift;
+            float n = (wfbm(p) - 0.5) * 2.3 + 0.5, nb = (wfbm(p + vec2(0.03)) - 0.5) * 2.3 + 0.5;
+            float t = clamp((n - (1.0 - uCover)) / 0.22, 0.0, 1.0); t = t * t * (3.0 - 2.0 * t);
+            float shade = clamp(0.55 + (n - nb) * 5.0 + (n - (1.0 - uCover)) * 0.9, 0.0, 1.0);
+            vec3 col = mix(vec3(0.40, 0.44, 0.52), vec3(0.87, 0.89, 0.94), shade) * uDark;
+            float fadeUp = smoothstep(0.03, 0.34, d.y);
+            col = mix(uHaze, col, smoothstep(0.02, 0.45, d.y));
+            vec3 sheet = mix(uHaze * 0.94, vec3(0.45, 0.5, 0.58) * uDark, smoothstep(0.04, 0.85, d.y));
+            float ca = t * fadeUp * uOpacity;
+            col = mix(sheet, col, clamp(ca / max(ca + uSheet * (1.0 - ca), 1e-4), 0.0, 1.0));
+            float a = ca + uSheet * (1.0 - ca);
+            vec3 nz = mix(vec3(0.075, 0.095, 0.20), vec3(0.016, 0.022, 0.065), smoothstep(0.0, 0.9, d.y));
+            float md = acos(clamp(dot(d, uMoon), -1.0, 1.0));
+            vec3 mr = normalize(cross(uMoon, vec3(0.0, 1.0, 0.0)));
+            float md2 = acos(clamp(dot(d, normalize(uMoon + mr * 0.05)), -1.0, 1.0));
+            float moon = (1.0 - smoothstep(0.036, 0.040, md)) * (1.0 - (1.0 - smoothstep(0.034, 0.038, md2)) * 0.93);
+            float ring = 1.0 - smoothstep(0.0, 0.0035, abs(md - 0.0415));
+            nz += vec3(1.0, 0.93, 0.72) * moon + vec3(1.0, 0.9, 0.7) * ring * 0.35 + vec3(0.45, 0.52, 0.85) * exp(-md * 16.0) * 0.28;
+            float an = uNight * 0.985;
+            float oa = a + an * (1.0 - a);
+            col = (col * a + nz * an * (1.0 - a)) / max(oa, 1e-4);
+            col += vec3(uFlash * 0.55);
+            col += (wh(gl_FragCoord.xy) - 0.5) / 255.0;
+            return vec4(col, oa);
+        }`;
+    for (const dm of skyDomes) {
+        const m = dm.basic;
+        m.onBeforeCompile = shader => {
+            Object.assign(shader.uniforms, U);
+            shader.vertexShader = 'varying vec3 vSkyDir;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vSkyDir = (modelMatrix * vec4(transformed, 1.0)).xyz - cameraPosition;');
+            shader.fragmentShader = frag + shader.fragmentShader.replace('#include <colorspace_fragment>', '#include <colorspace_fragment>\n { vec4 w = weatherSky(); gl_FragColor.rgb = mix(gl_FragColor.rgb, w.rgb, w.a); }');
+        };
+        m.customProgramCacheKey = () => 'weatherSky1';
+        m.needsUpdate = true;
+    }
     return {
-        mesh,
         update(cloud, haze, time, flash, night = 0, stormDark = 0) {
-            mesh.visible = cloud > 0.01 || night > 0.01;
-            u.uNight.value = night;
-            u.uSheet.value = Math.min(0.96, Math.max(0, (cloud - 0.04) / 0.4) * 0.96);
-            u.uCover.value = 0.12 + cloud * 0.62; u.uDark.value = (1 - 0.55 * cloud * cloud) * (1 - 0.42 * stormDark) * (1 - 0.9 * night); u.uOpacity.value = Math.min(1, cloud * 2.4);
-            u.uShift.value.set(time * 0.0085, time * 0.003); u.uHaze.value.setRGB(toSRGB(haze[0]), toSRGB(haze[1]), toSRGB(haze[2])); u.uFlash.value = flash;
+            U.uNight.value = night;
+            U.uSheet.value = Math.min(0.96, Math.max(0, (cloud - 0.04) / 0.4) * 0.96);
+            U.uCover.value = 0.12 + cloud * 0.62; U.uDark.value = (1 - 0.55 * cloud * cloud) * (1 - 0.42 * stormDark) * (1 - 0.9 * night); U.uOpacity.value = Math.min(1, cloud * 2.4);
+            U.uShift.value.set(time * 0.0085, time * 0.003); U.uHaze.value.setRGB(toSRGB(haze[0]), toSRGB(haze[1]), toSRGB(haze[2])); U.uFlash.value = flash;
         },
     };
 }
@@ -259,39 +260,68 @@ function createCloudLayer(THREE) {
 
 /* ------------------------------------------------------------ stars: little hand-drawn sparkles that twinkle (and re-draw themselves a few times a second) */
 function createStars(THREE) {
-    const atlas = document.createElement('canvas'); atlas.width = 192; atlas.height = 64;
-    const g = atlas.getContext('2d'); g.lineCap = 'round';
-    for (let v = 0; v < 3; v++) {                                 // three slightly different drawings of the same star
-        const cx = v * 64 + 32, cy = 32, j = n => (Math.sin(v * 12.9 + n * 7.7) * 3.0);
-        const arms = [[0, -26, 0, 26], [-22, 0, 22, 0], [-12, -12, 12, 12], [12, -12, -12, 12]];
-        for (const [col, wd] of [['rgba(255,185,120,0.5)', 6], ['#fff3cf', 3.6]]) {
+    // A texture sheet of marker drawings: top row = little dots (4 slightly different blobs), bottom row = hand-drawn five-point stars (4 different wobbles).
+    // The sky shows a different one every fraction of a second, so everything "boils" like the arrows do.
+    const C = 128, atlas = document.createElement('canvas'); atlas.width = C * 4; atlas.height = C * 2;
+    const g = atlas.getContext('2d'); g.lineCap = 'round'; g.lineJoin = 'round';
+    const rnd = (v, n) => Math.sin(v * 12.9898 + n * 78.233) * 43758.5453 % 1;
+    const HALO = 'rgba(255,185,120,0.5)', INK = '#fff3cf';
+    for (let v = 0; v < 4; v++) {
+        // dot: a small scribbled blob (a short loop of the marker)
+        let cx = v * C + C / 2, cy = C / 2;
+        for (const [col, wd, r] of [[HALO, 16, 15], [INK, 12, 12]]) {
+            g.strokeStyle = col; g.fillStyle = col; g.lineWidth = wd * 0.6;
+            g.beginPath();
+            for (let i = 0; i <= 9; i++) { const t = i / 9 * Math.PI * 2 + v, rr = r * (0.7 + 0.3 * Math.abs(rnd(v, i))); const x = cx + Math.cos(t) * rr * (1 + 0.15 * v % 2), y = cy + Math.sin(t) * rr; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+            g.closePath(); g.fill(); g.stroke();
+        }
+        // star: a pentagram drawn in one continuous marker stroke (five long lines crossing in the middle), each line a little bowed,
+        // the pen overshooting the corners and the start and end never quite meeting
+        cx = v * C + C / 2; cy = C + C / 2 + 3;
+        const R = 54, order = [0, 2, 4, 1, 3, 0, 2], tilt = (rnd(v, 50)) * 0.12, V = k => { const t = -Math.PI / 2 + tilt + k * Math.PI * 2 / 5 + 0.09 * rnd(v + 2, k); const r = R * (1 + 0.14 * rnd(v + 7, k)); return [cx + Math.cos(t) * r, cy + Math.sin(t) * r]; };
+        const pts = [];
+        for (let i = 0; i < order.length; i++) {
+            const p = V(order[i] + (i === 5 ? 0 : 0));
+            if (i === 0) { const q = V(order[1]); pts.push([p[0] - (q[0] - p[0]) * 0.09, p[1] - (q[1] - p[1]) * 0.09]); continue; }   // the pen starts a little before the first corner
+            const prev = pts[pts.length - 1], mx = (prev[0] + p[0]) / 2, my = (prev[1] + p[1]) / 2, nx = -(p[1] - prev[1]), ny = p[0] - prev[0], bow = 0.05 * rnd(v + 4, i * 3);
+            pts.push([mx + nx * bow, my + ny * bow]);
+            const over = i === order.length - 1 ? 0.16 : 0.07;                                                          // overshoot past each corner
+            pts.push([p[0] + (p[0] - prev[0]) * over, p[1] + (p[1] - prev[1]) * over]);
+        }
+        for (const [col, wd] of [[HALO, 14], [INK, 8]]) {
             g.strokeStyle = col; g.lineWidth = wd;
-            arms.forEach(([x0, y0, x1, y1], i) => { const s = i < 2 ? 1 : 0.55; g.beginPath(); g.moveTo(cx + x0 * s + j(i), cy + y0 * s + j(i + 4)); g.lineTo(cx + x1 * s + j(i + 8), cy + y1 * s + j(i + 12)); g.stroke(); });
+            g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke();
         }
     }
-    const map = new THREE.CanvasTexture(atlas); map.colorSpace = THREE.SRGBColorSpace;
-    const N = 420, pos = new Float32Array(N * 3), seed = new Float32Array(N), size = new Float32Array(N);
+    const map = new THREE.CanvasTexture(atlas); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+    const NS = 26, ND = 380, N = NS + ND;                              // a handful of stars, lots of dots
+    const pos = new Float32Array(N * 3), seed = new Float32Array(N), size = new Float32Array(N), kind = new Float32Array(N), rot = new Float32Array(N);
     for (let i = 0; i < N; i++) {
         const y = 0.035 + Math.pow(hash(i * 3.3 + 1), 0.8) * 0.965, ph = hash(i * 7.9 + 2) * Math.PI * 2, r = Math.sqrt(1 - y * y);
         pos.set([Math.cos(ph) * r * 2200, y * 2200, Math.sin(ph) * r * 2200], i * 3);
-        seed[i] = hash(i * 5.1 + 9); size[i] = 0.5 + Math.pow(hash(i * 2.7 + 4), 3) * 1.1;
+        seed[i] = hash(i * 5.1 + 9); rot[i] = (hash(i * 4.4 + 6) - 0.5) * 0.9;
+        if (i < NS) { kind[i] = 1; size[i] = 2.3 + hash(i * 2.7 + 4) * 1.6; }
+        else { kind[i] = 0; size[i] = 0.55 + Math.pow(hash(i * 2.7 + 4), 2.5) * 1.1; }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1)); geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    geo.setAttribute('aKind', new THREE.BufferAttribute(kind, 1)); geo.setAttribute('aRot', new THREE.BufferAttribute(rot, 1));
     const mat = new THREE.ShaderMaterial({
         uniforms: { uMap: { value: map }, uTime: { value: 0 }, uNight: { value: 0 }, uPx: { value: 26 } },
         transparent: true, depthWrite: false, fog: false,
-        vertexShader: `attribute float aSeed, aSize; uniform float uTime, uNight, uPx; varying float vA, vS;
+        vertexShader: `attribute float aSeed, aSize, aKind, aRot; uniform float uTime, uNight, uPx; varying float vA, vS, vK, vR;
             void main() {
                 float tw = 0.5 + 0.5 * sin(uTime * (1.2 + aSeed * 2.6) + aSeed * 60.0);
-                vA = uNight * (0.4 + 0.6 * tw); vS = aSeed;
-                gl_PointSize = aSize * uPx * (0.7 + 0.5 * tw);
+                vA = uNight * (aKind > 0.5 ? 0.75 + 0.25 * tw : 0.35 + 0.65 * tw); vS = aSeed; vK = aKind; vR = aRot;
+                gl_PointSize = aSize * uPx * (aKind > 0.5 ? 1.0 : 0.75 + 0.4 * tw);
                 gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
             }`,
-        fragmentShader: `uniform sampler2D uMap; uniform float uTime; varying float vA, vS;
+        fragmentShader: `uniform sampler2D uMap; uniform float uTime; varying float vA, vS, vK, vR;
             void main() {
-                float v = floor(mod(uTime * 4.0 + vS * 9.0, 3.0));
-                vec4 t = texture2D(uMap, (gl_PointCoord + vec2(v, 0.0)) / vec2(3.0, 1.0));
+                float v = floor(mod(uTime * 3.0 + vS * 9.0, 4.0));
+                vec2 q = gl_PointCoord - 0.5; float c = cos(vR), s = sin(vR); q = vec2(c * q.x - s * q.y, s * q.x + c * q.y) + 0.5;
+                if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) discard;
+                vec4 t = texture2D(uMap, (q + vec2(v, 1.0 - vK)) / vec2(4.0, 2.0));
                 gl_FragColor = vec4(t.rgb, t.a * vA);
             }`,
     });
@@ -346,7 +376,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     const group = new THREE.Group();
     group.name = 'weather';
     scene.add(group);
-    const clouds = createCloudLayer(THREE); group.add(clouds.mesh); clouds.mesh.visible = false;
+    const clouds = createCloudLayer(THREE, skyDomes);
     const mist = createMist(THREE, WEATHER.mistLevels); group.add(mist.group); mist.group.visible = false;
     const stars = createStars(THREE); group.add(stars.points); stars.points.visible = false;
     const params = new URLSearchParams(location.search);
@@ -596,20 +626,33 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
             const ml = new THREE.DirectionalLight(0xaebcff, 0.6 * open + 0.2);
             ml.position.set(cam.x + m.x * 500, cam.y + m.y * 500, cam.z + m.z * 500); ml.target.position.copy(cam); ml.target.updateMatrixWorld();
             add(ml);
-            const nStars = Math.round(230 * open * night);
-            if (nStars > 4 && !dbg.includes('nostars')) {
-                const st = makeStrokes(THREE, nStars * 4, new THREE.MeshStandardMaterial({ color: 0xfff3cf, emissive: 0xfff3cf, emissiveIntensity: 6, side: THREE.DoubleSide }));
+            const nDots = Math.round(230 * open * night), nShapes = Math.round(14 * open * night);
+            if (nDots > 4 && !dbg.includes('nostars')) {
+                const st = makeStrokes(THREE, nDots * 2 + nShapes * 14 + 8, new THREE.MeshStandardMaterial({ color: 0xfff3cf, emissive: 0xfff3cf, emissiveIntensity: 6, side: THREE.DoubleSide }));
                 st.begin();
                 const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), rt = new THREE.Vector3(), uu = new THREE.Vector3(), c = new THREE.Vector3();
-                for (let i = 0; i < nStars; i++) {
+                for (let i = 0; i < nDots + nShapes; i++) {
+                    const shape = i >= nDots;
                     const az = yaw + (Math.random() - 0.5) * 2.7, y = 0.05 + Math.pow(Math.random(), 0.85) * 0.93, rr = Math.sqrt(1 - y * y);
                     dir.set(Math.sin(az) * rr, y, Math.cos(az) * rr);
                     c.set(cam.x + dir.x * 1900, cam.y + dir.y * 1900, cam.z + dir.z * 1900);
                     rt.crossVectors(up, dir).normalize(); uu.crossVectors(dir, rt).normalize();
-                    const L = 9 + Math.pow(Math.random(), 2) * 22, jit = () => (Math.random() - 0.5) * L * 0.12;
-                    const P = (x, yv) => c.clone().addScaledVector(rt, x + jit()).addScaledVector(uu, yv + jit());
-                    st.add([P(0, -L), P(0, L)], 0.8); st.add([P(-L * 0.8, 0), P(L * 0.8, 0)], 0.8);
-                    st.add([P(-L * 0.4, -L * 0.4), P(L * 0.4, L * 0.4)], 0.6); st.add([P(L * 0.4, -L * 0.4), P(-L * 0.4, L * 0.4)], 0.6);
+                    if (!shape) {                                               // a dot: one short blob of marker
+                        const L = 3 + Math.pow(Math.random(), 2) * 5, t = Math.random() * 3;
+                        st.add([c.clone().addScaledVector(rt, -Math.cos(t) * L).addScaledVector(uu, -Math.sin(t) * L), c.clone().addScaledVector(rt, Math.cos(t) * L).addScaledVector(uu, Math.sin(t) * L)], 2.2);
+                        continue;
+                    }
+                    const L = 34 + Math.random() * 30, rot = (Math.random() - 0.5) * 0.9, pts = [], seq = [0, 2, 4, 1, 3, 0, 2];       // a star: one pentagram drawn in a single wobbly stroke, overshooting its corners
+                    const corner = k => { const ang = rot + k * Math.PI * 2 / 5 + (Math.random() - 0.5) * 0.12, rad = L * (1 + (Math.random() - 0.5) * 0.2); return [Math.sin(ang) * rad, Math.cos(ang) * rad]; };
+                    let prev = null;
+                    for (let k = 0; k < seq.length; k++) {
+                        const p = corner(seq[k]);
+                        if (prev) { pts.push([prev[0] + (p[0] - prev[0]) * 0.5 - (p[1] - prev[1]) * 0.04, prev[1] + (p[1] - prev[1]) * 0.5 + (p[0] - prev[0]) * 0.04]); pts.push([p[0] + (p[0] - prev[0]) * 0.08, p[1] + (p[1] - prev[1]) * 0.08]); }
+                        else pts.push(p);
+                        prev = p;
+                    }
+                    pts.forEach((q, i) => pts[i] = c.clone().addScaledVector(rt, q[0]).addScaledVector(uu, q[1]));
+                    st.add(pts, 3.2);
                 }
                 st.end(); st.geo.computeVertexNormals(); add(st.mesh);
             }
@@ -699,7 +742,6 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         stars.update(night * (1 - Math.min(1, dim * 1.4)), clock);
         mist.update(cur.mist, haze, clock, camera.position);
         rainMat.color.setHex(0x4aa8e6).multiplyScalar(1 - 0.55 * night); snowMat.color.setScalar(1 - 0.5 * night);
-        clouds.mesh.position.copy(camera.position);
         // rain
         const nr = Math.min(MAX_RAIN, Math.round(cur.rainN));
         group.visible = !hiddenForPhoto;
