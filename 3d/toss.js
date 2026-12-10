@@ -17,7 +17,8 @@ export const TOSS = {
     hitCooldown: 0.6,
     fireworkRise: 15,        // an arrow that climbs this far (m) into open sky bursts into fireworks at the top of its flight...
     fireworkRiseOverMuseum: 30,   // ...or this far if it is still above the museum itself
-    fireworkRange: 140,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
+    towerBodyY: 12.6,        // the water tower's tank starts at about this height; hits below it are on the legs
+    fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
 export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null }) {
@@ -188,10 +189,45 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             if (b.age > b.life) { for (const s of [b.main, b.pale]) if (s) { scene.remove(s.mesh); s.dispose(); s.mesh.material.dispose(); } bursts.splice(i, 1); }
         }
     }
-    const _nrm = new THREE.Vector3();
-    function waterSplash(hit, dir) {                                     // hit.normal isn't known to the caller: spill back out the way the arrow came
-        _nrm.copy(dir).multiplyScalar(-1);
-        spray('water', hit.point, _nrm.clone());
+    /* Water gushing out of the tower where an arrow hit: a few wobbly marker lines that arc outwards and fall, flowing for a moment.
+       Each stream is the path of water leaving the hole: from the hole (while it is still flowing) out to the water that left first. */
+    const waters = [];
+    const WATER_FLOW = 1.9, WATER_LIFE = 3.6, WATER_FALL = 2.0;
+    function waterSplash(hit, dir) {
+        const out = V3(-dir.x, 0, -dir.z); if (out.lengthSq() < 1e-6) out.set(1, 0, 0); out.normalize();     // back the way the arrow came
+        const streams = [];
+        for (let i = 0; i < 4; i++) {
+            const ang = (i - 1.5) * 0.35 + (Math.random() - 0.5) * 0.15, sp = 4 + Math.random() * 3;
+            const v = V3(out.x * Math.cos(ang) - out.z * Math.sin(ang), 0, out.x * Math.sin(ang) + out.z * Math.cos(ang)).multiplyScalar(sp);
+            v.y = 0.5 + Math.random() * 2.5;
+            streams.push({ v, seed: Math.random() * 100 });
+        }
+        const main = strokeMesh(4 * 22, sprayMat(LINE_BLUE)), pale = strokeMesh(4 * 22, sprayMat(0xbfe6ff));
+        for (const s of [main, pale]) { s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); }
+        waters.push({ p0: V3(hit.point.x, hit.point.y, hit.point.z), streams, main, pale, age: 0 });
+    }
+    function updateWaters(dt) {
+        for (let i = waters.length - 1; i >= 0; i--) {
+            const w = waters[i]; w.age += dt;
+            const dist = camera.position.distanceTo(w.p0), r = Math.max(0.025, dist * 0.0018);
+            const wob = Math.floor(w.age * 10), aMin = Math.max(0, w.age - WATER_FLOW), aMax = Math.min(w.age, WATER_FALL);
+            w.main.begin(); w.pale.begin();
+            if (aMax > aMin) for (const [k, s] of w.streams.entries()) {
+                const pts = [], pts2 = [];
+                for (let j = 0; j <= 20; j++) {
+                    const a = aMin + (aMax - aMin) * (j / 20);
+                    const q = V3(w.p0.x + s.v.x * a, w.p0.y + s.v.y * a - 4.9 * a * a, w.p0.z + s.v.z * a);
+                    const jx = hash(s.seed + wob * 3.1 + j * 1.7) * 0.18 * a, jy = hash(s.seed + wob * 5.3 + j * 2.9) * 0.18 * a;
+                    pts.push(q.clone().add(V3(jx, jy, -jx)));
+                    pts2.push(q.add(V3(-jy * 1.6, jx * 1.6, jy)));                      // the second line, a little off from the first
+                }
+                w.main.add(pts, r); w.pale.add(pts2, r * 0.55);
+            }
+            w.main.end(); w.pale.end();
+            const o = Math.min(1, (WATER_LIFE - w.age) / 0.5);
+            w.main.mesh.material.opacity = w.pale.mesh.material.opacity = Math.max(0, o);
+            if (w.age > WATER_LIFE) { for (const s of [w.main, w.pale]) { scene.remove(s.mesh); s.dispose(); s.mesh.material.dispose(); } waters.splice(i, 1); }
+        }
     }
 
     /* ------------------------------------------------------------ BONK: a doodle where someone got hit */
@@ -292,6 +328,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
 
     /* ------------------------------------------------------------ somebody (else) was hit */
     let hitCool = 0;
+    const _down = new THREE.Vector3(0, -1, 0);
     const _sv = new THREE.Vector3(), _sd = new THREE.Vector3();      // (their own scratch vectors: this runs in the middle of other maths)
     function distToSegment(p, a, b) {
         _sv.copy(b).sub(a); const l2 = _sv.lengthSq();
@@ -342,7 +379,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         boilClock += dt;
         const tick = Math.floor(boilClock * 6);
         if (tick !== boilTick) { boilTick = tick; for (const m of sketched) redrawArrow(m, tick); }          // every arrow is redrawn with a fresh wobble
-        updateBursts(dt);
+        updateBursts(dt); updateWaters(dt);
         bodyAxis();
         // balls: follow their physics bodies; a ball from someone else that reaches me bonks me
         for (let i = balls.length - 1; i >= 0; i--) {
@@ -377,7 +414,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 }
             }
             if (hit) {
-                if (hit.tag === 'tower') waterSplash(hit, _d);
+                if (hit.tag === 'tower' && hit.point.y > TOSS.towerBodyY) waterSplash(hit, _d);          // water only comes out of the tank, not its legs
                 a.p.set(hit.point.x, hit.point.y, hit.point.z);
                 a.stuck = true; a.age = 0;
                 if (hit.item) {
@@ -389,9 +426,10 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             } else {
                 a.p.addScaledVector(_d, step);
                 orient(a);
-                const rise = a.p.y - a.y0;                              // shot high into open sky? it ends as fireworks
+                const rise = a.p.y - a.y0;                              // shot high into open sky? it ends as fireworks (but not while something solid is close below or ahead, like the tower)
                 const away = !overStructure || !overStructure(a.p.x, a.p.z);
-                if ((a.v.y <= 0 && rise >= (away ? TOSS.fireworkRise : TOSS.fireworkRiseOverMuseum)) || (rise > 8 && a.p.distanceTo(a.from) > TOSS.fireworkRange)) {
+                const wantsBurst = (a.v.y <= 0 && rise >= (away ? TOSS.fireworkRise : TOSS.fireworkRiseOverMuseum)) || (rise > 8 && a.p.distanceTo(a.from) > TOSS.fireworkRange);
+                if (wantsBurst && !phys.castShot(a.p, _down, 16) && !phys.castShot(a.p, _d, 30)) {
                     firework(a.p); disposeArrow(a.mesh); arrows.splice(i, 1); continue;
                 }
                 if (a.age > 12 || a.p.y < -100) { disposeArrow(a.mesh); arrows.splice(i, 1); }       // flew off into the distance

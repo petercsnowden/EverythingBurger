@@ -1174,17 +1174,9 @@ $('quality').addEventListener('click', e => {
     applyQuality(); e.currentTarget.blur();
 });
 
-/* the shutter: a quick white flash over the whole screen */
-function cameraFlash() {
-    const d = document.createElement('div');
-    d.style.cssText = 'position:fixed;inset:0;z-index:90;pointer-events:none;background:#fffdf2;opacity:.95;transition:opacity .5s cubic-bezier(.2,.7,.3,1)';
-    document.body.append(d);
-    requestAnimationFrame(() => requestAnimationFrame(() => { d.style.opacity = '0'; }));
-    setTimeout(() => d.remove(), 700);
-}
 async function takePhoto() {
     if (photo.state !== 'idle' || albumOpen || !photosSupported || $('hud').classList.contains('hidden')) return;
-    cameraFlash(); mp?.sendFlash?.();
+    mp?.sendFlash?.();                       // other players see the alert marks around you; you don't
     photo.state = 'preparing';
     photo.stop = false;
     photo.batch = 1;

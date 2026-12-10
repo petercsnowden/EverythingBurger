@@ -332,28 +332,51 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
 
     /* someone took a photo: a quick white pop of light at their head */
     const flashes = [];
-    let flashTex = null;
+    /* hand-drawn "alert" marks in the same orange marker as the arrows: every mark is drawn twice, a hair apart, and the
+       whole doodle is redrawn with a fresh wobble about eight times a second */
+    const FLASH_STROKES = [                                             // short lines and "<"s in 0..1 sprite space
+        [[0.53, 0.07], [0.50, 0.19]], [[0.27, 0.17], [0.31, 0.29]], [[0.88, 0.22], [0.74, 0.33], [0.87, 0.40]], [[0.22, 0.43], [0.08, 0.53], [0.21, 0.61]],
+        [[0.82, 0.60], [0.93, 0.61]], [[0.16, 0.85], [0.22, 0.76]], [[0.84, 0.72], [0.70, 0.82], [0.83, 0.90]], [[0.60, 0.92], [0.63, 0.98]],
+    ];
+    const fhash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
+    function drawFlash(c, tex, seed) {
+        const S = c.width, g = c.getContext('2d');
+        g.clearRect(0, 0, S, S);
+        g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#ff6031';
+        let k = 0;
+        for (let pass = 0; pass < 2; pass++) {
+            g.lineWidth = S * (pass ? 0.03 : 0.045);
+            for (const pts of FLASH_STROKES) {
+                g.beginPath();
+                pts.forEach(([x, y], i) => {
+                    const j = S * 0.022, px = x * S + fhash(seed + k++ * 1.7) * j * (pass ? 2 : 1), py = y * S + fhash(seed + k++ * 2.3) * j * (pass ? 2 : 1);
+                    if (i) g.lineTo(px, py); else g.moveTo(px, py);
+                });
+                g.stroke();
+            }
+        }
+        tex.needsUpdate = true;
+    }
     function flashAvatar(id) {
         const a = avatars.get(id);
         if (!a) return;
-        if (!flashTex) {
-            const c = document.createElement('canvas'); c.width = c.height = 128;
-            const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-            gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,250,225,.85)'); gr.addColorStop(1, 'rgba(255,240,200,0)');
-            g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
-            flashTex = new THREE.CanvasTexture(c);
-        }
-        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-        s.raycast = () => {}; s.renderOrder = 996; s.scale.setScalar(0.5);
+        const c = document.createElement('canvas'); c.width = c.height = 256;
+        const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+        const seed = Math.random() * 100;
+        drawFlash(c, tex, seed);
+        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
+        s.raycast = () => {}; s.renderOrder = 996; s.scale.setScalar(1.5); s.position.set(0, 0.05, 0);
         a.head.add(s);
-        flashes.push({ s, head: a.head, age: 0 });
+        flashes.push({ s, c, tex, seed, tick: 0, head: a.head, age: 0 });
     }
     function updateFlashes(dt) {
         for (let i = flashes.length - 1; i >= 0; i--) {
             const f = flashes[i]; f.age += dt;
-            const t = f.age / 0.35;
-            f.s.scale.setScalar(0.5 + t * 2.6); f.s.material.opacity = Math.max(0, 1 - t);
-            if (t >= 1) { f.head.remove(f.s); f.s.material.dispose(); flashes.splice(i, 1); }
+            const t = f.age / 0.9, tick = Math.floor(f.age * 8);
+            if (tick !== f.tick) { f.tick = tick; drawFlash(f.c, f.tex, f.seed + tick * 5.31); }
+            f.s.scale.setScalar(1.5 + Math.sin(Math.min(1, t * 2.5) * Math.PI) * 0.18);
+            f.s.material.opacity = Math.max(0, Math.min(1, (1 - t) * 2.2));
+            if (t >= 1) { f.head.remove(f.s); f.tex.dispose(); f.s.material.dispose(); flashes.splice(i, 1); }
         }
     }
 
