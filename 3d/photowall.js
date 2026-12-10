@@ -7,13 +7,13 @@
 /* Where the photos hang. Photos are placed in a grid by firing a ray at the wall and hanging each one where the ray
    lands (so a curved wall is no problem). Change these numbers to move or resize the wall. */
 export const WALL = {
-    centre: [-35, 8.3],      // x and height (y) of the middle of the grid
+    centre: [-35, 7.9],      // x and height (y) of the middle of the grid
     fromZ: -5,               // the rays start here and travel along `dir` until they hit the wall
     dir: [0, 0, -1],
     cols: 6, rows: 2,        // 12 places; the 13th photo replaces the oldest (the server decides, see LIMITS.maxPhotos there)
     spacingX: 1.2, spacingY: 1.55,
     maxW: 1.1, maxH: 1.45,   // the biggest a polaroid may be (metres)
-    lift: 0.025,             // how far off the wall it hangs
+    lift: 0.03,             // how far off the wall it hangs
     reach: 9,                // how close you must be to click one (metres)
 };
 
@@ -43,7 +43,17 @@ export function createPhotoWall({ THREE, scene, camera, renderer, root, mp, onZo
             if (!hit) { slots.push(null); continue; }
             n.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
             if (n.dot(dir) > 0) n.negate();                                 // face the room, not the rock
-            slots.push({ pos: hit.point.clone().addScaledVector(n, WALL.lift), normal: n.clone() });
+            // the wall curves, so check where it is under the corners of the biggest picture and stand the frame off far enough to clear all of them
+            const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), n).normalize(), up = new THREE.Vector3().crossVectors(n, right);
+            let out = 0;
+            for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
+                const o2 = origin.clone().addScaledVector(right, sx * WALL.maxW / 2).addScaledVector(up, sy * WALL.maxH / 2);
+                o2.z = WALL.fromZ;
+                ray.set(o2, dir); ray.far = 60;
+                const h2 = ray.intersectObjects(targets, false)[0];
+                if (h2) out = Math.max(out, h2.point.clone().sub(hit.point).dot(n));
+            }
+            slots.push({ pos: hit.point.clone().addScaledVector(n, out + WALL.lift), normal: n.clone() });
         }
         for (const [mm, side] of mats) mm.side = side;
     }

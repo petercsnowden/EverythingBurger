@@ -14,43 +14,99 @@ export const TOSS = {
     arrowStick: 20,          // an arrow stays stuck in a wall this many seconds
     hitRadius: 0.38,         // how close to your body something has to pass to count as a hit (m)
     knock: 2.8,              // how hard a hit pushes you (m/s, it fades quickly: this is "a little")
-    hitCooldown: 0.6,        // seconds before you can be hit again
+    hitCooldown: 0.6,
+    fireworkRise: 15,        // an arrow that climbs this far (m) into open sky bursts into fireworks at the top of its flight...
+    fireworkRiseOverMuseum: 30,   // ...or this far if it is still above the museum itself
+    fireworkRange: 140,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6 }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null }) {
     const BALL_R = 0.09;
     const ORANGE = 0xff6031, INK = 0x1c1814, CREAM = 0xffe49f, BLUE = 0x95d4f0;
 
     /* ------------------------------------------------------------ what they look like */
     const ballGeo = new THREE.SphereGeometry(BALL_R, 20, 14);
-    const ballMat = new THREE.MeshStandardMaterial({ color: ORANGE, roughness: 0.6 });
-    const stripeMat = new THREE.MeshStandardMaterial({ color: INK, roughness: 0.8 });
+    const bandGeo = new THREE.TorusGeometry(BALL_R * 1.001, 0.009, 6, 28);
+    const PALETTE = [0xff6031, 0x95d4f0, 0xffd23f, 0x7bd88f, 0xf28ab2, 0xa78bfa, 0xff9f1c, 0x4ecdc4];    // a ball is one of these, with a stripe in another
+    const matCache = new Map();
+    const matFor = c => { if (!matCache.has(c)) matCache.set(c, new THREE.MeshStandardMaterial({ color: c, roughness: 0.55 })); return matCache.get(c); };
     function makeBall() {
+        const i = Math.floor(Math.random() * PALETTE.length);
+        const j = (i + 1 + Math.floor(Math.random() * (PALETTE.length - 1))) % PALETTE.length;
         const g = new THREE.Group();
-        g.add(new THREE.Mesh(ballGeo, ballMat));
-        const band = new THREE.Mesh(new THREE.TorusGeometry(BALL_R * 1.001, 0.008, 6, 28), stripeMat);
-        g.add(band);
+        g.add(new THREE.Mesh(ballGeo, matFor(PALETTE[i])));
+        g.add(new THREE.Mesh(bandGeo, matFor(PALETTE[j])));                // the stripe round the middle: it shows the ball spinning
         return g;
     }
-    const shaftMat = new THREE.MeshStandardMaterial({ color: 0xc58b4c, roughness: 0.8 });
-    const tipMat = new THREE.MeshStandardMaterial({ color: INK, roughness: 0.5 });
-    const fletchMat = new THREE.MeshStandardMaterial({ color: BLUE, roughness: 0.9, side: THREE.DoubleSide });
-    const ARROW_LEN = 0.78;
-    function makeArrow() {                               // lies along +Z with the point forward
-        const g = new THREE.Group();
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, ARROW_LEN, 6), shaftMat);
-        shaft.rotation.x = Math.PI / 2; g.add(shaft);
-        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.07, 8), tipMat);
-        tip.rotation.x = Math.PI / 2; tip.position.z = ARROW_LEN / 2 + 0.03; g.add(tip);
-        for (let i = 0; i < 3; i++) {                                    // three little feathers at the back
-            const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.04), fletchMat);
-            fin.rotation.y = Math.PI / 2; fin.position.set(0, 0.022, -ARROW_LEN / 2 + 0.06);
-            const pivot = new THREE.Group(); pivot.rotation.z = (i * Math.PI * 2) / 3;
-            pivot.add(fin); g.add(pivot);
+    /* Everything that flies is drawn as marker strokes in one flat colour, redrawn with a fresh wobble several times a second:
+       the same hand-drawn look as the focus line. A stroke mesh holds many strokes; each stroke segment is two crossed quads. */
+    const ARROW_LEN = 0.78, LINE_ORANGE = 0xff6031, LINE_BLUE = 0x4aa8e6;
+    const lineMat = new THREE.MeshBasicMaterial({ color: LINE_ORANGE, side: THREE.DoubleSide, toneMapped: false });
+    const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(), _e = new THREE.Vector3();
+    function strokeMesh(maxSegs, material) {
+        const geo = new THREE.BufferGeometry();
+        const pos = new THREE.BufferAttribute(new Float32Array(maxSegs * 8 * 3), 3);
+        pos.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('position', pos);
+        const ix = new Uint16Array(maxSegs * 12);
+        for (let i = 0; i < maxSegs * 2; i++) { const o = i * 4; ix.set([o, o + 1, o + 2, o, o + 2, o + 3], i * 6); }
+        geo.setIndex(new THREE.BufferAttribute(ix, 1));
+        const mesh = new THREE.Mesh(geo, material);
+        mesh.frustumCulled = false;
+        let seg = 0;
+        const sm = {
+            mesh,
+            begin() { seg = 0; },
+            add(pts, r) {                                                // one stroke through a list of points
+                for (let i = 0; i < pts.length - 1 && seg < maxSegs; i++, seg++) {
+                    _a.copy(pts[i]); _b.copy(pts[i + 1]); _e.subVectors(_b, _a);
+                    if (_e.lengthSq() < 1e-12) _e.set(0, 0, 1); else _e.normalize();
+                    _u.crossVectors(_e, Math.abs(_e.y) > 0.9 ? _w.set(1, 0, 0) : _w.set(0, 1, 0)).normalize(); _w.crossVectors(_e, _u).normalize();
+                    for (let q = 0; q < 2; q++) {
+                        const p = q ? _w : _u, o = (seg * 2 + q) * 4;
+                        pos.setXYZ(o, _a.x + p.x * r, _a.y + p.y * r, _a.z + p.z * r);
+                        pos.setXYZ(o + 1, _a.x - p.x * r, _a.y - p.y * r, _a.z - p.z * r);
+                        pos.setXYZ(o + 2, _b.x - p.x * r, _b.y - p.y * r, _b.z - p.z * r);
+                        pos.setXYZ(o + 3, _b.x + p.x * r, _b.y + p.y * r, _b.z + p.z * r);
+                    }
+                }
+            },
+            end() { geo.setDrawRange(0, seg * 12); pos.needsUpdate = true; },
+            dispose() { geo.dispose(); },
+        };
+        return sm;
+    }
+    function hash(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) - 0.5; }
+    const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+
+    function redrawArrow(mesh, tick) {                                   // tick changes ~6 times a second
+        const sm = mesh.userData.sm, seed = mesh.userData.seed + tick * 7.13;
+        let k = 0;
+        const J = amt => hash(seed + (k++) * 1.91) * amt;
+        sm.begin();
+        const H = ARROW_LEN / 2;
+        for (let pass = 0; pass < 2; pass++) {                           // the shaft is drawn twice, a hair apart, like going over a line again
+            const pts = [];
+            for (let i = 0; i <= 5; i++) pts.push(V3(J(0.012), J(0.012), -H + (ARROW_LEN * i) / 5 + J(0.01)));
+            sm.add(pts, pass ? 0.0045 : 0.0065);
         }
-        g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+        const tip = V3(J(0.006), J(0.006), H + 0.05);
+        for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) sm.add([tip, V3(x * 0.035 + J(0.01), y * 0.035 + J(0.01), H - 0.035 + J(0.012))], 0.0065);   // the arrowhead
+        for (const z0 of [-H + 0.04, -H + 0.12]) for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) sm.add([V3(J(0.004), J(0.004), z0), V3(x * 0.03 + J(0.01), y * 0.03 + J(0.01), z0 - 0.06 + J(0.01))], 0.005);   // the feathers
+        sm.end();
+    }
+    const sketched = new Set();
+    let arrowSeed = 1;
+    function makeArrow() {                               // lies along +Z with the point forward
+        const sm = strokeMesh(24, lineMat);
+        sm.mesh.userData.seed = arrowSeed++ * 5.77; sm.mesh.userData.sm = sm;
+        redrawArrow(sm.mesh, 0);
+        const g = new THREE.Group(); g.add(sm.mesh); g.userData.sketch = sm.mesh;
+        sketched.add(sm.mesh);
         return g;
     }
+    function disposeArrow(g) { scene.remove(g); const m = g.userData.sketch; if (m) { sketched.delete(m); m.userData.sm.dispose(); } }
+    let boilClock = 0, boilTick = 0;
 
     /* ------------------------------------------------------------ everything in flight */
     const balls = [];                                    // { mesh, body, born, mine }
@@ -72,14 +128,70 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     function spawnArrow(pos, vel, mine) {
         const mesh = makeArrow();
         mesh.position.copy(pos); scene.add(mesh);
-        arrows.push({ mesh, p: pos.clone(), v: vel.clone(), stuck: false, age: 0, mine });
+        arrows.push({ mesh, p: pos.clone(), v: vel.clone(), stuck: false, age: 0, mine, y0: pos.y, from: pos.clone() });
         orient(arrows[arrows.length - 1]);
-        while (arrows.length > 24) { scene.remove(arrows[0].mesh); arrows.shift(); }
+        while (arrows.length > 24) { disposeArrow(arrows[0].mesh); arrows.shift(); }
     }
     function orient(a) {
         _d.copy(a.v).normalize();
         a.mesh.quaternion.setFromUnitVectors(_z, _d);
         a.mesh.position.copy(a.p).addScaledVector(_d, -ARROW_LEN * 0.2);     // (the point leads; the middle follows)
+    }
+
+
+    /* ------------------------------------------------------------ fireworks and splashes, drawn as the same wobbly marker strokes */
+    const bursts = [];
+    const sprayMat = c => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false, fog: false });
+    const FW_N = 56, FW_LIFE = 2.1;
+    /* kind 'fw': orange (with a few pale strokes) sparks flying out in every direction, slowing and falling.
+       kind 'water': blue drops spilling out of a hit, in a fan around the surface, falling hard. */
+    function spray(kind, p, normal) {
+        const water = kind === 'water', n = water ? 40 : FW_N;
+        const parts = [];
+        for (let i = 0; i < n; i++) {
+            let v;
+            if (water) {                                              // a fan around the surface normal, with a downward spill
+                const d = normal ? normal.clone() : V3(0, 1, 0);
+                v = d.multiplyScalar(2 + Math.random() * 5).add(V3((Math.random() - 0.5) * 6, Math.random() * 2.5, (Math.random() - 0.5) * 6));
+            } else {
+                const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), sp = 14 + Math.random() * 11;
+                v = V3(r * Math.cos(th) * sp, u * sp, r * Math.sin(th) * sp);
+            }
+            parts.push({ v, q: V3(p.x, p.y, p.z), pale: !water && i % 4 === 0 });
+        }
+        const main = strokeMesh(n * 2, sprayMat(water ? LINE_BLUE : LINE_ORANGE));
+        const pale = water ? null : strokeMesh(n * 2, sprayMat(0xffe49f));
+        for (const s of [main, pale]) if (s) { s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); }
+        bursts.push({ water, parts, main, pale, age: 0, life: water ? 1.5 : FW_LIFE, centre: V3(p.x, p.y, p.z), seed: Math.random() * 100 });
+    }
+    function firework(p) { spray('fw', p); }
+    function updateBursts(dt) {
+        for (let i = bursts.length - 1; i >= 0; i--) {
+            const b = bursts[i]; b.age += dt;
+            const dist = camera.position.distanceTo(b.centre);
+            const r = Math.max(b.water ? 0.008 : 0.04, dist * (b.water ? 0.0009 : 0.0045));          // thick enough to read from far away
+            const wob = Math.floor(b.age * 12), fade = Math.max(0, 1 - b.age / b.life);
+            b.main.begin(); b.pale?.begin();
+            b.parts.forEach((s, k) => {
+                const v = s.v;
+                if (b.water) v.y -= 11 * dt; else { v.multiplyScalar(Math.pow(0.35, dt)); v.y -= 5 * dt; }
+                s.q.addScaledVector(v, dt);
+                const tail = s.q.clone().addScaledVector(v, b.water ? -0.2 : -0.2);
+                const mid = s.q.clone().lerp(tail, 0.5);
+                const j = hash(b.seed + wob * 3.1 + k * 7.7) * (b.water ? 0.3 : 0.9);
+                mid.x += j; mid.z -= j;                              // a hand-drawn kink in every stroke
+                (s.pale ? b.pale : b.main).add([s.q, mid, tail], r);
+            });
+            b.main.end(); b.pale?.end();
+            const o = Math.min(1, fade * 1.6);
+            b.main.mesh.material.opacity = o; if (b.pale) b.pale.mesh.material.opacity = o;
+            if (b.age > b.life) { for (const s of [b.main, b.pale]) if (s) { scene.remove(s.mesh); s.dispose(); s.mesh.material.dispose(); } bursts.splice(i, 1); }
+        }
+    }
+    const _nrm = new THREE.Vector3();
+    function waterSplash(hit, dir) {                                     // hit.normal isn't known to the caller: spill back out the way the arrow came
+        _nrm.copy(dir).multiplyScalar(-1);
+        spray('water', hit.point, _nrm.clone());
     }
 
     /* ------------------------------------------------------------ BONK: a doodle where someone got hit */
@@ -121,21 +233,33 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     const bow = new THREE.Group();
     bow.visible = false;
     {
-        const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.7 });
-        const limb = new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0.36, 0), new THREE.Vector3(0, 0, -0.26), new THREE.Vector3(0, -0.36, 0)), 24, 0.013, 6), wood);
-        bow.add(limb);
-        bow.userData.stringGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.36, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.36, 0)]);
-        bow.userData.string = new THREE.Line(bow.userData.stringGeo, new THREE.LineBasicMaterial({ color: 0xfff3cf }));
-        bow.add(bow.userData.string);
+        const bowSm = strokeMesh(40, lineMat);                       // the bow itself: two wobbly strokes for the limb, one for the string
+        bowSm.mesh.userData.seed = 91.3;
+        bow.userData.sm = bowSm; bow.add(bowSm.mesh);
         const drawnArrow = makeArrow();
         drawnArrow.rotation.y = Math.PI;                              // (the point faces forward, which is -Z for a camera)
         drawnArrow.position.z = 0.04 - ARROW_LEN / 2;
         bow.userData.arrow = drawnArrow;
         bow.add(drawnArrow);
-        bow.position.set(0.2, -0.18, -0.55);
+        bow.position.set(0.24, -0.17, -0.5); bow.scale.setScalar(0.6);
         if (!camera.parent) scene.add(camera);
         camera.add(bow);
     }
+    let bowPull = 0.04;
+    function redrawBow(tick) {
+        const sm = bow.userData.sm, seed = sm.mesh.userData.seed + tick * 3.7;
+        let k = 0;
+        const J = amt => hash(seed + (k++) * 1.37) * amt;
+        sm.begin();
+        const curve = new THREE.QuadraticBezierCurve3(V3(0, 0.36, 0), V3(0, 0, -0.26), V3(0, -0.36, 0));
+        for (let pass = 0; pass < 2; pass++) {
+            const pts = curve.getPoints(10).map(p => p.add(V3(J(0.012), J(0.012), J(0.012))));
+            sm.add(pts, pass ? 0.008 : 0.012);
+        }
+        sm.add([V3(J(0.004), 0.36, 0), V3(J(0.006), J(0.004), bowPull), V3(J(0.004), -0.36, 0)], 0.006);
+        sm.end();
+    }
+    redrawBow(0);
     const meter = document.createElement('div');
     meter.id = 'draw-meter'; meter.className = 'hidden'; meter.innerHTML = '<i></i>';
     const style = document.createElement('style');
@@ -168,10 +292,11 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
 
     /* ------------------------------------------------------------ somebody (else) was hit */
     let hitCool = 0;
+    const _sv = new THREE.Vector3(), _sd = new THREE.Vector3();      // (their own scratch vectors: this runs in the middle of other maths)
     function distToSegment(p, a, b) {
-        _v.copy(b).sub(a); const l2 = _v.lengthSq();
-        const t = l2 > 0 ? THREE.MathUtils.clamp(_d.copy(p).sub(a).dot(_v) / l2, 0, 1) : 0;
-        return _d.copy(a).addScaledVector(_v, t).distanceTo(p);
+        _sv.copy(b).sub(a); const l2 = _sv.lengthSq();
+        const t = l2 > 0 ? THREE.MathUtils.clamp(_sd.copy(p).sub(a).dot(_sv) / l2, 0, 1) : 0;
+        return _sd.copy(a).addScaledVector(_sv, t).distanceTo(p);
     }
     const _top = new THREE.Vector3(), _bot = new THREE.Vector3(), _pt = new THREE.Vector3();
     function hitMe(kind, at, vx, vz) {
@@ -209,16 +334,20 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 const f = Math.min(1, drawT / TOSS.drawTime);
                 meter.firstChild.style.width = `${Math.round(f * 100)}%`;
                 const pull = 0.04 + f * 0.3;
-                const pos = bow.userData.stringGeo.attributes.position;
-                pos.setZ(1, pull); pos.needsUpdate = true;
+                bowPull = pull; redrawBow(boilTick);
                 bow.userData.arrow.position.z = pull - ARROW_LEN / 2;
             }
         }
 
+        boilClock += dt;
+        const tick = Math.floor(boilClock * 6);
+        if (tick !== boilTick) { boilTick = tick; for (const m of sketched) redrawArrow(m, tick); }          // every arrow is redrawn with a fresh wobble
+        updateBursts(dt);
         bodyAxis();
         // balls: follow their physics bodies; a ball from someone else that reaches me bonks me
         for (let i = balls.length - 1; i >= 0; i--) {
             const b = balls[i];
+            phys.guardBall?.(b.body, BALL_R);
             const t = b.body.translation(), r = b.body.rotation();
             b.mesh.position.set(t.x, t.y, t.z); b.mesh.quaternion.set(r.x, r.y, r.z, r.w);
             if (performance.now() - b.born > TOSS.ballLife * 1000 || t.y < -200) { removeBall(i); continue; }
@@ -234,7 +363,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         for (let i = arrows.length - 1; i >= 0; i--) {
             const a = arrows[i];
             a.age += dt;
-            if (a.stuck) { if (a.age > a.expires) { scene.remove(a.mesh); arrows.splice(i, 1); } continue; }
+            if (a.stuck) { if (a.age > a.expires) { disposeArrow(a.mesh); arrows.splice(i, 1); } continue; }
             a.v.y -= TOSS.arrowGravity * dt;
             const step = a.v.length() * dt;
             _d.copy(a.v).normalize();
@@ -243,11 +372,12 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 _pt.copy(a.p).addScaledVector(_d, Math.min(step, hit ? hit.dist : step));
                 if (distToSegment(_pt, _top, _bot) < TOSS.hitRadius) {
                     hitMe('arrow', [_pt.x, _pt.y, _pt.z], a.v.x, a.v.z);
-                    scene.remove(a.mesh); arrows.splice(i, 1);
+                    disposeArrow(a.mesh); arrows.splice(i, 1);
                     continue;
                 }
             }
             if (hit) {
+                if (hit.tag === 'tower') waterSplash(hit, _d);
                 a.p.set(hit.point.x, hit.point.y, hit.point.z);
                 a.stuck = true; a.age = 0;
                 if (hit.item) {
@@ -259,6 +389,12 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             } else {
                 a.p.addScaledVector(_d, step);
                 orient(a);
+                const rise = a.p.y - a.y0;                              // shot high into open sky? it ends as fireworks
+                const away = !overStructure || !overStructure(a.p.x, a.p.z);
+                if ((a.v.y <= 0 && rise >= (away ? TOSS.fireworkRise : TOSS.fireworkRiseOverMuseum)) || (rise > 8 && a.p.distanceTo(a.from) > TOSS.fireworkRange)) {
+                    firework(a.p); disposeArrow(a.mesh); arrows.splice(i, 1); continue;
+                }
+                if (a.age > 12 || a.p.y < -100) { disposeArrow(a.mesh); arrows.splice(i, 1); }       // flew off into the distance
             }
         }
         for (let i = splats.length - 1; i >= 0; i--) {
@@ -269,5 +405,5 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         }
     }
 
-    return { update, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
+    return { update, spawnArrow, spawnBall, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
 }

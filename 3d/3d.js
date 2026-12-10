@@ -431,6 +431,10 @@ function setupMuseum(root) {
     const boundary = root.getObjectByName(M.boundary) || null;
     if (boundary) boundary.visible = false;                // invisible, but physics still uses it as the wall
     else console.warn(`"${M.boundary}" not found: nothing will keep you inside the structure`);
+    // The stair mesh only has its outer faces, so the steps vanish when seen from above: draw both sides.
+    // ...and they're plain white (the original material rendered dark grey).
+    const stairMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
+    root.traverse(o => { if (o.isMesh && o.name === 'Plane013') o.material = stairMat; });
 
     // The model's point lights come in candela from Blender, thousands of times too strong here.
     root.traverse(o => { if (o.isLight) { o.intensity /= M.lightDivisor; o.castShadow = false; } });
@@ -763,6 +767,7 @@ async function onLoaded(gltf) {
         placeStart();
         physicsArgs = {
             THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, statics: museum.statics, boundary: museum.boundary,
+            scenery: [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
             room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - MUSEUM.fallLimit,
             playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
         };
@@ -800,7 +805,7 @@ async function onLoaded(gltf) {
         // tossables (Q = ball, hold left click = bow)
         try {
             const { createToss } = await import('./toss.js');
-            toss = createToss({ THREE, scene, camera, player, phys, mp, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET });
+            toss = createToss({ THREE, scene, camera, player, phys, mp, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
         // the photo wall (museum only, and only with multiplayer, since the pictures live on the server)
         if (IS_MUSEUM && mp) {
@@ -1105,6 +1110,8 @@ function buildObstacles(root, exclude = new Set()) {
     const rb = new THREE.Box3();
     for (const n of ['Roomwalls', 'Roomwalls001']) { const o = root.getObjectByName(n); if (o) rb.expandByObject(o); }
     if (rb.isEmpty()) rb.copy(bounds);
+    const floorMesh = root.getObjectByName('Roomwalls001');                    // the floor ends exactly at the visible wall faces; the wall meshes' own box is ~11 cm thicker
+    if (floorMesh) { const fb = new THREE.Box3().setFromObject(floorMesh); if (!fb.isEmpty()) { rb.min.x = Math.max(rb.min.x, fb.min.x); rb.max.x = Math.min(rb.max.x, fb.max.x); rb.min.z = Math.max(rb.min.z, fb.min.z); rb.max.z = Math.min(rb.max.z, fb.max.z); } }
     roomBox = { minX: rb.min.x, maxX: rb.max.x, minZ: rb.min.z, maxZ: rb.max.z };
     for (const child of root.children) {
         if (exclude.has(child)) continue;
@@ -1167,8 +1174,17 @@ $('quality').addEventListener('click', e => {
     applyQuality(); e.currentTarget.blur();
 });
 
+/* the shutter: a quick white flash over the whole screen */
+function cameraFlash() {
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;inset:0;z-index:90;pointer-events:none;background:#fffdf2;opacity:.95;transition:opacity .5s cubic-bezier(.2,.7,.3,1)';
+    document.body.append(d);
+    requestAnimationFrame(() => requestAnimationFrame(() => { d.style.opacity = '0'; }));
+    setTimeout(() => d.remove(), 700);
+}
 async function takePhoto() {
     if (photo.state !== 'idle' || albumOpen || !photosSupported || $('hud').classList.contains('hidden')) return;
+    cameraFlash(); mp?.sendFlash?.();
     photo.state = 'preparing';
     photo.stop = false;
     photo.batch = 1;

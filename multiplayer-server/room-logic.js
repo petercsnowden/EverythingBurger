@@ -97,6 +97,7 @@ export class RoomLogic {
             case 'photo': return this.#photo(conn, me, m);
             case 'toss': return this.#toss(conn, m);
             case 'hit': return this.#hit(conn, m);
+            case 'flash': return this.#broadcast({ t: 'flash', id: conn.id }, conn.id);      // "I took a photo": everyone else sees a flash
             case 'claim': return this.#claim(conn, m);
             case 'objs': return this.#objs(conn, m);
             case 'rest': return this.#rest(conn, m);

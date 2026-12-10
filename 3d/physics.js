@@ -12,13 +12,14 @@ const G_CHAIR  = 0x0002FFF7;   // chairs: collide with everything except the vis
 const G_PLAYER_ONLY = 0x00080001;   // invisible blockers that stop the visitor walking into furniture (nothing else sees them)
 const G_RAY    = 0x0010FFF7;   // pick rays ignore those blockers
 const G_BARRIER = 0x0020FFFF;  // the museum's invisible wall: solid to everything that moves, but invisible to focus rays
-const G_BALL_MINE   = 0x0040FFE6;   // a ball I threw: bounces off the walls, and knocks my objects about (but not me, and rays pass through it)
-const G_BALL_THEIRS = 0x0040FFE0;   // someone else's ball (a picture of it): bounces off the walls only; their own computer does the knocking
-const G_SHOT        = 0x0040FFE6;   // what a flying arrow can hit
+const G_BALL_MINE   = 0x0040FFC6;   // a ball I threw (passes through the museum's invisible wall): bounces off the walls, and knocks my objects about (but not me, and rays pass through it)
+const G_BALL_THEIRS = 0x0040FFC0;   // someone else's ball (a picture of it): bounces off the walls only; their own computer does the knocking
+const G_SHOT        = 0x0040FFC6;   // what a flying arrow can hit
+const G_SCENERY = 0x01000040;  // distant scenery (the mountain, the water tower): only balls and arrows can touch it; the visitor and the furniture ignore it
 const G_FOCUS  = 0x0010FFD7;   // autofocus rays: they ignore the player-only blockers and the invisible wall
 
 export async function createPhysics({
-    THREE, chairNodes = [], propNodes = [], blockNodes = [], statics = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
+    THREE, chairNodes = [], propNodes = [], blockNodes = [], statics = [], scenery = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
     floorTop = 0, ceilingY, playerStart,
     vertical = false,            // true: the visitor has gravity and can climb stairs (the museum); false: flat floor (the bedroom)
     respawnBelow = -Infinity,    // fell below this height (feet): put the visitor back at the start
@@ -59,7 +60,8 @@ export async function createPhysics({
     const MAX_TRIMESH_TRIS = 30000;     // anything denser (the mannequin head) just gets a box
     const _v = new THREE.Vector3();
     let staticTris = 0;
-    function addStaticNode(node, force = false, groups) {      // force: no triangle limit, and hidden meshes count (the invisible barrier)
+    const tagByHandle = new Map();
+    function addStaticNode(node, force = false, groups, tag) {      // force: no triangle limit, and hidden meshes count (the invisible barrier)
         node.updateWorldMatrix(true, true);
         const verts = [], idx = [];
         let base = 0;
@@ -96,11 +98,13 @@ export async function createPhysics({
             const flags = RAPIER.TriMeshFlags ? RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES : undefined;
             const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(idx), flags).setFriction(0.8);
             if (groups !== undefined) desc.setCollisionGroups(groups);
-            world.createCollider(desc);
+            const col = world.createCollider(desc);
+            if (tag) tagByHandle.set(col.handle, tag);
         }
     }
     const tStatic = performance.now();
     for (const node of statics) addStaticNode(node);
+    for (const s of scenery) if (s.node) addStaticNode(s.node, true, G_SCENERY, s.tag);
     let escapeBox = null;      // a block outside this (or far below) has got out of the structure
     if (boundary) {
         addStaticNode(boundary, true, G_BARRIER); console.log('physics: invisible barrier added');
@@ -337,7 +341,7 @@ export async function createPhysics({
         if (small) desc.setFriction(0.45).setRestitution(0.18).setCollisionGroups(G_SMALL);
         else desc.setFriction(0.7).setRestitution(0.05).setCollisionGroups(G_CHAIR);
 
-        const bd = RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setCanSleep(true);
+        const bd = RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setCanSleep(true).setCcdEnabled(true);   // (continuous: thin glasses can't slip through a wall)
         if (small) bd.setLinearDamping(0.15).setAngularDamping(0.5).setSleeping(true).setCcdEnabled(true);          // starts asleep so a tidy shelf stays tidy
         else bd.setLinearDamping(0.6).setAngularDamping(2.5).enabledRotations(false, true, false);   // chairs stay upright
         const body = world.createRigidBody(bd);
@@ -466,6 +470,28 @@ export async function createPhysics({
         );
         return body;
     }
+    /* Rapier's own contacts miss some thin parts of the museum (stair treads, rails) for small fast balls, so each frame
+       the ball's path is also checked with a ray, and the ball bounces off whatever fixed surface the ray finds. */
+    const ballPrev = new Map();
+    function guardBall(body, radius = 0.09, restitution = 0.5) {
+        const t = body.translation(), p = ballPrev.get(body.handle);
+        ballPrev.set(body.handle, { x: t.x, y: t.y, z: t.z });
+        if (!p) return;
+        const dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z, L = Math.hypot(dx, dy, dz);
+        if (L < 1e-5 || L > 5) return;
+        const dir = { x: dx / L, y: dy / L, z: dz / L };
+        const hit = world.castRayAndGetNormal(new RAPIER.Ray(p, dir), L + radius, true, undefined, G_SHOT, undefined, body);
+        if (!hit || hit.collider.parent()) return;                       // only fixed scenery; movable things handle themselves
+        const n = hit.normal, toi = hit.timeOfImpact ?? hit.toi ?? 0;
+        const v = body.linvel(), vn = v.x * n.x + v.y * n.y + v.z * n.z;
+        if (vn >= 0) return;                                              // already moving away: Rapier handled it
+        if (n.x * dir.x + n.y * dir.y + n.z * dir.z > 0) { n.x = -n.x; n.y = -n.y; n.z = -n.z; }   // face the side the ball came from
+        const e = -vn > 1.2 ? restitution : 0;                            // slow touches settle instead of jittering
+        const k = (1 + e) * vn;
+        const px = p.x + dir.x * Math.max(0, toi - radius) , py = p.y + dir.y * Math.max(0, toi - radius), pz = p.z + dir.z * Math.max(0, toi - radius);
+        body.setTranslation({ x: px + n.x * 0.005, y: py + n.y * 0.005, z: pz + n.z * 0.005 }, true);
+        body.setLinvel({ x: (v.x - k * n.x) * 0.92, y: v.y - k * n.y, z: (v.z - k * n.z) * 0.92 }, true);
+    }
     function removeBody(body) { try { world.removeRigidBody(body); } catch { /* already gone */ } }
     /* Sweep a short line (one frame of an arrow's flight). Returns { dist, point, item } or null. */
     function castShot(from, dir, maxDist) {
@@ -473,7 +499,7 @@ export async function createPhysics({
         if (!hit) return null;
         const dist = hit.timeOfImpact ?? hit.toi ?? 0;
         const body = hit.collider.parent();
-        return { dist, point: { x: from.x + dir.x * dist, y: from.y + dir.y * dist, z: from.z + dir.z * dist }, item: (body && itemByHandle.get(body.handle)) || null };
+        return { dist, point: { x: from.x + dir.x * dist, y: from.y + dir.y * dist, z: from.z + dir.z * dist }, item: (body && itemByHandle.get(body.handle)) || null, tag: tagByHandle.get(hit.collider.handle) || null };
     }
     function pushItem(item, dir, impulse, point) {
         hooks.onTouch?.(item);
@@ -520,7 +546,7 @@ export async function createPhysics({
 
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, chairsMoving, focusDistance, vertical, hooks, syncMeshes, addBall, removeBody, castShot, pushItem,
+        pickChair, grab, release, shove, chairsMoving, focusDistance, vertical, hooks, syncMeshes, addBall, guardBall, removeBody, castShot, pushItem,
         get grabbed() { return grabbed; },
     };
 }

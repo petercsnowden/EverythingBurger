@@ -309,6 +309,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'wallno': wallHandler?.no(m.why); break;
             case 'toss': tossHandler?.remote(m); break;
             case 'hit': tossHandler?.hit(m); break;
+            case 'flash': flashAvatar(m.id); break;
             case 'full': pill.textContent = 'This room is full'; pill.className = 'off'; started = false; break;
             case 'join': addAvatar(m.id, m.name); break;
             case 'leave': removeAvatar(m.id); break;
@@ -329,7 +330,35 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const angleLerp = (a, b, k) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * k; };
     const euler = new THREE.Euler();
 
+    /* someone took a photo: a quick white pop of light at their head */
+    const flashes = [];
+    let flashTex = null;
+    function flashAvatar(id) {
+        const a = avatars.get(id);
+        if (!a) return;
+        if (!flashTex) {
+            const c = document.createElement('canvas'); c.width = c.height = 128;
+            const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+            gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,250,225,.85)'); gr.addColorStop(1, 'rgba(255,240,200,0)');
+            g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+            flashTex = new THREE.CanvasTexture(c);
+        }
+        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+        s.raycast = () => {}; s.renderOrder = 996; s.scale.setScalar(0.5);
+        a.head.add(s);
+        flashes.push({ s, head: a.head, age: 0 });
+    }
+    function updateFlashes(dt) {
+        for (let i = flashes.length - 1; i >= 0; i--) {
+            const f = flashes[i]; f.age += dt;
+            const t = f.age / 0.35;
+            f.s.scale.setScalar(0.5 + t * 2.6); f.s.material.opacity = Math.max(0, 1 - t);
+            if (t >= 1) { f.head.remove(f.s); f.s.material.dispose(); flashes.splice(i, 1); }
+        }
+    }
+
     function update(dt) {
+        updateFlashes(dt);
         // other players glide to where they last said they were
         const k = 1 - Math.exp(-14 * dt);
         for (const a of avatars.values()) {
@@ -422,6 +451,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         // tossables: everyone sees what you throw; the one who gets hit says so
         setTossHandler(h) { tossHandler = h; },
         sendToss(k, p, v) { send({ t: 'toss', k, p: p.map(x => round(x)), v: v.map(x => round(x)) }); },
+        sendFlash() { send({ t: 'flash' }); },
         sendHit(k, p) { send({ t: 'hit', k, p: p.map(x => round(x)) }); },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };
