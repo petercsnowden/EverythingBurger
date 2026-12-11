@@ -52,7 +52,9 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         geo.setAttribute('position', pos);
         const nrm = new Float32Array(maxSegs * 8 * 3); for (let i = 1; i < nrm.length; i += 3) nrm[i] = 1;      // (lit materials and the ray tracer want normals and uvs: these strokes are flat, so they just point up)
         geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-        geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(maxSegs * 8 * 2), 2));
+        const uv = new Float32Array(maxSegs * 8 * 2);                // u runs along a stroke, v across it (0 at one edge, 1 at the other)
+        for (let i = 0; i < maxSegs * 2; i++) uv.set([0, 1, 0, 0, 1, 0, 1, 1], i * 8);
+        geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
         const ix = new Uint16Array(maxSegs * 12);
         for (let i = 0; i < maxSegs * 2; i++) { const o = i * 4; ix.set([o, o + 1, o + 2, o, o + 2, o + 3], i * 6); }
         geo.setIndex(new THREE.BufferAttribute(ix, 1));
@@ -277,8 +279,29 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
        live they just show their colour. */
     const fwMats = new Set();
     let fwGlow = 1;
+    /* lightsaber look: a white-hot core, then the firework's own colour, fading out softly at the edges. The picture goes across the
+       width of the stroke as the emission, and a matching see-through fade. (Cached per colour.) */
+    const saberTex = new Map();
+    function saberMaps(c) {
+        if (saberTex.has(c)) return saberTex.get(c);
+        const col = new THREE.Color(c).convertLinearToSRGB(), R = Math.round(col.r * 255), G = Math.round(col.g * 255), B = Math.round(col.b * 255);
+        const N = 64, mk = () => { const cv = document.createElement('canvas'); cv.width = 4; cv.height = N; return cv; };
+        const ce = mk(), ca = mk(), ge = ce.getContext('2d'), ga = ca.getContext('2d');
+        const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+        for (let y = 0; y < N; y++) {
+            const t = Math.abs((y + 0.5) / N - 0.5) * 2;                  // 0 at the middle of the stroke, 1 at its edge
+            const white = 1 - sm(0.05, 0.2, t), fade = 1 - sm(0.6, 1, t);
+            const e = [R, G, B].map(v => Math.round((v * 0.95 + (255 - v * 0.95) * white) * (0.25 + 0.75 * fade)));     // colour in the halo, white in the middle
+            ge.fillStyle = `rgb(${e[0]},${e[1]},${e[2]})`; ge.fillRect(0, y, 4, 1);
+            const a = Math.round(255 * (1 - sm(0.55, 1, t))); ga.fillStyle = `rgb(${a},${a},${a})`; ga.fillRect(0, y, 4, 1);
+        }
+        const te = new THREE.CanvasTexture(ce); te.colorSpace = THREE.SRGBColorSpace;
+        const ta = new THREE.CanvasTexture(ca);
+        const out = { emissive: te, alpha: ta }; saberTex.set(c, out); return out;
+    }
     const fwMat = c => {
-        const m = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: c, emissiveIntensity: fwGlow, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false, fog: false });
+        const { emissive, alpha } = saberMaps(c);
+        const m = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: emissive, alphaMap: alpha, alphaTest: 0.1, emissiveIntensity: fwGlow, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false, fog: false });
         fwMats.add(m); return m;
     };
     function setPhotoGlow(on) { fwGlow = on ? 4 : 1; for (const m of fwMats) m.emissiveIntensity = fwGlow; }
@@ -346,14 +369,14 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                     return h.q.clone().add(V3(jx, jy, -jx));
                 });
                 pts.push(s.q);
-                b.meshes[s.c].add(pts, r);
+                b.meshes[s.c].add(pts, r * 2.2);
             }
             for (let j = b.sparks.length - 1; j >= 0; j--) {                      // the little sparks: short bright dashes that bounce off and fall
                 const sp = b.sparks[j]; sp.age += dt;
                 if (sp.age > sp.life) { b.sparks.splice(j, 1); continue; }
                 sp.v.y -= 9 * dt; sp.q.addScaledVector(sp.v, dt);
                 const tail = sp.q.clone().addScaledVector(sp.v, -0.06);
-                b.meshes[sp.c].add([sp.q, tail], r * 0.7);
+                b.meshes[sp.c].add([sp.q, tail], r * 1.5);
             }
             for (const m of b.meshes) m.end();
             const o = Math.max(0, Math.min(1, (b.life - b.age) / 0.6));

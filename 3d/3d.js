@@ -883,6 +883,7 @@ async function onLoaded(gltf) {
             try {
                 const { createWeather } = await import('./weather.js');
                 weather = createWeather({ THREE, scene, camera, phys, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d.cloud; weatherDark = d.dark; weatherNight = d.night; applyLights(); } });
+                weather.setSkyOverlay?.((cv, info) => clouds?.paintSky(cv, info));      // photos: the soft clouds are painted into the sky picture
             } catch (e) { console.warn('Weather unavailable:', e); }
         }
         // the photo wall (museum only, and only with multiplayer, since the pictures live on the server)
@@ -899,7 +900,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get ties() { return ties; }, get mp() { return mp; }, get toss() { return toss; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get ties() { return ties; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1821,7 +1822,7 @@ function frame() {
     toss?.update(dt);
     weather?.update(dt);
     ties?.update(dt);
-    clouds?.update(dt);
+    clouds?.update(dt, weather?.cloud ?? 0);
     wall?.update(dt, entered && !camPanelOpen);
 
     if (phys) {

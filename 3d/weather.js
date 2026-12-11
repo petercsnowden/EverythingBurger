@@ -251,7 +251,7 @@ function createCloudLayer(THREE, skyDomes) {
         update(cloud, haze, time, flash, night = 0, stormDark = 0) {
             U.uNight.value = night;
             U.uSheet.value = Math.min(0.96, Math.max(0, (cloud - 0.04) / 0.4) * 0.96);
-            U.uCover.value = 0.12 + cloud * 0.62; U.uDark.value = (1 - 0.55 * cloud * cloud) * (1 - 0.42 * stormDark) * (1 - 0.9 * night); U.uOpacity.value = Math.min(1, cloud * 2.4);
+            U.uCover.value = 0.12 + cloud * 0.62; U.uDark.value = (1 - 0.55 * cloud * cloud) * (1 - 0.42 * stormDark) * (1 - 0.9 * night); U.uOpacity.value = 0;      // the flat painted cloud shapes are gone in the live view: the misty 3D clouds (clouds.js) replace them (photos still use the painted sky)
             U.uShift.value.set(time * 0.0085, time * 0.003); U.uHaze.value.setRGB(toSRGB(haze[0]), toSRGB(haze[1]), toSRGB(haze[2])); U.uFlash.value = flash;
         },
     };
@@ -269,7 +269,7 @@ function paintSkySphere(THREE, { cloud, hazeLinear, night, dark, shift }) {
     const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
     const mix = (a, b, t) => a + (b - a) * t;
     const hz = hazeLinear.map(c => Math.pow(Math.max(0, c), 1 / 2.2));
-    const sheetA = Math.min(0.96, Math.max(0, (cloud - 0.04) / 0.4) * 0.96), cover = 0.12 + cloud * 0.62, op = Math.min(1, cloud * 2.4);
+    const sheetA = Math.min(0.96, Math.max(0, (cloud - 0.04) / 0.4) * 0.96), cover = 0.12 + cloud * 0.62, op = 0;      // (no painted cloud shapes any more: the soft 3D clouds paint themselves in afterwards)
     const dk = (1 - 0.55 * cloud * cloud) * (1 - 0.42 * dark) * (1 - 0.9 * night);
     const an = night * 0.985;
     for (let y = 0; y < H; y++) {
@@ -575,6 +575,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                 const ref = skyDomes[0]?.emissive;
                 const mat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: ref ? ref.emissiveIntensity : 1, side: THREE.BackSide, fog: false, depthWrite: false });
                 const dome = new THREE.Mesh(new THREE.SphereGeometry(2300, 64, 32), mat);
+                try { skyOverlay?.(tex.image, { cloud: cur.cloud, night, cam }); tex.needsUpdate = true; } catch (e) { console.warn('Cloud overlay failed:', e); }
                 dome.position.copy(cam); dome.renderOrder = -10; dome.raycast = () => {};
                 add(dome); made.dispose = [tex];
                 made.hidden = [];
@@ -718,9 +719,9 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
             for (const d of [22, 70, 200, 500]) {
                 const alpha = Math.min(0.9, 1 - Math.exp(-dens * (d - prev) * 1.6));
                 prev = d;
-                const size = d * 2.6, sheet = new THREE.Mesh(new THREE.PlaneGeometry(size, size * 0.7), hazeMat(alpha, 0.3));
+                const size = d * 3.6, sheet = new THREE.Mesh(new THREE.PlaneGeometry(size, size * 0.9), hazeMat(alpha, 0.3));      // big enough that its edges are never in view, even looking up
                 sheet.position.set(cam.x + _f.x * d, cam.y + _f.y * d * 0.4 + d * 0.05, cam.z + _f.z * d);
-                sheet.lookAt(cam.x, sheet.position.y, cam.z);
+                sheet.lookAt(cam.x, cam.y, cam.z);          // square on to where you are looking (an upright sheet showed its top edge when you looked up)
                 add(sheet);
             }
         }
@@ -745,6 +746,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
 
     /* ------------------------------------------------------------ each frame */
     const _c = new THREE.Color();
+    let skyOverlay = null;
     let hiddenForPhoto = false, wobble = 0, wobTick = -1, clock = 0, lastDim = -1, lastDark = -1, lastNight = -1, lastBand = null;
     const haze = [0.5, 0.55, 0.62], NIGHT_HAZE = [0.012, 0.017, 0.05];
     function update(dt) {
@@ -862,6 +864,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         set(k) { kind = KINDS[k] ? k : null; },                 // force a kind (null/'auto' goes back to the clock)
         get kind() { return target; },
         get cloud() { return cur.cloud; },
+        setSkyOverlay(fn) { skyOverlay = fn; },          // lets the soft 3D clouds paint themselves into the sky picture used for photos
         setVisible(v) { if (v) { hiddenForPhoto = false; group.visible = true; photoEnd(); } else photoStart(); },      // false = a photo is starting (build its weather); true = back to the live view
         group,
     };
