@@ -536,7 +536,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     boltOuter.mesh.renderOrder = 6; boltCore.mesh.renderOrder = 7;
     boltOuter.mesh.visible = boltCore.mesh.visible = false;
     group.add(boltOuter.mesh, boltCore.mesh);
-    let boltSeed = -1, boltTick = -1, boltPos = null, flashAmt = 0;
+    let boltSeed = -1, boltTick = -1, boltPos = null, flashAmt = 0, boltAng = 0, liveBolt = null;      // liveBolt: where and when the last bolt in the live view struck
     const _w = new THREE.Vector3();
     function strokeBolt(sOut, sCore, lines, dist, tick) {              // draws it twice, a hair apart, like going over a line again
         const wob = dist * 0.004;
@@ -649,8 +649,9 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         }
 
         // 5. lightning: a white-hot thin core with a pale blue glow, forking like the real thing, and a hard cold light that throws sharp shadows
-        if (stormy && Math.random() < 0.85 && !dbg.includes('nobolt')) {
-            const a = yaw + (Math.random() - 0.5) * 0.7, dist = 200 + Math.random() * 90, bx = cam.x + Math.sin(a) * dist, bz = cam.z + Math.cos(a) * dist;
+        const strike = liveBolt && Date.now() - liveBolt.t < 600;             // a photo only gets lightning if a bolt has just struck in the live view, in the same spot
+        if (stormy && (strike || dbg.includes('forcebolt')) && !dbg.includes('nobolt')) {
+            const bx = strike ? liveBolt.bx : cam.x + Math.sin(yaw) * 250, bz = strike ? liveBolt.bz : cam.z + Math.cos(yaw) * 250, dist = Math.hypot(bx - cam.x, bz - cam.z);
             const lines = realBoltLines(THREE, Math.random() * 1000, bx, bz, 175, -6);
             const core = makeStrokes(THREE, 260, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xeef4ff, emissiveIntensity: 45, side: THREE.DoubleSide }));
             const glow = makeStrokes(THREE, 260, new THREE.MeshStandardMaterial({ color: 0xaac4ff, emissive: 0x8fb0ff, emissiveIntensity: 3, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
@@ -772,12 +773,14 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                 if (boltSeed !== win) {
                     boltSeed = win;
                     const ang = hash(win * 3.3) * Math.PI * 2, dist = 170 + hash(win * 5.1) * 140;
+                    boltAng = ang;
                     boltPos = { dist, lines: boltLines(THREE, win, camera.position.x + Math.cos(ang) * dist, camera.position.z + Math.sin(ang) * dist, 170, -6, 22) };
                     boltTick = -1;
                 }
                 const tick = Math.floor(into * 9);
                 if (tick !== boltTick) { boltTick = tick; strokeBolt(boltOuter, boltCore, boltPos.lines, boltPos.dist, tick); }
                 bolting = on; flash = on ? 1 : 0.25;
+                if (on) liveBolt = { t: Date.now(), bx: camera.position.x + Math.cos(boltAng) * boltPos.dist, bz: camera.position.z + Math.sin(boltAng) * boltPos.dist };
             }
         }
         boltOuter.mesh.visible = boltCore.mesh.visible = bolting;
@@ -866,6 +869,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         set(k) { kind = KINDS[k] ? k : null; },                 // force a kind (null/'auto' goes back to the clock)
         get kind() { return target; },
         get cloud() { return cur.cloud; },
+        get dark() { return cur.dark; },                 // 0 calm .. 1 full storm
         setSkyOverlay(fn) { skyOverlay = fn; },          // lets the soft 3D clouds paint themselves into the sky picture used for photos
         setVisible(v) { if (v) { hiddenForPhoto = false; group.visible = true; photoEnd(); } else photoStart(); },      // false = a photo is starting (build its weather); true = back to the live view
         group,

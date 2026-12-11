@@ -32,16 +32,19 @@ export function createClouds({ THREE, scene, camera, floorY = 0, lights = 4 }) {
     const quad = new THREE.PlaneGeometry(1, 1);
     const puffs = [];
 
-    const CLUSTERS = 14;
-    for (let c = 0; c < CLUSTERS; c++) {
-        const ang = (c / CLUSTERS) * Math.PI * 2 + rnd() * 0.3, rad = 170 + rnd() * 230, h = floorY + 55 + rnd() * 75;
+    const CLUSTERS = 14, STORM_CLUSTERS = 14;                       // the last few banks only gather when a storm rolls in
+    const banks = [];
+    for (let c = 0; c < CLUSTERS + STORM_CLUSTERS; c++) {
+        const stormy = c >= CLUSTERS;
+        const ang = stormy ? rnd() * Math.PI * 2 : (c / CLUSTERS) * Math.PI * 2 + rnd() * 0.3, rad = stormy ? 90 + rnd() * 300 : 170 + rnd() * 230, h = floorY + (stormy ? 40 + rnd() * 60 : 55 + rnd() * 75);
         const cx = Math.cos(ang) * rad, cz = Math.sin(ang) * rad;
-        const size = 0.8 + rnd() * 0.8, wind = rnd() * Math.PI, n = 34 + Math.floor(rnd() * 14);
+        const size = (stormy ? 0.9 : 0.8) + rnd() * 0.8, wind = rnd() * Math.PI, n = 34 + Math.floor(rnd() * 14);
+        banks.push({ cx, cz, sx: 0, sz: 0 });
         for (let i = 0; i < n; i++) {
             const m = new THREE.Mesh(quad, mats[i % 4]);
             const along = (rnd() - 0.5) * 150 * size, across = (rnd() - 0.5) * 45 * size;        // banks are long and streaky, like cloud pulled by the wind
             const r = (28 + rnd() * 50) * size;
-            m.userData = { k: i % 4, s: r, ph: rnd() * 6.28, sp: 0.03 + rnd() * 0.05, rot: rnd() * 6.28, sq: 0.5 + rnd() * 0.35 };
+            m.userData = { k: i % 4, s: r, ph: rnd() * 6.28, sp: 0.03 + rnd() * 0.05, rot: rnd() * 6.28, sq: 0.5 + rnd() * 0.35, bank: c, storm: stormy };
             m.position.set(cx + Math.cos(wind) * along - Math.sin(wind) * across, h + (rnd() - 0.4) * 16 * size, cz + Math.sin(wind) * along + Math.cos(wind) * across);
             m.userData.base = m.position.clone();
             m.raycast = () => {};                                    // arrows and balls pass through
@@ -74,8 +77,17 @@ export function createClouds({ THREE, scene, camera, floorY = 0, lights = 4 }) {
             slot.userData.age = 0; slot.userData.peak = PEAK / picks.length;
         }
     }
-    let cover = 0;
-    function update(dt, cloud = 0) {
+    let cover = 0, stormK = 0, travel = 0;
+    const DIR = { x: 0.8, z: 0.6 }, HALF = 520;                       // the wind blows them this way across the sky
+    function update(dt, cloud = 0, storm = 0) {
+        // the stormier it is, the faster the wind drives them, and the more banks gather
+        const sTarget = Math.max(0, Math.min(1, (storm - 0.3) / 0.6));
+        stormK += (sTarget - stormK) * Math.min(1, dt * 0.5);
+        travel += (1.5 + 3 * cloud + 20 * storm) * dt;
+        for (const bk of banks) {                                      // a bank that drifts off the far edge comes back round the other side
+            const wx = ((bk.cx + DIR.x * travel + HALF) % (2 * HALF) + 2 * HALF) % (2 * HALF) - HALF, wz = ((bk.cz + DIR.z * travel + HALF) % (2 * HALF) + 2 * HALF) % (2 * HALF) - HALF;
+            bk.sx = wx - bk.cx; bk.sz = wz - bk.cz;
+        }
         // the weather decides how much cloud there is: none in clear weather, thicker and greyer as it gets overcast
         cover += (cloud - cover) * Math.min(1, dt * 0.8);
         const vis = Math.max(0, Math.min(1, (cover - 0.03) / 0.5));
@@ -86,9 +98,12 @@ export function createClouds({ THREE, scene, camera, floorY = 0, lights = 4 }) {
             const u = m.userData;
             m.quaternion.copy(camera.quaternion);
             m.rotateZ(u.rot + Math.sin(clock * u.sp + u.ph) * 0.5);
-            const k = u.s * (1 + 0.12 * Math.sin(clock * u.sp * 1.7 + u.ph * 2));
+            const sk = u.storm ? stormK * stormK * (3 - 2 * stormK) : 1;            // storm banks swell up out of nothing
+            m.visible = sk > 0.02;
+            const bk = banks[u.bank];
+            const k = u.s * sk * (1 + 0.12 * Math.sin(clock * u.sp * 1.7 + u.ph * 2));
             m.scale.set(k, k * u.sq, 1);
-            m.position.set(u.base.x + Math.sin(clock * u.sp + u.ph) * 6, u.base.y + Math.cos(clock * u.sp * 0.8 + u.ph) * 2, u.base.z + Math.cos(clock * u.sp * 0.6 + u.ph) * 6);
+            m.position.set(u.base.x + bk.sx + Math.sin(clock * u.sp + u.ph) * 6, u.base.y + Math.cos(clock * u.sp * 0.8 + u.ph) * 2, u.base.z + bk.sz + Math.cos(clock * u.sp * 0.6 + u.ph) * 6);
         }
         for (const l of pool) {
             const u = l.userData; u.age += dt;
@@ -122,6 +137,7 @@ export function createClouds({ THREE, scene, camera, floorY = 0, lights = 4 }) {
         };
         for (const m of puffs) {
             const u = m.userData, tile = mats[u.k].map.image;
+            if (!m.visible) continue;
             d.copy(m.position).sub(cam); const dist = d.length(); if (dist < 1) continue; d.divideScalar(dist);
             if (d.y < 0.02) continue;
             // how much firework light this puff has caught (strong: the burst is a real light right next to the cloud)
@@ -133,7 +149,7 @@ export function createClouds({ THREE, scene, camera, floorY = 0, lights = 4 }) {
             }
             const th = Math.acos(Math.max(-1, Math.min(1, d.y))), ph = (Math.atan2(d.z, -d.x) + Math.PI * 2) % (Math.PI * 2);
             const cx = ph / (Math.PI * 2) * W, cy = th / Math.PI * H;
-            const rx = 0.5 * (u.s / dist) * (W / (Math.PI * 2)) / Math.max(0.2, Math.sin(th)), ry = 0.5 * (u.s * u.sq / dist) * (H / Math.PI);
+            const rx = 0.5 * (m.scale.x / dist) * (W / (Math.PI * 2)) / Math.max(0.2, Math.sin(th)), ry = 0.5 * (m.scale.y / dist) * (H / Math.PI);
             const rot = u.rot * 0.15;                                  // (a gentle tilt only: the sky picture bends things near the top)
             // keep the firework's colour when it is bright: scale so the strongest channel tops out at 1
             let cr = base + tint.r, cg = base * 1.02 + tint.g, cb = base * 1.06 + tint.b; const mx = Math.max(cr, cg, cb); if (mx > 1) { cr /= mx; cg /= mx; cb /= mx; }

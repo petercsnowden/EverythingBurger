@@ -1822,7 +1822,7 @@ function frame() {
     toss?.update(dt);
     weather?.update(dt);
     ties?.update(dt);
-    clouds?.update(dt, weather?.cloud ?? 0);
+    clouds?.update(dt, weather?.cloud ?? 0, weather?.dark ?? 0);
     wall?.update(dt, entered && !camPanelOpen);
 
     if (phys) {
