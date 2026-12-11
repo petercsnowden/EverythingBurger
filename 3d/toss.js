@@ -22,7 +22,7 @@ export const TOSS = {
 };
 
 export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null }) {
-    const BALL_R = 0.09;
+    const BALL_R = 0.09, EGG_TIE = 3;                 // (the egg tie is number 3 on the rack)
     const ORANGE = 0xff6031, INK = 0x1c1814, CREAM = 0xffe49f, BLUE = 0x95d4f0;
 
     /* ------------------------------------------------------------ what they look like */
@@ -31,7 +31,11 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     const PALETTE = [0xff6031, 0x95d4f0, 0xffd23f, 0x7bd88f, 0xf28ab2, 0xa78bfa, 0xff9f1c, 0x4ecdc4];    // a ball is one of these, with a stripe in another
     const matCache = new Map();
     const matFor = c => { if (!matCache.has(c)) matCache.set(c, new THREE.MeshStandardMaterial({ color: c, roughness: 0.55 })); return matCache.get(c); };
-    function makeBall() {
+    const eggGeo = new THREE.SphereGeometry(BALL_R, 20, 14);
+    const eggMat = new THREE.MeshStandardMaterial({ color: 0xf6ecd6, roughness: 0.4 });
+    function makeEgg() { const g = new THREE.Group(); const m = new THREE.Mesh(eggGeo, eggMat); m.scale.set(0.82, 1.08, 0.82); g.add(m); return g; }      // an egg: a sphere a little long one way
+    function makeBall(egg = false) {
+        if (egg) return makeEgg();
         const i = Math.floor(Math.random() * PALETTE.length);
         const j = (i + 1 + Math.floor(Math.random() * (PALETTE.length - 1))) % PALETTE.length;
         const g = new THREE.Group();
@@ -247,17 +251,61 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     const arrows = [];                                   // { mesh, p, v, stuck, age, mine }
     const _v = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, 1);
 
-    function spawnBall(pos, vel, mine) {
-        const mesh = makeBall();
+    function spawnBall(pos, vel, mine, egg = false) {
+        const mesh = makeBall(egg);
         mesh.position.copy(pos); scene.add(mesh);
         const body = phys.addBall(pos, vel, mine, BALL_R);
-        balls.push({ mesh, body, born: performance.now(), mine });
+        balls.push({ mesh, body, born: performance.now(), mine, egg, pv: vel.clone() });
         while (balls.length > TOSS.maxBalls) removeBall(0);
     }
     function removeBall(i) {
         const b = balls[i];
         scene.remove(b.mesh); phys.removeBody(b.body);
         balls.splice(i, 1);
+    }
+    /* A cracked egg: a flat splat of white with a yolk (and a few drops round it) stuck where it hit, and bits of shell that fly off. */
+    const splatWhite = new THREE.MeshStandardMaterial({ color: 0xfffaf0, roughness: 0.3, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const splatYolk = new THREE.MeshStandardMaterial({ color: 0xffb81c, emissive: 0x4a2a00, roughness: 0.25, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const discGeo = new THREE.CircleGeometry(1, 16), shellGeo = new THREE.BoxGeometry(0.035, 0.004, 0.028);
+    const splats2 = [], shells = [];                    // cracked egg splats, flying shell bits
+    function crackEgg(at, n) {                          // at = where the egg met the surface, n = the way the surface faces
+        const g = new THREE.Group();
+        const mk = (mat, x, y, r, sx, sy, z) => { const m = new THREE.Mesh(discGeo, mat); m.position.set(x, y, z); m.scale.set(r * sx, r * sy, 1); g.add(m); return m; };
+        const rr = () => Math.random();
+        mk(splatWhite, 0, 0, 0.11 + rr() * 0.04, 0.8 + rr() * 0.7, 0.8 + rr() * 0.7, 0);
+        for (let k = 0; k < 4; k++) { const a = rr() * 6.28, d = 0.08 + rr() * 0.07; mk(splatWhite, Math.cos(a) * d, Math.sin(a) * d, 0.02 + rr() * 0.03, 1 + rr() * 0.6, 1, 0.0005); }
+        mk(splatYolk, (rr() - 0.5) * 0.03, (rr() - 0.5) * 0.03, 0.036, 1, 0.9 + rr() * 0.2, 0.001);
+        g.position.copy(at).addScaledVector(n, 0.012);
+        g.quaternion.setFromUnitVectors(_z, n); g.rotateZ(rr() * 6.28);
+        scene.add(g); splats2.push({ g, age: 0 });
+        while (splats2.length > 28) { scene.remove(splats2[0].g); splats2.shift(); }
+        for (let k = 0; k < 7; k++) {
+            const m = new THREE.Mesh(shellGeo, eggMat); m.position.copy(at).addScaledVector(n, 0.03);
+            const v = new THREE.Vector3((rr() - 0.5) * 3, (rr() - 0.5) * 3, (rr() - 0.5) * 3).addScaledVector(n, 1.5 + rr() * 2.5);
+            m.rotation.set(rr() * 6, rr() * 6, rr() * 6); scene.add(m); shells.push({ m, v, age: 0, life: 0.7 + rr() * 0.5, spin: new THREE.Vector3(rr() * 12, rr() * 12, rr() * 12) });
+        }
+    }
+    function updateEggs(dt) {
+        for (let i = shells.length - 1; i >= 0; i--) {
+            const s = shells[i]; s.age += dt;
+            if (s.age > s.life) { scene.remove(s.m); shells.splice(i, 1); continue; }
+            s.v.y -= 9 * dt; s.m.position.addScaledVector(s.v, dt); s.m.rotation.x += s.spin.x * dt; s.m.rotation.y += s.spin.y * dt;
+            s.m.scale.setScalar(Math.min(1, (s.life - s.age) / 0.25));
+        }
+        for (let i = splats2.length - 1; i >= 0; i--) {
+            const s = splats2[i]; s.age += dt;
+            if (s.age > 14) { scene.remove(s.g); splats2.splice(i, 1); continue; }
+            const k = s.age > 12 ? Math.max(0, (14 - s.age) / 2) : Math.min(1, s.age / 0.08 + 0.3);      // pops on, dries up at the end
+            s.g.scale.setScalar(k);
+        }
+    }
+    const _en = new THREE.Vector3(), _ec = new THREE.Vector3();
+    function checkEggCrack(b, t, lv) {                  // a sudden change in an egg's motion means it hit something
+        _en.set(lv.x - b.pv.x, lv.y - b.pv.y, lv.z - b.pv.z);
+        const hit = _en.length() > 3.2 && performance.now() - b.born > 60;
+        if (hit) { _en.normalize(); _ec.set(t.x, t.y, t.z).addScaledVector(_en, -BALL_R); crackEgg(_ec, _en); }
+        else b.pv.set(lv.x, lv.y, lv.z);
+        return hit;
     }
     function spawnArrow(pos, vel, mine, tie = mine ? (mp?.myTie ?? -1) : -1) {
         const mesh = makeArrow();
@@ -496,7 +544,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         camera.getWorldDirection(_d);
         const pos = camera.position.clone().addScaledVector(_d, 0.55); pos.y -= 0.12;
         const vel = _d.clone().multiplyScalar(TOSS.ballSpeed); vel.y += 1.8;
-        spawnBall(pos, vel, true);
+        spawnBall(pos, vel, true, mp?.myTie === EGG_TIE);          // an egg tie wearer throws eggs
         mp?.sendToss('ball', [pos.x, pos.y, pos.z], [vel.x, vel.y, vel.z]);
     }
 
@@ -588,7 +636,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     mp?.setTossHandler({
         remote(m) {
             const pos = new THREE.Vector3(...m.p), vel = new THREE.Vector3(...m.v);
-            if (m.k === 'ball') spawnBall(pos, vel, false); else spawnArrow(pos, vel, false, mp.tieOf?.(m.id) ?? -1);
+            if (m.k === 'ball') spawnBall(pos, vel, false, mp.tieOf?.(m.id) === EGG_TIE); else spawnArrow(pos, vel, false, mp.tieOf?.(m.id) ?? -1);
         },
         hit(m) { mp.flashAt?.(new THREE.Vector3(m.p[0], m.p[1] + 0.3, m.p[2]), 1, 0xe02b2b); },          // somebody got hit: a red version of the photo flash around the spot
     });
@@ -615,7 +663,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         const tick = Math.floor(boilClock * 6);
         if (tick !== boilTick) { boilTick = tick; for (const m of sketched) redrawArrow(m, tick); redrawHoop(tick); }          // every arrow is redrawn with a fresh wobble
         hoopSwing = Math.max(0, hoopSwing - dt); updateQ(dt);
-        updateBursts(dt); updateWaters(dt);
+        updateBursts(dt); updateWaters(dt); updateEggs(dt);
         bodyAxis();
         // balls: follow their physics bodies; a ball from someone else that reaches me bonks me
         for (let i = balls.length - 1; i >= 0; i--) {
@@ -624,11 +672,13 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             const t = b.body.translation(), r = b.body.rotation();
             b.mesh.position.set(t.x, t.y, t.z); b.mesh.quaternion.set(r.x, r.y, r.z, r.w);
             checkScore(b, t);
+            if (b.egg && checkEggCrack(b, t, b.body.linvel())) { removeBall(i); continue; }
             if (performance.now() - b.born > TOSS.ballLife * 1000 || t.y < -200) { removeBall(i); continue; }
             if (!b.mine && hitCool <= 0) {
                 const lv = b.body.linvel();
                 if (Math.hypot(lv.x, lv.y, lv.z) > 3 && distToSegment(_sp.set(t.x, t.y, t.z), _top, _bot) < TOSS.hitRadius) {
                     hitMe('ball', [t.x, t.y, t.z], lv.x, lv.z);
+                    if (b.egg) crackEgg(_ec.set(t.x, t.y, t.z), _en.set(-lv.x, 0.3, -lv.z).normalize());
                     removeBall(i);
                 }
             }

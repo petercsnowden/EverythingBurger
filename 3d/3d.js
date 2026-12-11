@@ -1349,6 +1349,7 @@ async function snapPhoto() {
 }
 
 async function takePhoto() {
+    photo.tie = ties?.worn ?? -1;
     if (isTouch) return snapPhoto();
     if (photo.state !== 'idle' || albumOpen || !photosSupported || $('hud').classList.contains('hidden')) return;
     mp?.sendFlash?.();                       // other players see the alert marks around you; you don't
@@ -1471,6 +1472,7 @@ async function finishPhoto() {
         if (!ok) console.warn('denoise skipped (it could not run in this browser)');
     }
     applyHalation(view);
+    try { const fx = await import('./photofx.js'); fx.applyTieFilter(view, photo.tie ?? -1); } catch (e) { console.warn('Tie photo look unavailable:', e); }      // the tie you are wearing can add a look (light leak, halftone, star filter, blue gel)
     applyGrain(view, photo.iso);
     photo.state = 'done';
     $('photo-ui').classList.add('done');
