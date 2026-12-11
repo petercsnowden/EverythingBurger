@@ -312,11 +312,32 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     const front = new THREE.Vector3(Math.sin(spot.yaw), 0, Math.cos(spot.yaw));       // the side you browse from (the rack's local +z)
     const _p = new THREE.Vector3(), _d = new THREE.Vector3();
     let near = false;
+    /* is the crosshair on the row of ties? (a ray from the eye, in the rack's own units, against a box around the hanging ties) */
+    const _o = new THREE.Vector3(), _rd = new THREE.Vector3();
+    function lookingAtTies() {
+        let x0 = 1e9, x1 = -1e9, len = 0, any = false;
+        for (const h of hangers) { if (!h) continue; any = true; x0 = Math.min(x0, h.x - h.halfW); x1 = Math.max(x1, h.x + h.halfW); len = Math.max(len, Number.isFinite(h.len) ? h.len : 2.7); }
+        if (!any) return false;
+        camera.getWorldDirection(_d);
+        const ox = camera.position.x - spot.x, oz = camera.position.z - spot.z;
+        _o.set((ox * cosY + oz * sinY) * inv, (camera.position.y - spot.y) * inv, (-ox * sinY + oz * cosY) * inv);
+        _rd.set(_d.x * cosY + _d.z * sinY, _d.y, -_d.x * sinY + _d.z * cosY);
+        const lo = [x0 - 0.3, ROD_Y + HANG_LIFT - len - 0.1, -0.5], hi = [x1 + 0.3, ROD_Y + HANG_LIFT + 0.1, 0.5];
+        let tmin = 0, tmax = 3.6 * inv;                                                   // only within about 3.6 m
+        for (let a = 0; a < 3; a++) {
+            const o = [_o.x, _o.y, _o.z][a], d = [_rd.x, _rd.y, _rd.z][a];
+            if (Math.abs(d) < 1e-6) { if (o < lo[a] || o > hi[a]) return false; continue; }
+            let t0 = (lo[a] - o) / d, t1 = (hi[a] - o) / d; if (t0 > t1) [t0, t1] = [t1, t0];
+            tmin = Math.max(tmin, t0); tmax = Math.min(tmax, t1);
+            if (tmin > tmax) return false;
+        }
+        return true;
+    }
     function checkNear() {
         _p.set(player.pos.x - spot.x, 0, player.pos.z - spot.z);
         const dist = _p.length(), side = _p.dot(front);
         let n = dist < 3.3 && side > 0.2 && Math.abs(player.pos.y - 1.41 - spot.y) < 2.2;
-        if (n) { camera.getWorldDirection(_d); _d.y = 0; _d.normalize(); n = _d.dot(front) < -0.25; }          // facing the rack
+        if (n) n = lookingAtTies();                                                                          // and looking straight at the ties
         if (n !== near) { near = n; prompt.classList.toggle('on', near && !boxOpen); }
         if (boxOpen && prompt.classList.contains('on')) prompt.classList.remove('on');
     }
@@ -334,7 +355,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
             // into the rack's own units (its origin, turned and scaled)
             const dx = m.x - spot.x, dz = m.z - spot.z;
             const lx = (dx * cosY + dz * sinY) * inv, lz = (-dx * sinY + dz * cosY) * inv, ly = (m.y - spot.y) * inv;
-            if (Math.abs(lz) > 1.6 || lx < -6 || lx > 6 || ly < 0.5 || ly > ROD_Y + HANG_LIFT + 1) continue;
+            if (Math.abs(lz) > 0.9 || lx < -6 || lx > 6 || ly < 0.5 || ly > ROD_Y + HANG_LIFT + 1) continue;
             const vx = (m.vx * cosY + m.vz * sinY) * inv, vz = (-m.vx * sinY + m.vz * cosY) * inv;
             const r = m.r * inv;
             for (const h of hangers) {
@@ -345,8 +366,9 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
                 const ex = tx - px, ey = ty - py, ez = tz, L2 = ex * ex + ey * ey + ez * ez;
                 let t = ((lx - px) * ex + (ly - py) * ey + lz * ez) / L2; t = Math.max(0.05, Math.min(1, t));
                 const cx = px + ex * t - lx, cy = py + ey * t - ly, cz = ez * t - lz;
-                const w = h.halfW * 0.7 + r;
-                if (cx * cx + cy * cy + cz * cz > w * w) continue;
+                // just the tie's own size: a flat strip about 0.56 wide and 0.24 thick (it turns face-on when it is the one picked)
+                const sp = Math.sin(h.spin), face = sp * sp, wx = 0.12 + 0.16 * face + r, wz = 0.28 - 0.16 * face + r, wy = 0.1 + r;
+                if ((cx * cx) / (wx * wx) + (cy * cy) / (wy * wy) + (cz * cz) / (wz * wz) > 1) continue;
                 // a shove: the lower the hit, the bigger the swing; it follows the way the thing is moving
                 const f = t * SW.push / h.len, b = Math.min(1, 14 * dt);
                 const tgtX = -vz * f, tgtZ = vx * f;
@@ -377,5 +399,5 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
             apply(h);
         }
     }
-    return { update, makeWorn, group: root, get near() { return near; }, get worn() { return worn; }, get open() { return boxOpen; }, openBox, closeBox };
+    return { update, makeWorn, group: root,  get near() { return near; }, get worn() { return worn; }, get open() { return boxOpen; }, openBox, closeBox };
 }

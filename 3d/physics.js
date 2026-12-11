@@ -566,9 +566,23 @@ export async function createPhysics({
         return false;
     }
 
+    /* A grabbable small thing added after the start (the flashlights). */
+    function addProp(node, mass = 0.4) { return addItem(node, { mass, small: true }); }
+    /* Where could something be set down on a ledge or rail? Drops rays over a grid and keeps the spots where the top is thin (the ground falls away at least
+       half a metre on both sides along one direction), such as the tops of low walls and rails. */
+    function findLedges(minX, maxX, minZ, maxZ, topY, step = 0.4) {
+        const rayDown = (x, z) => { const h = world.castRay(new RAPIER.Ray({ x, y: topY, z }, { x: 0, y: -1, z: 0 }), 60, true, undefined, G_FOCUS, playerCollider); return h ? topY - (h.timeOfImpact ?? h.toi ?? 0) : -Infinity; };
+        const out = [];
+        for (let x = minX; x <= maxX; x += step) for (let z = minZ; z <= maxZ; z += step) {
+            const y = rayDown(x, z); if (y === -Infinity) continue;
+            const d = 0.55, lowX = rayDown(x - d, z) < y - 0.5 && rayDown(x + d, z) < y - 0.5, lowZ = rayDown(x, z - d) < y - 0.5 && rayDown(x, z + d) < y - 0.5;
+            if (lowX !== lowZ) out.push({ x, y, z, along: lowX ? 'z' : 'x' });          // (a post would be low on both: skip those)
+        }
+        return out;
+    }
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, castShot, pushItem,
+        pickChair, grab, release, shove, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, castShot, pushItem,
         get grabbed() { return grabbed; },
     };
 }
