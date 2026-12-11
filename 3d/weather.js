@@ -224,12 +224,6 @@ function createCloudLayer(THREE, skyDomes) {
             col = mix(sheet, col, clamp(ca / max(ca + uSheet * (1.0 - ca), 1e-4), 0.0, 1.0));
             float a = ca + uSheet * (1.0 - ca);
             vec3 nz = mix(vec3(0.075, 0.095, 0.20), vec3(0.016, 0.022, 0.065), smoothstep(0.0, 0.9, d.y));
-            float md = acos(clamp(dot(d, uMoon), -1.0, 1.0));
-            vec3 mr = normalize(cross(uMoon, vec3(0.0, 1.0, 0.0)));
-            float md2 = acos(clamp(dot(d, normalize(uMoon + mr * 0.05)), -1.0, 1.0));
-            float moon = (1.0 - smoothstep(0.036, 0.040, md)) * (1.0 - (1.0 - smoothstep(0.034, 0.038, md2)) * 0.93);
-            float ring = 1.0 - smoothstep(0.0, 0.0035, abs(md - 0.0415));
-            nz += vec3(1.0, 0.93, 0.72) * moon + vec3(1.0, 0.9, 0.7) * ring * 0.35 + vec3(0.45, 0.52, 0.85) * exp(-md * 16.0) * 0.28;
             float an = uNight * 0.985;
             float oa = a + an * (1.0 - a);
             col = (col * a + nz * an * (1.0 - a)) / max(oa, 1e-4);
@@ -342,7 +336,7 @@ function createStars(THREE) {
         }
     }
     const map = new THREE.CanvasTexture(atlas); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
-    const NS = 26, ND = 380, N = NS + ND;                              // a handful of stars, lots of dots
+    const NS = 3, ND = 380, N = NS + ND;                              // three real stars, lots of dots
     const pos = new Float32Array(N * 3), seed = new Float32Array(N), size = new Float32Array(N), kind = new Float32Array(N), rot = new Float32Array(N);
     for (let i = 0; i < N; i++) {
         const y = 0.035 + Math.pow(hash(i * 3.3 + 1), 0.8) * 0.965, ph = hash(i * 7.9 + 2) * Math.PI * 2, r = Math.sqrt(1 - y * y);
@@ -375,7 +369,8 @@ function createStars(THREE) {
     });
     const points = new THREE.Points(geo, mat);
     points.frustumCulled = false; points.renderOrder = -8; points.raycast = () => {};
-    return { points, update(night, time) { points.visible = night > 0.02; mat.uniforms.uNight.value = night; mat.uniforms.uTime.value = time; mat.uniforms.uPx.value = 15 * Math.min(2, window.devicePixelRatio || 1); } };
+    const items = []; for (let i = 0; i < N; i++) { const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], l = Math.hypot(x, y, z); items.push({ dir: [x / l, y / l, z / l], size: size[i], rot: rot[i], star: kind[i] > 0.5, seed: seed[i] }); }
+    return { points, items, update(night, time) { points.visible = night > 0.02; mat.uniforms.uNight.value = night; mat.uniforms.uTime.value = time; mat.uniforms.uPx.value = 15 * Math.min(2, window.devicePixelRatio || 1); } };
 }
 
 /* ------------------------------------------------------------ low mist: a few big soft layers lying below and around the walkways */
@@ -641,7 +636,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                 addStreak(lit > 0.45 ? litNear : lit > 0 ? litFar : plain, x, y, z, w, L); n++;
             }
             for (const c of cones) {                                        // plenty of drops falling through the beam itself
-                const k = Math.min(1, cur.rainN / 300), extra = Math.round(300 * k);
+                const k = Math.min(1, cur.rainN / 300), extra = Math.round(180 * k);
                 const ax = Math.abs(c.dir.y) < 0.9 ? _tmpUp.set(0, 1, 0) : _tmpUp.set(1, 0, 0);
                 const p1 = new THREE.Vector3().crossVectors(c.dir, ax).normalize(), p2 = new THREE.Vector3().crossVectors(c.dir, p1);
                 for (let i = 0; i < extra; i++) {
@@ -659,7 +654,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
             };
             build(plain, new THREE.MeshStandardMaterial({ color: 0xe6f1ff, emissive: 0xb4d4f4, emissiveIntensity: 0.05 + 0.2 * (1 - night), transparent: true, opacity: 0.3, side: THREE.DoubleSide, roughness: 0.04, metalness: 0 }));
             const litMat = (ei, op) => new THREE.MeshStandardMaterial({ color: 0xfff3dc, emissive: 0xffe2a8, emissiveIntensity: ei, transparent: true, opacity: op, side: THREE.DoubleSide, roughness: 0.2, metalness: 0 });
-            build(litNear, litMat(1.4, 0.6)); build(litFar, litMat(0.6, 0.4));          // drops in the beam glow warm, the closer to the lens the brighter
+            build(litNear, litMat(1.6, 0.26)); build(litFar, litMat(0.7, 0.15));          // drops in the beam glow warm, the closer to the lens the brighter
         }
 
         // 4. snow: little asterisks (three crossed slivers), near ones go soft in the camera's depth of field
@@ -701,36 +696,28 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
             add(light);
         }
 
-        // 6. night: the moon, a moonlit glow, and sketched stars (as many as the cloud allows)
+        // 6. night: moonlight (no moon in the sky) and sketched stars matching the live sky (as many as the cloud allows)
         if (night > 0.3) {
             const m = new THREE.Vector3(0.35, 0.5, -0.79).normalize();
             const open = 1 - Math.min(1, cur.cloud * 1.4);
-            const moon = new THREE.Mesh(new THREE.SphereGeometry(70, 24, 16), new THREE.MeshStandardMaterial({ color: 0xfff1c9, emissive: 0xfff1c9, emissiveIntensity: 7 * open + 0.5 }));
-            moon.position.set(cam.x + m.x * 1900, cam.y + m.y * 1900, cam.z + m.z * 1900);
-            const r = new THREE.Vector3().crossVectors(m, new THREE.Vector3(0, 1, 0)).normalize();
-            const bite = new THREE.Mesh(new THREE.SphereGeometry(68, 24, 16), new THREE.MeshBasicMaterial({ color: 0x03050d }));
-            bite.position.copy(moon.position).addScaledVector(r, 52).addScaledVector(m, -60);
-            add(moon); add(bite);
             const ml = new THREE.DirectionalLight(0xaebcff, 0.6 * open + 0.2);
             ml.position.set(cam.x + m.x * 500, cam.y + m.y * 500, cam.z + m.z * 500); ml.target.position.copy(cam); ml.target.updateMatrixWorld();
             add(ml);
-            const nDots = Math.round(230 * open * night), nShapes = Math.round(14 * open * night);
-            if (nDots > 4 && !dbg.includes('nostars')) {
-                const st = makeStrokes(THREE, nDots * 2 + nShapes * 14 + 8, new THREE.MeshStandardMaterial({ color: 0xfff3cf, emissive: 0xfff3cf, emissiveIntensity: 6, side: THREE.DoubleSide }));
+            const seen = stars.items.filter(it => it.star || it.seed < open * night);      // the same stars, in the same places, as the live sky (clouds hide some)
+            if (seen.length > 4 && !dbg.includes('nostars')) {
+                const st = makeStrokes(THREE, seen.length * 16 + 8, new THREE.MeshStandardMaterial({ color: 0xfff3cf, emissive: 0xfff3cf, emissiveIntensity: 4, side: THREE.DoubleSide }));
                 st.begin();
                 const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), rt = new THREE.Vector3(), uu = new THREE.Vector3(), c = new THREE.Vector3();
-                for (let i = 0; i < nDots + nShapes; i++) {
-                    const shape = i >= nDots;
-                    const az = yaw + (Math.random() - 0.5) * 2.7, y = 0.05 + Math.pow(Math.random(), 0.85) * 0.93, rr = Math.sqrt(1 - y * y);
-                    dir.set(Math.sin(az) * rr, y, Math.cos(az) * rr);
+                for (const it of seen) {
+                    dir.set(it.dir[0], it.dir[1], it.dir[2]);
                     c.set(cam.x + dir.x * 1900, cam.y + dir.y * 1900, cam.z + dir.z * 1900);
                     rt.crossVectors(up, dir).normalize(); uu.crossVectors(dir, rt).normalize();
-                    if (!shape) {                                               // a dot: one short blob of marker
-                        const L = 3 + Math.pow(Math.random(), 2) * 5, t = Math.random() * 3;
-                        st.add([c.clone().addScaledVector(rt, -Math.cos(t) * L).addScaledVector(uu, -Math.sin(t) * L), c.clone().addScaledVector(rt, Math.cos(t) * L).addScaledVector(uu, Math.sin(t) * L)], 2.2);
+                    if (!it.star) {                                             // a dot: one small blob of marker
+                        const L = 0.7, t = it.rot * 3.4;
+                        st.add([c.clone().addScaledVector(rt, -Math.cos(t) * L).addScaledVector(uu, -Math.sin(t) * L), c.clone().addScaledVector(rt, Math.cos(t) * L).addScaledVector(uu, Math.sin(t) * L)], 3 + (it.size - 0.55) * 5);
                         continue;
                     }
-                    const L = 34 + Math.random() * 30, rot = (Math.random() - 0.5) * 0.9, pts = [], seq = [0, 2, 4, 1, 3, 0, 2];       // a star: one pentagram drawn in a single wobbly stroke, overshooting its corners
+                    const L = it.size * 7.6, rot = it.rot, pts = [], seq = [0, 2, 4, 1, 3, 0, 2];       // a star: one pentagram drawn in a single wobbly stroke, overshooting its corners
                     const corner = k => { const ang = rot + k * Math.PI * 2 / 5 + (Math.random() - 0.5) * 0.12, rad = L * (1 + (Math.random() - 0.5) * 0.2); return [Math.sin(ang) * rad, Math.cos(ang) * rad]; };
                     let prev = null;
                     for (let k = 0; k < seq.length; k++) {
@@ -740,7 +727,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                         prev = p;
                     }
                     pts.forEach((q, i) => pts[i] = c.clone().addScaledVector(rt, q[0]).addScaledVector(uu, q[1]));
-                    st.add(pts, 3.2);
+                    st.add(pts, it.size * 1.6);
                 }
                 st.end(); st.geo.computeVertexNormals(); add(st.mesh);
             }

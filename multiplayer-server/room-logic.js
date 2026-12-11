@@ -104,6 +104,12 @@ export class RoomLogic {
             case 'toss': return this.#toss(conn, m);
             case 'hit': return this.#hit(conn, m);
             case 'flash': return this.#broadcast({ t: 'flash', id: conn.id }, conn.id);      // "I took a photo": everyone else sees a flash
+            case 'react': {                                                                    // a little face over your head: 0 happy, 1 angry, 2 laughing
+                const k = m.k, t = this.now();
+                if (!Number.isInteger(k) || k < 0 || k > 2 || t - (me.reactAt ?? -1e9) < 400) return;
+                me.reactAt = t;
+                return this.#broadcast({ t: 'react', id: conn.id, k }, conn.id);
+            }
             case 'claim': return this.#claim(conn, m);
             case 'objs': return this.#objs(conn, m);
             case 'rest': return this.#rest(conn, m);
@@ -120,6 +126,8 @@ export class RoomLogic {
             }
         }
     }
+
+    sweepIdle() { this.#sweep(this.now()); }          // (the host calls this on a timer, so a silent connection is let go even when nobody else is sending)
 
     #sweep(t) {
         for (const p of [...this.players.values()]) {

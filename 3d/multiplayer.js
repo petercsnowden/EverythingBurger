@@ -309,7 +309,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
 
     /* ------------------------------------------------------------ the connection */
-    let ws = null, connected = false, started = false, myId = null, retry = 1000, retryTimer = null, joinedAt = 0;
+    let ws = null, connected = false, started = false, asleep = false, hiddenTimer = null, myId = null, retry = 1000, retryTimer = null, joinedAt = 0;
     let lastPose = '', poseTimer = 0, objTimer = 0, heartbeat = 0;
 
     function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -331,7 +331,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             connected = false;
             for (const id of [...avatars.keys()]) removeAvatar(id);
             for (let i = 0; i < items.length; i++) if (state[i] === 'remote') toDynamic(i);   // objects stay where they are
-            if (started) scheduleRetry();
+            if (started && !asleep) scheduleRetry();
             if (wasConnected) console.log('multiplayer: disconnected');
             updatePill();
         });
@@ -361,6 +361,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'toss': tossHandler?.remote(m); break;
             case 'hit': tossHandler?.hit(m); break;
             case 'flash': flashAvatar(m.id); break;
+            case 'react': showReaction(m.id, m.k); break;
             case 'full': pill.textContent = 'This room is full'; pill.className = 'off'; started = false; break;
             case 'join': addAvatar(m.id, m.name); break;
             case 'leave': removeAvatar(m.id); break;
@@ -446,8 +447,68 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         }
     }
 
+    /* reactions: a hand-drawn face pops up over your head for a couple of seconds (0 happy, 1 angry, 2 laughing) */
+    const faceTex = [];
+    function faceCanvas(k) {
+        const S = 192, cv = document.createElement('canvas'); cv.width = cv.height = S;
+        const g = cv.getContext('2d'); g.lineCap = 'round'; g.lineJoin = 'round';
+        const rnd = (n) => Math.sin(n * 12.9898 + k * 78.233) * 43758.5453 % 1;
+        const ink = k === 1 ? '#ff5a3c' : '#ffb347', fill = k === 1 ? 'rgba(80,12,8,0.55)' : 'rgba(40,24,6,0.5)';
+        const pass = (col, w, jit, draw) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); draw(jit); g.stroke(); };
+        // a head: a wobbly loop that doesn't quite meet
+        const head = jit => { for (let i = 0; i <= 26; i++) { const t = i / 26 * Math.PI * 2.06 - 1.2, r = 74 + rnd(i + jit) * 3.5; const x = S / 2 + Math.cos(t) * r, y = S / 2 + Math.sin(t) * r; i ? g.lineTo(x, y) : g.moveTo(x, y); } };
+        g.fillStyle = fill; g.beginPath(); g.arc(S / 2, S / 2, 72, 0, 7); g.fill();
+        const face = jit => {
+            const j = n => rnd(n + jit) * 2.5;
+            if (k === 0) {                                                       // happy: dot eyes, a wide smile
+                g.moveTo(66 + j(1), 76 + j(2)); g.lineTo(66 + j(3), 88 + j(4)); g.moveTo(126 + j(5), 76 + j(6)); g.lineTo(126 + j(7), 88 + j(8));
+                g.moveTo(58, 112); g.quadraticCurveTo(96, 156 + j(9), 134, 112);
+            } else if (k === 1) {                                                // angry: slanted brows, glaring eyes, a frown
+                g.moveTo(52 + j(1), 62 + j(2)); g.lineTo(86 + j(3), 80 + j(4)); g.moveTo(140 + j(5), 62 + j(6)); g.lineTo(106 + j(7), 80 + j(8));
+                g.moveTo(70 + j(9), 98); g.lineTo(72 + j(10), 106); g.moveTo(122 + j(11), 98); g.lineTo(120 + j(12), 106);
+                g.moveTo(62, 140); g.quadraticCurveTo(96, 112 + j(13), 130, 140);
+            } else {                                                             // laughing: squeezed ^ ^ eyes, a big open mouth, tears
+                g.moveTo(50, 84); g.lineTo(66 + j(1), 68 + j(2)); g.lineTo(82, 84); g.moveTo(110, 84); g.lineTo(126 + j(3), 68 + j(4)); g.lineTo(142, 84);
+                g.moveTo(54, 108); g.quadraticCurveTo(96, 112, 138, 108); g.quadraticCurveTo(132 + j(5), 156, 96, 158); g.quadraticCurveTo(60, 156, 54, 108);
+                g.moveTo(40, 92); g.quadraticCurveTo(30, 104, 38, 116); g.moveTo(152, 92); g.quadraticCurveTo(162, 104, 154, 116);
+            }
+        };
+        for (const [col, w, jit] of [['rgba(255,150,80,0.35)', 15, 0], [ink, 8, 0], [ink, 5, 7]]) { pass(col, w, jit, () => head(jit)); pass(col, w * 0.85, jit, () => face(jit)); }
+        return cv;
+    }
+    function showReaction(id, k) {
+        if (!(k >= 0 && k <= 2)) return;
+        const a = avatars.get(id); if (!a) return;
+        if (!faceTex[k]) { const t = new THREE.CanvasTexture(faceCanvas(k)); t.colorSpace = THREE.SRGBColorSpace; faceTex[k] = t; }
+        if (a.react) { a.group.remove(a.react.sprite); a.react.sprite.material.dispose(); }
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: faceTex[k], transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+        sprite.renderOrder = 998; sprite.raycast = () => {};
+        a.group.add(sprite); a.react = { sprite, k, age: 0 };
+    }
+    function updateReactions(dt) {
+        for (const a of avatars.values()) {
+            const r = a.react; if (!r) continue;
+            r.age += dt;
+            const T = 2.4, t = r.age, pop = t < 0.25 ? 1.2 * Math.sin(t / 0.25 * Math.PI / 2) : 1.2 - 0.2 * Math.min(1, (t - 0.25) / 0.2);
+            const shake = r.k === 2 ? Math.sin(t * 38) * 0.04 : r.k === 1 ? Math.sin(t * 52) * 0.025 : 0, bob = r.k === 0 ? Math.sin(t * 6) * 0.04 : r.k === 2 ? Math.abs(Math.sin(t * 9)) * 0.06 : 0;
+            r.sprite.position.set(shake, MULTIPLAYER.tag.height + 0.75 + bob + Math.min(0.1, t * 0.2), 0);
+            r.sprite.scale.setScalar(0.62 * pop);
+            r.sprite.material.opacity = Math.max(0, Math.min(1, (T - t) / 0.4));
+            if (t >= T) { a.group.remove(r.sprite); r.sprite.material.dispose(); a.react = null; }
+        }
+    }
+    function react(k) {                                                                   // your own face: a quick one in the corner of your screen, and everyone else sees it over your head
+        if (!(k >= 0 && k <= 2)) return;
+        send({ t: 'react', k });
+        let img = document.getElementById('myReaction');
+        if (!img) { img = document.createElement('img'); img.id = 'myReaction'; img.style.cssText = 'position:fixed;right:22px;bottom:90px;width:84px;height:84px;pointer-events:none;z-index:40;transition:opacity .35s,transform .2s;opacity:0'; document.body.appendChild(img); }
+        const cv = faceCanvas(k); img.src = cv.toDataURL();
+        img.style.opacity = '1'; img.style.transform = 'scale(1.15)'; setTimeout(() => { img.style.transform = 'scale(1)'; }, 200);
+        clearTimeout(img._t); img._t = setTimeout(() => { img.style.opacity = '0'; }, 1800);
+    }
+
     function update(dt) {
-        updateFlashes(dt);
+        updateFlashes(dt); updateReactions(dt);
         // other players glide to where they last said they were
         const k = 1 - Math.exp(-14 * dt);
         for (const a of avatars.values()) {
@@ -513,6 +574,16 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
 
     // Leaving the page (the door, back button, closing the tab): say goodbye at once so nobody is left looking at a ghost.
+    // A tab left open in the background for a couple of minutes lets go of the room (so a forgotten tab can't leave a ghost of you standing around); it rejoins when you come back to it.
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            clearTimeout(hiddenTimer);
+            hiddenTimer = setTimeout(() => { if (!started) return; asleep = true; clearTimeout(retryTimer); try { ws?.close(1000, 'asleep'); } catch { /* already closed */ } }, 120000);
+        } else {
+            clearTimeout(hiddenTimer);
+            if (asleep) { asleep = false; retry = 1000; if (started) connect(); }
+        }
+    });
     // If the browser keeps the page frozen in its back/forward cache, reconnect when it wakes up.
     addEventListener('pagehide', () => { clearTimeout(retryTimer); try { ws?.close(1000, 'bye'); } catch { /* already closed */ } });
     addEventListener('pageshow', e => { if (e.persisted && started && (!ws || ws.readyState > 1)) { retry = 1000; connect(); } });
@@ -545,6 +616,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         tieOf(id) { return avatars.get(id)?.tie ?? -1; },          // which tie somebody is wearing (-1: none)
         sendToss(k, p, v) { send({ t: 'toss', k, p: p.map(x => round(x)), v: v.map(x => round(x)) }); },
         sendFlash() { send({ t: 'flash' }); },
+        react,
         flashAt,
         sendHit(k, p) { send({ t: 'hit', k, p: p.map(x => round(x)) }); },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },

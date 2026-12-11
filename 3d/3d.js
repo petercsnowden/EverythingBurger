@@ -1058,6 +1058,7 @@ addEventListener('keydown', e => {
     if (e.code === 'BracketRight') { if (!e.repeat) focusHoldStart(1); e.preventDefault(); return; }
     if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
     if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen) { toss.throwBall(); return; }
+    if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if (e.code === 'Space' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
