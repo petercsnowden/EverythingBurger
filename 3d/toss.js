@@ -64,17 +64,18 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         const sm = {
             mesh,
             begin() { seg = 0; },
-            add(pts, r) {                                                // one stroke through a list of points
+            add(pts, r, taper = null) {                                  // one stroke through a list of points (taper(t) = how wide it is, 0..1 along the stroke)
                 for (let i = 0; i < pts.length - 1 && seg < maxSegs; i++, seg++) {
+                    const ra = taper ? r * taper(i / (pts.length - 1)) : r, rb = taper ? r * taper((i + 1) / (pts.length - 1)) : r;
                     _a.copy(pts[i]); _b.copy(pts[i + 1]); _e.subVectors(_b, _a);
                     if (_e.lengthSq() < 1e-12) _e.set(0, 0, 1); else _e.normalize();
                     _u.crossVectors(_e, Math.abs(_e.y) > 0.9 ? _w.set(1, 0, 0) : _w.set(0, 1, 0)).normalize(); _w.crossVectors(_e, _u).normalize();
                     for (let q = 0; q < 2; q++) {
                         const p = q ? _w : _u, o = (seg * 2 + q) * 4;
-                        pos.setXYZ(o, _a.x + p.x * r, _a.y + p.y * r, _a.z + p.z * r);
-                        pos.setXYZ(o + 1, _a.x - p.x * r, _a.y - p.y * r, _a.z - p.z * r);
-                        pos.setXYZ(o + 2, _b.x - p.x * r, _b.y - p.y * r, _b.z - p.z * r);
-                        pos.setXYZ(o + 3, _b.x + p.x * r, _b.y + p.y * r, _b.z + p.z * r);
+                        pos.setXYZ(o, _a.x + p.x * ra, _a.y + p.y * ra, _a.z + p.z * ra);
+                        pos.setXYZ(o + 1, _a.x - p.x * ra, _a.y - p.y * ra, _a.z - p.z * ra);
+                        pos.setXYZ(o + 2, _b.x - p.x * rb, _b.y - p.y * rb, _b.z - p.z * rb);
+                        pos.setXYZ(o + 3, _b.x + p.x * rb, _b.y + p.y * rb, _b.z + p.z * rb);
                     }
                 }
             },
@@ -323,15 +324,16 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     function firework(p, tie = -1) {
         const cols = FW_COLORS[tie] || [LINE_ORANGE, 0xffe49f];
         onFirework?.(p, cols);
-        const meshes = cols.map(c => { const s = strokeMesh(FW_N * 30 + 400, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
+        const meshes = cols.map(c => { const s = strokeMesh(FW_N * 70 + 400, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
         const parts = [];
         for (let i = 0; i < FW_N; i++) {
             const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), sp = 10 + Math.random() * 12;
-            parts.push({ v: V3(r * Math.cos(th) * sp, u * sp, r * Math.sin(th) * sp), q: V3(p.x, p.y, p.z), hist: [], c: i % cols.length, dead: false, seed: Math.random() * 100 });
+            parts.push({ v: V3(r * Math.cos(th) * sp, u * sp, r * Math.sin(th) * sp), q: V3(p.x, p.y, p.z), hist: [], c: i % cols.length, dead: false, life: 1.0 + Math.random() * 0.9, seed: Math.random() * 100 });
         }
         bursts.push({ fw: true, parts, meshes, sparks: [], sparkN: 0, age: 0, last: -1, life: FW_LIFE, centre: V3(p.x, p.y, p.z), seed: Math.random() * 100 });
     }
     const _sp0 = new THREE.Vector3(), _spd = new THREE.Vector3();
+    const taperFw = t => Math.pow(t, 0.9);                            // tapers to nothing at the tail, full at the head
     function updateBursts(dt) {
         for (let i = bursts.length - 1; i >= 0; i--) {
             const b = bursts[i]; b.age += dt;
@@ -342,7 +344,8 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             for (const [k, s] of b.parts.entries()) {
                 const v = s.v;
                 if (!s.dead) {
-                    v.multiplyScalar(Math.pow(0.45, dt)); v.y -= 6 * dt;
+                    v.multiplyScalar(Math.pow(0.45, dt)); v.y -= 9 * dt;
+                    if (b.age > s.life) s.dead = true;                          // this spark has burned out: its trail now shortens away
                     _sp0.copy(s.q);
                     s.q.addScaledVector(v, dt);
                     if (b.sparkN < FW_SPARKS && b.age < 2.4) {                  // close enough to hit the museum (or anything solid)? it throws sparks
@@ -364,12 +367,17 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 }
                 while (s.hist.length && b.age - s.hist[0].t > FW_TRAIL) s.hist.shift();      // the far end of the string fades away
                 if (s.hist.length < 2) continue;
-                const pts = s.hist.map((h, j) => {
-                    const a = j / s.hist.length, jx = hash(s.seed + wob * 3.1 + j * 1.7) * 0.3, jy = hash(s.seed + wob * 5.3 + j * 2.9) * 0.3;
-                    return h.q.clone().add(V3(jx, jy, -jx));
-                });
-                pts.push(s.q);
-                b.meshes[s.c].add(pts, r * 2.2);
+                // a plain arc down the way the spark flew, drawn twice with a little hand-drawn jitter like the arrows
+                const m = Math.min(1, s.hist.length / 9);                      // as the trail runs out it thins into the spark and vanishes
+                for (let pass = 0; pass < 2; pass++) {
+                    const amp = r * (pass ? 0.9 : 0.5);
+                    const pts = s.hist.map((h, j) => {
+                        const ph = s.seed + pass * 7.1 + wob * 3.1 + j * 12.9898;
+                        return h.q.clone().add(V3(Math.sin(ph) * amp, Math.sin(ph * 1.7 + 2) * amp, Math.sin(ph * 2.3 + 5) * amp));
+                    });
+                    pts.push(s.q.clone());
+                    b.meshes[s.c].add(pts, r * (pass ? 1.5 : 2.2) * m, taperFw);
+                }
             }
             for (let j = b.sparks.length - 1; j >= 0; j--) {                      // the little sparks: short bright dashes that bounce off and fall
                 const sp = b.sparks[j]; sp.age += dt;
@@ -379,8 +387,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 b.meshes[sp.c].add([sp.q, tail], r * 1.5);
             }
             for (const m of b.meshes) m.end();
-            const o = Math.max(0, Math.min(1, (b.life - b.age) / 0.6));
-            for (const m of b.meshes) m.mesh.material.opacity = o;
+            
             if (b.age > b.life + 0.2) { for (const m of b.meshes) { scene.remove(m.mesh); m.dispose(); m.mesh.material.dispose(); } bursts.splice(i, 1); }
         }
     }

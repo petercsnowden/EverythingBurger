@@ -716,8 +716,10 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         const dens = cur.fog * 0.9 + cur.mist * 0.0018;
         if (dens > 0.0004 && !dbg.includes('nohaze')) {
             let prev = 0;
+            // looking up, the fog thins out: the sky (and its clouds) shows through instead of being buried under every layer of haze
+            const up = Math.min(1, Math.max(0, (_f.y - 0.12) / 0.5)), upK = up * up * (3 - 2 * up);
             for (const d of [22, 70, 200, 500]) {
-                const alpha = Math.min(0.9, 1 - Math.exp(-dens * (d - prev) * 1.6));
+                const alpha = Math.min(0.9, 1 - Math.exp(-dens * (d - prev) * 1.6)) * (1 - upK * (d < 100 ? 0.55 : 0.97));
                 prev = d;
                 const size = d * 3.6, sheet = new THREE.Mesh(new THREE.PlaneGeometry(size, size * 0.9), hazeMat(alpha, 0.3));      // big enough that its edges are never in view, even looking up
                 sheet.position.set(cam.x + _f.x * d, cam.y + _f.y * d * 0.4 + d * 0.05, cam.z + _f.z * d);
