@@ -500,8 +500,11 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     const rPos = new THREE.BufferAttribute(new Float32Array(MAX_RAIN * 12), 3);
     rPos.setUsage(THREE.DynamicDrawUsage);
     rGeo.setAttribute('position', rPos);
+    const rCol = new THREE.BufferAttribute(new Float32Array(MAX_RAIN * 12).fill(1), 3); rCol.setUsage(THREE.DynamicDrawUsage); rGeo.setAttribute('color', rCol);      // per-streak colour: fireworks light the rain around them
+    const fwGlows = [];                                              // recent fireworks: { x, y, z, r, g, b, t }
+    const rainBase = new THREE.Color(0x4aa8e6);
     { const ix = new Uint16Array(MAX_RAIN * 6); for (let i = 0; i < MAX_RAIN; i++) ix.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6); rGeo.setIndex(new THREE.BufferAttribute(ix, 1)); }
-    const rainMat = new THREE.MeshBasicMaterial({ color: 0x4aa8e6, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false });
+    const rainMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false });
     const rain = new THREE.Mesh(rGeo, rainMat);
     rain.frustumCulled = false; rain.renderOrder = 5; rain.raycast = () => {};
     group.add(rain);
@@ -800,7 +803,8 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         clouds.update(dim, haze, clock, flashAmt, night, cur.dark);
         stars.update(night * (1 - Math.min(1, dim * 1.4)), clock);
         mist.update(cur.mist, haze, clock, camera.position);
-        rainMat.color.setHex(0x4aa8e6).multiplyScalar(1 - 0.55 * night); snowMat.color.setScalar(1 - 0.5 * night);
+        rainBase.setHex(0x4aa8e6).multiplyScalar(1 - 0.55 * night); snowMat.color.setScalar(1 - 0.5 * night);
+        for (let g = fwGlows.length - 1; g >= 0; g--) { const gl = fwGlows[g], age = clock - gl.t; if (age > 4) fwGlows.splice(g, 1); else gl.k = 22 * Math.exp(-age * 0.9) * Math.min(1, age / 0.05 + 0.2); }
         // rain
         const nr = Math.min(MAX_RAIN, Math.round(cur.rainN));
         group.visible = !hiddenForPhoto;
@@ -835,9 +839,17 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                 const tx = rw[j] - ux * L, ty = y - uy * L;
                 rPos.setXYZ(i * 4, rw[j] - nx, y - ny, rw[j + 2] - nz); rPos.setXYZ(i * 4 + 1, rw[j] + nx, y + ny, rw[j + 2] + nz);
                 rPos.setXYZ(i * 4 + 2, tx + nx, ty + ny, rw[j + 2] + nz); rPos.setXYZ(i * 4 + 3, tx - nx, ty - ny, rw[j + 2] - nz);
+                // a firework close by lights the drops in its own colours (brighter the nearer and fresher it is)
+                let cr = rainBase.r, cg = rainBase.g, cb = rainBase.b;
+                for (const gl of fwGlows) {
+                    const dx2 = rw[j] - gl.x, dy2 = y - gl.y, dz2 = rw[j + 2] - gl.z, e = gl.k / (1 + (dx2 * dx2 + dy2 * dy2 + dz2 * dz2) / 25);
+                    cr += gl.r * e; cg += gl.g * e; cb += gl.b * e;
+                }
+                const mxc = Math.max(cr, cg, cb); if (mxc > 1) { cr /= mxc; cg /= mxc; cb /= mxc; }
+                for (let v = 0; v < 4; v++) rCol.setXYZ(i * 4 + v, cr, cg, cb);
             }
             rGeo.setDrawRange(0, nr * 6);
-            rPos.needsUpdate = true;
+            rPos.needsUpdate = true; rCol.needsUpdate = true;
             rainMat.opacity = 0.55 + 0.25 * Math.min(1, cur.rainN / 300);
         }
 
@@ -870,6 +882,11 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         get kind() { return target; },
         get cloud() { return cur.cloud; },
         get dark() { return cur.dark; },                 // 0 calm .. 1 full storm
+        glow(p, colors) {                                // a firework went off: it lights the rain nearby
+            const list = Array.isArray(colors) ? colors : [colors], a = new THREE.Color(list[0]), b = new THREE.Color(list[Math.floor(list.length / 2)] ?? list[0]);
+            fwGlows.push({ x: p.x, y: p.y, z: p.z, r: a.r * 0.6 + b.r * 0.4, g: a.g * 0.6 + b.g * 0.4, b: a.b * 0.6 + b.b * 0.4, t: clock, k: 22 });
+            if (fwGlows.length > 6) fwGlows.shift();
+        },
         setSkyOverlay(fn) { skyOverlay = fn; },          // lets the soft 3D clouds paint themselves into the sky picture used for photos
         setVisible(v) { if (v) { hiddenForPhoto = false; group.visible = true; photoEnd(); } else photoStart(); },      // false = a photo is starting (build its weather); true = back to the live view
         group,

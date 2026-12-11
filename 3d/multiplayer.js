@@ -110,21 +110,22 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         const draw = () => {
             const c = cv.getContext('2d');
             c.clearRect(0, 0, W, H);
-            let size = 64;
-            const font = s => `${s}px Damsterdam, "Averia Serif Libre", Georgia, sans-serif`;
+            let size = 66;
+            const font = s => `700 ${s}px "Averia Serif Libre", Georgia, serif`;
             c.font = font(size);
             while (c.measureText(text).width > W - 70 && size > 22) { size -= 4; c.font = font(size); }
             const w = Math.min(W - 8, c.measureText(text).width + 56);
             const x = (W - w) / 2, y = 14, h = H - 28, r = h / 2;
             c.beginPath(); c.roundRect(x, y, w, h, r);
             c.fillStyle = '#FFE49F'; c.fill();
-            c.lineWidth = 6; c.strokeStyle = '#000'; c.stroke();
+            c.lineWidth = 10; c.strokeStyle = '#000'; c.stroke();
             c.fillStyle = '#000'; c.textAlign = 'center'; c.textBaseline = 'middle';
+            c.lineJoin = 'round'; c.lineWidth = 3; c.strokeStyle = '#000'; c.strokeText(text, W / 2, H / 2 + 3);      // a thin outline on the letters makes them heavier still
             c.fillText(text, W / 2, H / 2 + 3);
             tex.needsUpdate = true;
         };
         draw();
-        document.fonts?.ready.then(draw);
+        document.fonts?.load('700 64px "Averia Serif Libre"').catch(() => {}).then(() => document.fonts?.ready).then(draw);
         const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthTest: false, depthWrite: false });   // depthTest off = the tag shows through walls
         const sp = new THREE.Sprite(mat);
         sp.scale.set(MULTIPLAYER.tag.width, MULTIPLAYER.tag.width * H / W, 1);
@@ -392,7 +393,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const fhash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
     const FLASH_W = 1.0;                                                // the doodle is about this many metres across
     const FLASH_SEGS = FLASH_STROKES.reduce((n, s) => n + s.length - 1, 0) * 2;      // (two passes)
-    const flashMat = new THREE.MeshBasicMaterial({ color: 0xff6031, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false });
+    const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false });
     const _fp = new THREE.Vector3();
     /* real geometry (flat ribbons that always face the camera), rewritten in place for each wobble */
     function drawFlash(mesh, seed) {
@@ -412,7 +413,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         }
         pos.needsUpdate = true;
     }
-    function flashAvatar(id, headOverride = null, size = 1) {
+    function flashAvatar(id, headOverride = null, size = 1, color = null) {
         const a = headOverride ? { head: headOverride } : avatars.get(id);
         if (!a) return;
         const geo = new THREE.BufferGeometry();
@@ -420,6 +421,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         const ix = []; for (let i = 0; i < FLASH_SEGS; i++) ix.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
         geo.setIndex(ix);
         const mesh = new THREE.Mesh(geo, flashMat.clone());
+        if (color != null) mesh.material.color.set(color);
         mesh.frustumCulled = false; mesh.raycast = () => {}; mesh.renderOrder = 996;
         const seed = Math.random() * 100;
         drawFlash(mesh, seed);
@@ -427,9 +429,9 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         scene.add(mesh);
         flashes.push({ mesh, seed, tick: 0, head: a.head, age: 0, size });
     }
-    function flashAt(p, size = 1) {                                      // the same doodle around any point (a scored basket)
+    function flashAt(p, size = 1, color = null) {                                      // the same doodle around any point (a scored basket)
         const at = p.clone(), fake = { getWorldPosition(v) { return v.copy(at).setY(at.y - 0.05); } };
-        flashAvatar(null, fake, size);
+        flashAvatar(null, fake, size, color);
     }
     function updateFlashes(dt) {
         for (let i = flashes.length - 1; i >= 0; i--) {
