@@ -761,7 +761,7 @@ loader.load(
 );
 
 let phys = null;
-let toss = null, wall = null, weather = null, ties = null, touchUI = null;
+let toss = null, wall = null, weather = null, ties = null, clouds = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
@@ -850,7 +850,10 @@ async function onLoaded(gltf) {
         // tossables (Q = ball, hold left click = bow)
         try {
             const { createToss } = await import('./toss.js');
-            toss = createToss({ THREE, scene, camera, player, phys, mp, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
+            if (IS_MUSEUM && !isTouch) {              // solid clouds that light up when fireworks burst near them (desktop only: phones keep it light)
+                try { const { createClouds } = await import('./clouds.js'); clouds = createClouds({ THREE, scene, camera, floorY: MUSEUM.spawn.y }); } catch (e) { console.warn('Clouds unavailable:', e); }
+            }
+            toss = createToss({ THREE, scene, camera, player, phys, mp, onFirework: (p, cols) => clouds?.glow(p, cols), knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
         // the tie rack (museum only)
         if (IS_MUSEUM) {
@@ -1369,7 +1372,7 @@ async function takePhoto() {
         camera.updateMatrixWorld(true);
         scene.updateMatrixWorld(true);
         museumSky(true);
-        toss?.setPhotoGlow(true);          // fireworks become real light sources for the ray tracer
+        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
         weather?.setVisible(false);         // (rain and snow are only for the live view)
         mp?.setTagsVisible(false);          // (name tags are flat pictures the ray tracer can't draw; the camera heads do show up in photos)
@@ -1585,7 +1588,7 @@ function exitPhoto(relock = true) {
     photo.cancelDenoise?.();
     softenSun(false);
     museumSky(false);
-    toss?.setPhotoGlow(false);
+    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false);
     mp?.setTagsVisible(true);
     weather?.setVisible(true);
     renderer.toneMappingExposure = 1;
@@ -1818,6 +1821,7 @@ function frame() {
     toss?.update(dt);
     weather?.update(dt);
     ties?.update(dt);
+    clouds?.update(dt);
     wall?.update(dt, entered && !camPanelOpen);
 
     if (phys) {

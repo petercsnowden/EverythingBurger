@@ -21,7 +21,7 @@ export const TOSS = {
     fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null }) {
     const BALL_R = 0.09;
     const ORANGE = 0xff6031, INK = 0x1c1814, CREAM = 0xffe49f, BLUE = 0x95d4f0;
 
@@ -281,24 +281,25 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         const m = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: c, emissiveIntensity: fwGlow, side: THREE.DoubleSide, transparent: true, depthWrite: false, toneMapped: false, fog: false });
         fwMats.add(m); return m;
     };
-    function setPhotoGlow(on) { fwGlow = on ? 14 : 1; for (const m of fwMats) m.emissiveIntensity = fwGlow; }
+    function setPhotoGlow(on) { fwGlow = on ? 4 : 1; for (const m of fwMats) m.emissiveIntensity = fwGlow; }
     const FW_N = 40, FW_LIFE = 3.2, FW_TRAIL = 1.1, FW_SPARKS = 14;
     /* a firework takes its colours from the tie its shooter is wearing (no tie: the usual orange) */
     const FW_COLORS = [
         [0xff5fa2, 0xffd23f, 0x6ee7b7, 0x7cc6ff],      // candy
         [0xf8a8bc, 0x9fdcc0],                          // paper doll
         [0x3fae5e, 0xe02b2b, 0xffd23f],                // christmas tree
-        [0xffb81c, 0xfffef6],                          // egg
-        [0xe02b2b, 0xff8a3d, 0xfff0e0],                // pepper
-        [0x2c4fe6, 0x7aa2ff, 0xffffff],                // blue
+        [0xffb81c, 0xffe066],                          // egg
+        [0xe02b2b, 0xff8a3d, 0xffd23f],                // pepper
+        [0x1f3dff, 0x2d8cff, 0x00c2ff],                // blue
         [0xd9a08a, 0xf1d7a0, 0x94887e],                // window
-        [0xd01f29, 0xffffff],                          // paisley
+        [0xd01f29, 0xff6b7a],                          // paisley
         [0x74bfbd, 0x1c6d79, 0xd66948, 0xf1c275],      // rainbow
     ];
     /* fireworks: long stringy trails, like the water spilling from the tower - every spark flies out, slows and falls,
        leaving a wobbly marker line behind it that shortens away at the end. */
     function firework(p, tie = -1) {
         const cols = FW_COLORS[tie] || [LINE_ORANGE, 0xffe49f];
+        onFirework?.(p, cols);
         const meshes = cols.map(c => { const s = strokeMesh(FW_N * 30 + 400, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
         const parts = [];
         for (let i = 0; i < FW_N; i++) {
@@ -401,7 +402,8 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 if (len > 1e-4) {
                     _wd.copy(d.v).divideScalar(sp);
                     const hit = phys.castShot(d.q, _wd, len + 0.03);
-                    if (hit && hit.normal) {                                         // splash off whatever it met: a bounce that loses some speed, then it carries on down the slope
+                    if (hit && hit.normal && hit.tag !== 'tower') {                       // (it runs down the tower without bouncing off it; only the mountain and the ground throw it back)
+                        // splash off whatever it met: a bounce that loses some speed, then it carries on down the slope
                         const n = _wp.set(hit.normal.x, hit.normal.y, hit.normal.z);
                         const vn = d.v.dot(n);
                         if (vn < 0) d.v.addScaledVector(n, -(1 + 0.35) * vn).multiplyScalar(0.9);
@@ -441,6 +443,12 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
         return t;
     })();
+    /* getting hit: the screen flashes red, like the white flash of a photo */
+    function redFlash() {
+        const fl = document.getElementById('hit-flash') || Object.assign(document.body.appendChild(document.createElement('div')), { id: 'hit-flash' });
+        fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
+        navigator.vibrate?.(40);
+    }
     const splats = [];
     function splat(p) {
         const mat = new THREE.SpriteMaterial({ map: splatTex, transparent: true, depthTest: false, toneMapped: false });
@@ -538,7 +546,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         hitCool = TOSS.hitCooldown;
         const l = Math.hypot(vx, vz) || 1;
         knockPlayer(vx / l * TOSS.knock, vz / l * TOSS.knock);
-        splat(at);
+        redFlash();
         mp?.sendHit(kind, at);
         return true;
     }
@@ -552,7 +560,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             const pos = new THREE.Vector3(...m.p), vel = new THREE.Vector3(...m.v);
             if (m.k === 'ball') spawnBall(pos, vel, false); else spawnArrow(pos, vel, false, mp.tieOf?.(m.id) ?? -1);
         },
-        hit(m) { splat(m.p); },
+        hit(m) { mp.flashAt?.(new THREE.Vector3(m.p[0], m.p[1] + 0.3, m.p[2]), 1, 0xe02b2b); },          // somebody got hit: a red version of the photo flash around the spot
     });
 
     /* ------------------------------------------------------------ each frame */
