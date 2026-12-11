@@ -904,6 +904,7 @@ async function onLoaded(gltf) {
             try {
                 const { createFlashlights } = await import('./flashlights.js');
                 flashlights = createFlashlights({ THREE, scene, root, camera, phys, getNight: () => weatherNight, spawn: { x: MUSEUM.spawn.x, y: MUSEUM.spawn.y, z: MUSEUM.spawn.z } });
+                weather?.setPhotoLights?.(() => flashlights?.cones() ?? []);
             } catch (e) { console.warn('Flashlights unavailable:', e); }
         }
         // the photo wall (museum only, and only with multiplayer, since the pictures live on the server)
@@ -1394,7 +1395,7 @@ async function takePhoto() {
         camera.updateMatrixWorld(true);
         scene.updateMatrixWorld(true);
         museumSky(true);
-        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
+        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
         weather?.setVisible(false);         // (rain and snow are only for the live view)
         mp?.setTagsVisible(false);          // (name tags are flat pictures the ray tracer can't draw; the camera heads do show up in photos)
@@ -1611,7 +1612,7 @@ function exitPhoto(relock = true) {
     photo.cancelDenoise?.();
     softenSun(false);
     museumSky(false);
-    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false);
+    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false);
     mp?.setTagsVisible(true);
     weather?.setVisible(true);
     renderer.toneMappingExposure = 1;

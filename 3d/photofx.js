@@ -26,25 +26,38 @@ function lightLeak(cv) {
     g.restore();
 }
 
-/* paper doll: halftone, a screen of round dots on cream paper, each dot in the colour of that bit of the picture */
+/* paper doll: a real halftone. Four screens (cyan, magenta, yellow, black) of round dots at the classic angles, printed over each other on white
+   paper: the dots grow where the picture is darker or more saturated, and where the screens overlap the colours mix like printing ink. */
 function halftone(cv) {
-    const W = cv.width, H = cv.height, cell = Math.max(5, Math.round(Math.max(W, H) / 130));
-    const gw = Math.ceil(W / cell), gh = Math.ceil(H / cell);
-    const small = mk(gw, gh), sg = small.getContext('2d', { willReadFrequently: true });
-    sg.imageSmoothingQuality = 'high'; sg.drawImage(cv, 0, 0, gw, gh);
-    const d = sg.getImageData(0, 0, gw, gh).data;
+    const W = cv.width, H = cv.height, s = Math.max(4.5, Math.max(W, H) / 170);               // the distance between dots: about 170 across the picture
+    const k = 1 / (s * 0.5), sw = Math.ceil(W * k), sh = Math.ceil(H * k);                      // a small copy to read each dot's colour from (two samples per dot)
+    const small = mk(sw, sh), sg = small.getContext('2d', { willReadFrequently: true });
+    sg.imageSmoothingQuality = 'high'; sg.drawImage(cv, 0, 0, sw, sh);
+    const d = sg.getImageData(0, 0, sw, sh).data;
     const g = cv.getContext('2d');
     g.save();
-    g.globalCompositeOperation = 'source-over'; g.fillStyle = '#fff3da'; g.fillRect(0, 0, W, H);
-    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
-        const i = (y * gw + x) * 4; let r = d[i], gg = d[i + 1], b = d[i + 2];
-        const l = luma(r, gg, b), dark = Math.pow(1 - l, 0.8);
-        const rad = cell * 0.78 * Math.sqrt(Math.min(1, dark * 1.15 + 0.06));
-        if (rad < 0.5) continue;
-        const m = Math.max(r, gg, b, 1), boost = Math.min(1.5, 200 / m);               // keep the ink colourful rather than dim
-        g.fillStyle = `rgb(${Math.min(255, r * boost * 0.85) | 0},${Math.min(255, gg * boost * 0.85) | 0},${Math.min(255, b * boost * 0.85) | 0})`;
-        const odd = (y & 1) ? cell * 0.5 : 0;                                              // every other row sits half a cell along, like a real screen
-        g.beginPath(); g.arc(x * cell + cell / 2 + odd, y * cell + cell / 2, rad, 0, Math.PI * 2); g.fill();
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = '#fbf6ea'; g.fillRect(0, 0, W, H);       // paper
+    g.globalCompositeOperation = 'multiply';
+    const inks = [                                                                                   // [angle, ink colour, which of c m y k it carries]
+        [Math.PI * 15 / 180, '#00aeef', 0], [Math.PI * 75 / 180, '#ec008c', 1], [0, '#fff200', 2], [Math.PI * 45 / 180, '#231f20', 3],
+    ];
+    const diag = Math.hypot(W, H), half = diag / 2 + s, cx = W / 2, cy = H / 2;
+    for (const [ang, ink, ch] of inks) {
+        g.fillStyle = ink;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        g.beginPath();
+        for (let v = -half; v <= half; v += s) for (let u = -half; u <= half; u += s) {
+            const x = cx + u * ca - v * sa, y = cy + u * sa + v * ca;
+            if (x < -s || y < -s || x > W + s || y > H + s) continue;
+            const ix = Math.min(sw - 1, Math.max(0, (x * k) | 0)), iy = Math.min(sh - 1, Math.max(0, (y * k) | 0)), i = (iy * sw + ix) * 4;
+            const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255;
+            const kk = 1 - Math.max(r, gg, b), den = 1 - kk || 1;
+            const amt = ch === 0 ? (1 - r - kk) / den : ch === 1 ? (1 - gg - kk) / den : ch === 2 ? (1 - b - kk) / den : kk * 0.92;      // how much of this ink goes here
+            const rad = s * 0.72 * Math.sqrt(Math.max(0, Math.min(1, amt)));                                                           // dot area follows the amount
+            if (rad < 0.45) continue;
+            g.moveTo(x + rad, y); g.arc(x, y, rad, 0, Math.PI * 2);
+        }
+        g.fill();
     }
     g.restore();
 }

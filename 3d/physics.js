@@ -528,9 +528,16 @@ export async function createPhysics({
         world.timestep = Math.min(Math.max(dt, 1 / 144), 1 / 30);
         if (grabbed) {
             const b = grabbed.body, t = b.translation();
-            const tx = camPos.x + camDir.x * grabDist + (grabOff ? grabOff.x : 0), tz = camPos.z + camDir.z * grabDist + (grabOff ? grabOff.z : 0);
+            let tx = camPos.x + camDir.x * grabDist + (grabOff ? grabOff.x : 0), tz = camPos.z + camDir.z * grabDist + (grabOff ? grabOff.z : 0), tyHold = null;
+            if (grabbed.hold) {            // held in the hand: off to the lower right, and pulled in when a wall is in the way, so it never goes through
+                const h = grabbed.hold; let f = h.fwd;
+                const hit = world.castRay(new RAPIER.Ray(camPos, camDir), f + 0.2, true, undefined, G_FOCUS, playerCollider, grabbed.body);
+                if (hit) f = Math.max(0.15, (hit.timeOfImpact ?? hit.toi ?? 0) - 0.2);
+                const rl = Math.hypot(camDir.x, camDir.z) || 1, rx = -camDir.z / rl, rz = camDir.x / rl, side = hit ? h.right * Math.min(1, f / h.fwd) : h.right;
+                tx = camPos.x + camDir.x * f + rx * side; tz = camPos.z + camDir.z * f + rz * side; tyHold = camPos.y + camDir.y * f + h.down;
+            }
             // chairs are dragged along the floor; small things are held where you look
-            const ty = grabbed.small ? Math.max(camPos.y + camDir.y * grabDist, floorTop + 0.1)
+            const ty = tyHold !== null ? tyHold : grabbed.small ? Math.max(camPos.y + camDir.y * grabDist, floorTop + 0.1)
                 : grabbed.block ? Math.max(camPos.y + camDir.y * grabDist, (grabbed.floorY ?? floorTop) + grabbed.halfY + 0.02) + (grabOff ? grabOff.y : 0)
                 : grabbed.startY + 0.12;
             const k = grabbed.small ? 14 : grabbed.jenga ? 6 : grabbed.block ? 7 : 9, vmax = grabbed.small ? 6 : grabbed.jenga ? 2.0 : grabbed.block ? 4 : 5;     // (a Jenga block is drawn out slowly, so the tower can survive)
@@ -539,7 +546,7 @@ export async function createPhysics({
             if (s > vmax) { vx *= vmax / s; vy *= vmax / s; vz *= vmax / s; }
             b.setLinvel({ x: vx, y: vy, z: vz }, true);
             const w = b.angvel();
-            const aw = grabbed.jenga ? 0.5 : 0.8; b.setAngvel({ x: w.x * aw, y: w.y * (grabbed.jenga ? 0.6 : 0.9), z: w.z * aw }, true);
+            if (!grabbed.hold) { const aw = grabbed.jenga ? 0.5 : 0.8; b.setAngvel({ x: w.x * aw, y: w.y * (grabbed.jenga ? 0.6 : 0.9), z: w.z * aw }, true); }      // (a flashlight in the hand steers its own turning)
         }
         world.step();
         if (escapeBox) {                        // safety net: a block that left the structure puts the whole pile back

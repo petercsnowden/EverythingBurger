@@ -610,23 +610,56 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         };
 
         // 3. rain: thin clear streaks of water (a photo catches a little motion). They are almost see-through, so they show against the light and vanish against the dark.
+        // Drops inside a flashlight's beam are built separately: lit, brighter and more solid, plus extra drops packed into the beam itself.
         const nRain = dbg.includes('noprecip') ? 0 : Math.min(800, Math.round(cur.rainN * 1.15));
         if (nRain > 8) {
-            const pos = new Float32Array(nRain * 12), idx = new Uint32Array(nRain * 6);
+            const cones = photoLights ? photoLights() : [];
             const ux = cur.wind, uy = -cur.speed, ul = Math.hypot(ux, uy), dx = ux / ul, dy = uy / ul;
-            let n = 0;
-            for (let tries = 0; n < nRain && tries < nRain * 3; tries++) {
-                const [x, y, z, r] = inView(1.5, 46, 1.6);
-                if (y < surface(x, z) + 0.05) continue;
-                const w = 0.006 + 0.0011 * r, L = cur.len * 1.9 + r * 0.012 + Math.random() * 0.3;
+            const mkBuf = cap => ({ pos: new Float32Array(cap * 12), idx: new Uint32Array(cap * 6), n: 0 });
+            const plain = mkBuf(nRain), litNear = mkBuf(nRain + 700), litFar = mkBuf(nRain + 700);
+            const addStreak = (buf, x, y, z, w, L) => {
                 const vx = x - cam.x, vy = y - cam.y, vz = z - cam.z;
                 let nx = dy * vz, ny = -dx * vz, nz = dx * vy - dy * vx; const nl = Math.hypot(nx, ny, nz) || 1; nx = nx / nl * w; ny = ny / nl * w; nz = nz / nl * w;
-                const tx = x - dx * L, ty = y - dy * L, o = n * 12;
-                pos.set([x - nx, y - ny, z - nz, x + nx, y + ny, z + nz, tx + nx, ty + ny, z + nz, tx - nx, ty - ny, z - nz], o);
-                idx.set([n * 4, n * 4 + 1, n * 4 + 2, n * 4, n * 4 + 2, n * 4 + 3], n * 6); n++;
+                const tx = x - dx * L, ty = y - dy * L, o = buf.n * 12, q = buf.n * 4;
+                buf.pos.set([x - nx, y - ny, z - nz, x + nx, y + ny, z + nz, tx + nx, ty + ny, z + nz, tx - nx, ty - ny, z - nz], o);
+                buf.idx.set([q, q + 1, q + 2, q, q + 2, q + 3], buf.n * 6); buf.n++;
+            };
+            const lightOf = (x, y, z) => {                                 // 0 = outside every beam, up to 1 = right at the lens
+                let best = 0;
+                for (const c of cones) {
+                    const vx = x - c.pos.x, vy = y - c.pos.y, vz = z - c.pos.z, d = Math.hypot(vx, vy, vz);
+                    if (d > c.range || d < 0.3) continue;
+                    if ((vx * c.dir.x + vy * c.dir.y + vz * c.dir.z) / d < c.cos) continue;
+                    best = Math.max(best, 1 - d / c.range);
+                }
+                return best;
+            };
+            for (let tries = 0, n = 0; n < nRain && tries < nRain * 3; tries++) {
+                const [x, y, z, r] = inView(1.5, 46, 1.6);
+                if (y < surface(x, z) + 0.05) continue;
+                const w = 0.006 + 0.0011 * r, L = cur.len * 1.9 + r * 0.012 + Math.random() * 0.3, lit = lightOf(x, y, z);
+                addStreak(lit > 0.45 ? litNear : lit > 0 ? litFar : plain, x, y, z, w, L); n++;
             }
-            const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, n * 12), 3)); g.setIndex(new THREE.BufferAttribute(idx.subarray(0, n * 6), 1)); g.computeVertexNormals();
-            add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe6f1ff, emissive: 0xb4d4f4, emissiveIntensity: 0.05 + 0.2 * (1 - night), transparent: true, opacity: 0.3, side: THREE.DoubleSide, roughness: 0.04, metalness: 0 })));
+            for (const c of cones) {                                        // plenty of drops falling through the beam itself
+                const k = Math.min(1, cur.rainN / 300), extra = Math.round(300 * k);
+                const ax = Math.abs(c.dir.y) < 0.9 ? _tmpUp.set(0, 1, 0) : _tmpUp.set(1, 0, 0);
+                const p1 = new THREE.Vector3().crossVectors(c.dir, ax).normalize(), p2 = new THREE.Vector3().crossVectors(c.dir, p1);
+                for (let i = 0; i < extra; i++) {
+                    const d = 0.8 + Math.pow(Math.random(), 0.8) * (c.range - 0.8), cosT = 1 - Math.random() * (1 - c.cos) * 0.85, sinT = Math.sqrt(1 - cosT * cosT), ph = Math.random() * 6.283;
+                    const x = c.pos.x + (c.dir.x * cosT + (p1.x * Math.cos(ph) + p2.x * Math.sin(ph)) * sinT) * d, y = c.pos.y + (c.dir.y * cosT + (p1.y * Math.cos(ph) + p2.y * Math.sin(ph)) * sinT) * d, z = c.pos.z + (c.dir.z * cosT + (p1.z * Math.cos(ph) + p2.z * Math.sin(ph)) * sinT) * d;
+                    if (y < surface(x, z) + 0.05) continue;
+                    const dist = Math.hypot(x - cam.x, y - cam.y, z - cam.z), w = 0.006 + 0.0011 * dist;
+                    addStreak(1 - d / c.range > 0.45 ? litNear : litFar, x, y, z, w, cur.len * 1.9 + dist * 0.012 + Math.random() * 0.3);
+                }
+            }
+            const build = (buf, mat) => {
+                if (!buf.n) return;
+                const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(buf.pos.subarray(0, buf.n * 12), 3)); g.setIndex(new THREE.BufferAttribute(buf.idx.subarray(0, buf.n * 6), 1)); g.computeVertexNormals();
+                add(new THREE.Mesh(g, mat));
+            };
+            build(plain, new THREE.MeshStandardMaterial({ color: 0xe6f1ff, emissive: 0xb4d4f4, emissiveIntensity: 0.05 + 0.2 * (1 - night), transparent: true, opacity: 0.3, side: THREE.DoubleSide, roughness: 0.04, metalness: 0 }));
+            const litMat = (ei, op) => new THREE.MeshStandardMaterial({ color: 0xfff3dc, emissive: 0xffe2a8, emissiveIntensity: ei, transparent: true, opacity: op, side: THREE.DoubleSide, roughness: 0.2, metalness: 0 });
+            build(litNear, litMat(1.4, 0.6)); build(litFar, litMat(0.6, 0.4));          // drops in the beam glow warm, the closer to the lens the brighter
         }
 
         // 4. snow: little asterisks (three crossed slivers), near ones go soft in the camera's depth of field
@@ -752,7 +785,8 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
 
     /* ------------------------------------------------------------ each frame */
     const _c = new THREE.Color();
-    let skyOverlay = null;
+    let skyOverlay = null, photoLights = null;
+    const _tmpUp = new THREE.Vector3();
     let hiddenForPhoto = false, wobble = 0, wobTick = -1, clock = 0, lastDim = -1, lastDark = -1, lastNight = -1, lastBand = null;
     const haze = [0.5, 0.55, 0.62], NIGHT_HAZE = [0.012, 0.017, 0.05];
     function update(dt) {
@@ -887,6 +921,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
             fwGlows.push({ x: p.x, y: p.y, z: p.z, r: a.r * 0.6 + b.r * 0.4, g: a.g * 0.6 + b.g * 0.4, b: a.b * 0.6 + b.b * 0.4, t: clock, k: 22 });
             if (fwGlows.length > 6) fwGlows.shift();
         },
+        setPhotoLights(fn) { photoLights = fn; },        // flashlights: lets the photo build lit rain inside their beams
         setSkyOverlay(fn) { skyOverlay = fn; },          // lets the soft 3D clouds paint themselves into the sky picture used for photos
         setVisible(v) { if (v) { hiddenForPhoto = false; group.visible = true; photoEnd(); } else photoStart(); },      // false = a photo is starting (build its weather); true = back to the live view
         group,
