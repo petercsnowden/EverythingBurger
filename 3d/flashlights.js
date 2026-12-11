@@ -4,7 +4,7 @@ export function createFlashlights({ THREE, scene, root, camera, phys, getNight, 
     const mats = {
         body: new THREE.MeshStandardMaterial({ color: 0xd9542f, roughness: 0.45, metalness: 0.35 }),
         head: new THREE.MeshStandardMaterial({ color: 0x2b2b30, roughness: 0.4, metalness: 0.6 }),
-        lens: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xfff2c4, emissiveIntensity: 1.2, roughness: 0.2 }),
+        lens: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xfff2c4, emissiveIntensity: 3, roughness: 0.2 }),
     };
     const make = () => {                                    // lies along z; the lit end is +z
         const g = new THREE.Group(); g.name = 'flashlight';
@@ -29,12 +29,14 @@ export function createFlashlights({ THREE, scene, root, camera, phys, getNight, 
     const PEAK = 1.5e4;
 
     function place(f, taken) {
-        if (!ledges) ledges = phys.findLedges(area.minX, area.maxX, area.minZ, area.maxZ, spawn.y + 6, 0.5).filter(l => l.y > spawn.y + 0.4 && l.y < spawn.y + 4);
+        if (!ledges) ledges = phys.findLedges(area.minX, area.maxX, area.minZ, area.maxZ, spawn.y + 6, 0.5).filter(l => l.y > spawn.y + 0.4 && l.y < spawn.y + 6 && l.drop > 0.5 && l.drop < 1.5);      // rail or low-wall height: within reach of someone standing beside it
         if (!f.item) f.item = phys.chairs.find(c => c.node === f.node) || phys.addProp(f.node, 0.35);
         if (!f.item) return false;
         let pick = null;
-        for (let tries = 0; tries < 40 && ledges.length; tries++) {
-            const l = ledges[Math.floor(Math.random() * ledges.length)];
+        const dist = l => Math.hypot(l.x - (spawn.x ?? -56), l.z - (spawn.z ?? 0));
+        const pool = [...ledges].sort((a, b) => dist(a) - dist(b)).slice(0, taken.length ? 200 : 25);          // the first one turns up close to where you arrive, the others a bit further out
+        for (let tries = 0; tries < 40 && pool.length; tries++) {
+            const l = pool[Math.floor(Math.random() * pool.length)];
             if (taken.every(t => Math.hypot(t.x - l.x, t.z - l.z) > 6)) { pick = l; break; }      // not both in the same spot
         }
         if (!pick) pick = { x: spawn.x ?? -56, y: spawn.y + 0.05, z: (spawn.z ?? 0) + 2, along: 'z' };
@@ -61,7 +63,7 @@ export function createFlashlights({ THREE, scene, root, camera, phys, getNight, 
             if (f.spot_at) taken.push(f.spot_at);
             const held = f.active && phys.grabbed === f.item;
             if (held) f.lit = true;
-            const target = f.active && f.lit ? PEAK : 0;
+            const target = f.active ? (f.lit ? PEAK : PEAK * 0.04) : 0;       // set down and untouched it glows faintly, so it can be spotted
             f.spot.intensity += (target - f.spot.intensity) * Math.min(1, dt * 12);
             if (!f.active) continue;
             f.node.updateMatrixWorld(true);
@@ -81,5 +83,5 @@ export function createFlashlights({ THREE, scene, root, camera, phys, getNight, 
             f.spot.target.updateMatrixWorld();
         }
     }
-    return { update, list };
+    return { update, list, get ledges() { return ledges; } };
 }

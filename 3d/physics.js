@@ -576,7 +576,7 @@ export async function createPhysics({
         for (let x = minX; x <= maxX; x += step) for (let z = minZ; z <= maxZ; z += step) {
             const y = rayDown(x, z); if (y === -Infinity) continue;
             const d = 0.55, lowX = rayDown(x - d, z) < y - 0.5 && rayDown(x + d, z) < y - 0.5, lowZ = rayDown(x, z - d) < y - 0.5 && rayDown(x, z + d) < y - 0.5;
-            if (lowX !== lowZ) out.push({ x, y, z, along: lowX ? 'z' : 'x' });          // (a post would be low on both: skip those)
+            if (lowX !== lowZ) { const nb = lowX ? [rayDown(x - d, z), rayDown(x + d, z)] : [rayDown(x, z - d), rayDown(x, z + d)]; out.push({ x, y, z, along: lowX ? 'z' : 'x', drop: y - Math.max(...nb) }); }          // (a post would be low on both: skip those; drop = how far the ground falls away beside it)
         }
         return out;
     }
