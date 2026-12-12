@@ -23,6 +23,7 @@ export const TOSS = {
 
 export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null }) {
     const _fa = new THREE.Vector3(), _fb = new THREE.Vector3();
+    const safeFish = fn => { try { return fn(); } catch (e) { console.warn('fish game:', e); return false; } };      // (the fish game can never stop the arrows)
     const BALL_R = 0.09, EGG_TIE = 3;                 // (the egg tie is number 3 on the rack)
     const ORANGE = 0xff6031, INK = 0x1c1814, CREAM = 0xffe49f, BLUE = 0x95d4f0;
 
@@ -787,10 +788,10 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             }
             if (a.mine && fishGame) {                                                   // fish: did my arrow pass through one on the way?
                 _fa.copy(a.p); _fb.copy(a.p).addScaledVector(_d, hit ? hit.dist : step);
-                if (fishGame.arrowSegment(_fa, _fb)) { disposeArrow(a.mesh); arrows.splice(i, 1); continue; }
+                if (safeFish(() => fishGame.arrowSegment(_fa, _fb))) { disposeArrow(a.mesh); arrows.splice(i, 1); continue; }
             }
             if (hit) {
-                if (a.mine && fishGame && !hit.item) fishGame.surfaceHit(hit.point);          // (stuck in the wall: was that the bullseye?)
+                if (a.mine && fishGame && !hit.item) safeFish(() => fishGame.surfaceHit(hit.point));          // (stuck in the wall: was that the bullseye?)
                 if (hit.tag === 'tower' && hit.point.y > TOSS.towerBodyY) waterSplash(hit, _d);          // water only comes out of the tank, not its legs
                 a.p.set(hit.point.x, hit.point.y, hit.point.z);
                 a.stuck = true; a.age = 0;

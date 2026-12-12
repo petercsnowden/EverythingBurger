@@ -905,6 +905,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         get cloud() { return cur.cloud; },
         get fogK() { return Math.min(1, cur.fog / 0.004); },      // 0 clear .. 1 thick fog
         get haze() { return haze; },                               // the colour of distance (linear rgb)
+        get raining() { return cur.rainN > 60; },          // is it properly raining right now (drizzle, rain or storm)? the fish game only shows then
         get dark() { return cur.dark; },                 // 0 calm .. 1 full storm
         glow(p, colors) {                                // a firework went off: it lights the rain nearby
             const list = Array.isArray(colors) ? colors : [colors], a = new THREE.Color(list[0]), b = new THREE.Color(list[Math.floor(list.length / 2)] ?? list[0]);

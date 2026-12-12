@@ -19,7 +19,7 @@ const MUSEUM = {
     fill: 0.6,                 // soft ambient fill for the live view (photos light the scene properly instead)
     blocks: /^block[1-6]$/i,   // the six stacked blocks that get physics
     blockMass: 30,             // kg each
-    bullseye: { x: -54.45, y: 11.3, z: -6.41, r: 0.45 },              // the sketched bullseye on the tower ahead of where you arrive (shoot it with an arrow to start the fish; it faces +z)
+    bullseye: { x: -38.3, y: 17.8, z: -9.5, nx: -1, nz: 0, r: 0.6 },            // the sketched orange bullseye near the top of the green-domed tower (nx, nz: which way its wall faces). Shoot it to start the fish.
     tieRack: { x: -57.0, z: 0.0, yaw: Math.PI / 2, scale: 0.36 },     // the tie rack on the walkway just ahead of where you arrive (yaw: which way it faces; its front is where you stand to browse)
     jenga: { x: -34.9, z: -9.45, floorY: -4.6, layers: 18, L: 0.66, W: 0.22, H: 0.13, mass: 8 },     // the Jenga tower in the lower gallery's east room (floorY = that room's floor)
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
@@ -868,7 +868,7 @@ async function onLoaded(gltf) {
                 try { const { createClouds } = await import('./clouds.js'); clouds = createClouds({ THREE, scene, camera, floorY: MUSEUM.spawn.y }); } catch (e) { console.warn('Clouds unavailable:', e); }
             }
             if (IS_MUSEUM) {                                    // the fish game: shoot the sketched bullseye on the tower
-                try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, bullseye: MUSEUM.bullseye, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
+                try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, bullseye: MUSEUM.bullseye, isRaining: () => !!weather?.raining, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
             }
             toss = createToss({ THREE, scene, camera, player, phys, mp, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
@@ -1876,7 +1876,7 @@ function frame() {
     syncCamera();
     camera.getWorldDirection(aim);
     mp?.update(dt);
-    toss?.update(dt); fish?.update(dt);
+    toss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }
     weather?.update(dt);
     ties?.update(dt);
     flashlights?.update(dt);

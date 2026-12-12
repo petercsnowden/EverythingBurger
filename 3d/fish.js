@@ -5,11 +5,12 @@
 
 const DUR = 120;                         // seconds a round lasts
 const GAP = 1.45;                        // seconds between one fish appearing and the next
+const DRAW = 1.1;                        // seconds a fish takes to be drawn in, and to be rubbed out
 const MAX_FISH = Math.ceil(DUR / GAP) + 2;
-const VALUE = { short: 1, long: 2, catfish: 3, angler: 5 };
-const COLOR = { short: 0xff6031, long: 0x4aa8e6, catfish: 0x7bd88f, angler: 0xa78bfa };       // the same marker colours as the balls and arrows
-const SIZE = { short: 3.4, long: 6.2, catfish: 4.8, angler: 4.6 };                            // metres nose to tail
-const CENTER = { x: -48, z: 0 };         // the fish circle round the middle of the museum
+const VALUE = { short: 1, long: 1, catfish: 1, angler: 1 };                                // every fish is one point (the kinds only look different)
+const ORANGE = 0xff6031;                                                                       // the arrows' orange linework
+const SIZE = { short: 2.6, long: 4.6, catfish: 3.6, angler: 3.4 };                            // metres nose to tail
+const CENTER = { x: -40, z: -2 };        // the fish loop round the part of the museum you start in
 
 const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 
@@ -19,12 +20,12 @@ function spec(seed, i, floorY) {
     const k = r(), type = k < 0.34 ? 'short' : k < 0.58 ? 'long' : k < 0.8 ? 'catfish' : 'angler';
     return {
         i, type, size: SIZE[type] * (0.85 + r() * 0.3), spawn: i * GAP + r() * 0.6, life: 12 + r() * 5,
-        radius: 30 + r() * 38, y: floorY + 13 + r() * 36, w: (0.1 + r() * 0.07) * (r() < 0.5 ? -1 : 1), th0: r() * Math.PI * 2, ph: r() * 6.28,
+        radius: 13 + r() * 18, y: floorY + 5 + r() * 15, w: (0.12 + r() * 0.08) * (r() < 0.5 ? -1 : 1), th0: r() * Math.PI * 2, ph: r() * 6.28,
     };
 }
-function place(s, t, out) {              // where it is, t seconds into the round
-    const u = t - s.spawn, th = s.th0 + s.w * u;
-    return out.set(CENTER.x + Math.cos(th) * s.radius, s.y + Math.sin(u * 0.8 + s.ph) * 2.5, CENTER.z + Math.sin(th) * s.radius);
+function place(s, t, out) {              // where it is, t seconds into the round: round the loop, weaving in and out and bobbing up and down
+    const u = t - s.spawn, th = s.th0 + s.w * u, rad = s.radius + 4.5 * Math.sin(u * 1.1 + s.ph) + 2 * Math.sin(u * 2.3);
+    return out.set(CENTER.x + Math.cos(th) * rad, s.y + Math.sin(u * 1.6 + s.ph) * 3.2 + Math.sin(u * 0.55) * 1.6, CENTER.z + Math.sin(th) * rad);
 }
 
 /* ---------- the doodles: outlines in "fish lengths", facing +x, drawn as marker lines ---------- */
@@ -36,6 +37,61 @@ const SHAPES = {
     catfish: () => [ell(0, 0, 0.6, 0.26), [[-0.6, 0], [-0.98, 0.22], [-0.98, -0.22], [-0.6, 0]], [[0.55, 0.04], [0.95, 0.2]], [[0.58, 0.0], [1.02, -0.04]], [[0.54, -0.04], [0.92, -0.24]], [[0.5, 0.1], [0.82, 0.34]], ell(0.36, 0.1, 0.045, 0.045, 6), [[-0.05, 0.25], [0.05, 0.42], [0.2, 0.25]], ell(-0.15, 0.03, 0.03, 0.03, 4), ell(-0.3, -0.08, 0.03, 0.03, 4)],
 };
 const SEGS = {}; for (const k of Object.keys(SHAPES)) SEGS[k] = SHAPES[k]().reduce((n, p) => n + p.length - 1, 0);
+
+/* the fish are drawn in 3D: the flat doodle is given a top view, rings round its middle and eyes on both sides, and every line is a thin four-sided marker stroke */
+function shape3d(type) {
+    const P = SHAPES[type](), body = P[0], out = [];
+    let rx = 0, ry = 0; for (const [x, y] of body) { rx = Math.max(rx, Math.abs(x)); ry = Math.max(ry, Math.abs(y)); }
+    const rz = ry * 0.95;
+    const loop = (f) => { const pts = []; for (let k = 0; k <= 22; k++) { const t = 0.35 + k / 22 * (Math.PI * 2 + 0.35); pts.push(f(t)); } return pts; };    // a hand-drawn loop: starts and stops a little apart and overshoots
+    out.push(loop(t => [Math.cos(t) * rx, Math.sin(t) * ry, 0]));                    // outline seen from the side
+    out.push(loop(t => [Math.cos(t + 0.5) * rx * 0.98, 0, Math.sin(t + 0.5) * rz]));     // outline seen from above
+    for (const poly of P.slice(1)) {
+        const inside = poly.every(([x, y]) => (x / rx) ** 2 + (y / ry) ** 2 < 1.03);
+        if (inside) { if (poly.length > 5 && poly.length < 10) for (const sg of [-1, 1]) out.push(poly.map(([x, y]) => [x, y, sg * rz * Math.sqrt(Math.max(0, 1 - (x / rx) ** 2 - (y / ry) ** 2)) * 1.02])); else out.push(poly.map(([x, y]) => [x, y, 0])); }   // eyes on both sides
+        else if (Math.min(...poly.map(p => p[0])) > rx * 0.4) for (const sg of [-1, 1]) out.push(poly.map(([x, y]) => [x, y, sg * 0.1]));     // whiskers, teeth
+        else out.push(poly.map(([x, y]) => [x, y, 0]));                              // tail, fins, lure
+    }
+    return out;
+}
+const SHAPES3 = {}, SEGS3 = {};
+for (const k of Object.keys(SHAPES)) { SHAPES3[k] = shape3d(k); SEGS3[k] = SHAPES3[k].reduce((n, p) => n + p.length - 1, 0); }
+
+function makeTubes(THREE, segs, color) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(segs * 8 * 3), 3));
+    const ix = []; for (let s = 0; s < segs; s++) for (let k = 0; k < 4; k++) { const a = s * 8 + k, b = s * 8 + (k + 1) % 4; ix.push(a, b, b + 4, a, b + 4, a + 4); }
+    geo.setIndex(ix);
+    const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, toneMapped: false, fog: false });
+    const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.raycast = () => {};
+    return mesh;
+}
+function drawTubes(mesh, polys, rad, seed, wobble, from = 0, to = 1, swim = 0, total = 1) {
+    const pos = mesh.geometry.attributes.position; let v = 0, c = 0, n = 0;
+    const jit = k => { const x = Math.sin((k + seed) * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
+    const a0 = from * total, a1 = to * total;                                      // only the part of the drawing between these two stroke numbers is there
+    for (const pl of polys) {
+        const Q = pl.map(p => { const w = Math.sin(p[0] * 4.2 - swim) * 0.07 * Math.max(0, 0.55 - p[0]) ; return [p[0] + jit(c++) * wobble, p[1] + jit(c++) * wobble, p[2] + w + jit(c++) * wobble]; });
+        for (let i = 0; i < Q.length - 1; i++, n++) {
+            let ka = Math.max(0, Math.min(1, n - a0 + 1)), kb = Math.max(0, Math.min(1, a1 - n));         // how much of this little stroke is drawn (from its start / up to its end)
+            const k0 = 1 - ka, k1 = kb, vis = k1 > k0 + 1e-4;
+            const A = Q[i], Bq = Q[i + 1];
+            const sx = A[0] + (Bq[0] - A[0]) * k0, sy = A[1] + (Bq[1] - A[1]) * k0, sz = A[2] + (Bq[2] - A[2]) * k0, ex = A[0] + (Bq[0] - A[0]) * k1, ey = A[1] + (Bq[1] - A[1]) * k1, ez = A[2] + (Bq[2] - A[2]) * k1;
+            if (!vis) { for (let q = 0; q < 8; q++) pos.setXYZ(v++, sx, sy, sz); continue; }
+            let dx = ex - sx, dy = ey - sy, dz = ez - sz; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
+            let ux = 0, uy = 0, uz = 1; if (Math.abs(dz) > 0.9) { uy = 1; uz = 0; }
+            let ax = dy * uz - dz * uy, ay = dz * ux - dx * uz, az = dx * uy - dy * ux; const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
+            const bx = dy * az - dz * ay, by = dz * ax - dx * az, bz = dx * ay - dy * ax;
+            const r = rad * (0.7 + 0.7 * (jit(c++ + 77) + 0.5)), e = r * 0.5;                // pressure: some strokes are heavier
+            for (const [px0, py0, pz0, sg] of [[sx, sy, sz, -1], [ex, ey, ez, 1]]) {
+                const px = px0 + dx * e * sg, py = py0 + dy * e * sg, pz = pz0 + dz * e * sg;
+                pos.setXYZ(v++, px + ax * r, py + ay * r, pz + az * r); pos.setXYZ(v++, px + bx * r, py + by * r, pz + bz * r);
+                pos.setXYZ(v++, px - ax * r, py - ay * r, pz - az * r); pos.setXYZ(v++, px - bx * r, py - by * r, pz - bz * r);
+            }
+        }
+    }
+    pos.needsUpdate = true;
+}
 
 /* a flat doodle: every line is a thin quad, rewritten in place with a fresh wobble each time */
 function makeDoodle(THREE, segs, color) {
@@ -60,41 +116,38 @@ function drawLines(mesh, polys, width, flip, seed, wobble) {
     pos.needsUpdate = true;
 }
 
-export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, bullseye, toast = null, getName = () => 'You' }) {
+export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, bullseye, isRaining = () => true, toast = null, getName = () => 'You' }) {
     const group = new THREE.Group(); group.name = 'fish'; scene.add(group);
+    const fishRoot = new THREE.Group(); group.add(fishRoot);                              // the fish and their bursts (hidden unless it is raining)
     const B = bullseye;
 
-    /* ---------- the bullseye ---------- */
-    const rings = [1, 0.68, 0.36], bullSegs = rings.length * 20 + 24;
-    const bullInk = makeDoodle(THREE, bullSegs, 0x1c1814), bullRed = makeDoodle(THREE, 24, 0xff6031);
-    const bullBack = new THREE.Mesh(new THREE.CircleGeometry(B.r * 1.08, 32), new THREE.MeshBasicMaterial({ color: 0xfff1cf, toneMapped: false, fog: false, transparent: true, opacity: 0.92 }));
-    bullBack.raycast = () => {}; bullBack.renderOrder = 4;
-    const bull = new THREE.Group(); bull.add(bullBack, bullInk, bullRed); bull.position.set(B.x, B.y, B.z + 0.03); bull.scale.setScalar(B.r); group.add(bull);
+    /* ---------- the bullseye: just orange marker circles, on a wall facing (nx, nz) ---------- */
+    const rings = [1, 0.7, 0.42, 0.16];
+    const bullInk = makeDoodle(THREE, rings.length * 20, 0xff6031);
+    const bull = new THREE.Group(); bull.add(bullInk);
+    bull.position.set(B.x + (B.nx ?? 0) * 0.04, B.y, B.z + (B.nz ?? 1) * 0.04); bull.rotation.y = Math.atan2(B.nx ?? 0, B.nz ?? 1); bull.scale.setScalar(B.r); group.add(bull);
+    const bullCenter = new THREE.Vector3(B.x, B.y, B.z);
     let bullTick = -1, bullPulse = 0;
-    function drawBull(t) {
-        const polys = rings.map(r => ell(0, 0, r, r, 20, 0.2 * t, 0.2 * t + 6.5)), c = [ell(0, 0, 0.14, 0.14, 8), [[0, 0.46], [0, 0.1]]];
-        drawLines(bullInk, polys, 0.035, 1, t * 7.3, 0.03);
-        const fill = []; for (let k = 1; k <= 3; k++) fill.push(ell(0, 0, 0.08 * k, 0.08 * k, 8, k, k + 6.4));
-        drawLines(bullRed, fill.concat([ell(0, 0, 0.02, 0.02, 3)]).slice(0, 4).concat(c.slice(0, 0)), 0.05, 1, t * 5.1, 0.02);
-    }
+    let bullRev = 0, photoHide = false;                                          // how much of the bullseye is drawn (it is only there while it rains)
+    function drawBull(t) { drawLines(bullInk, rings.map((r, k) => ell(0, 0, r, r, 20, 0.2 * t + k, 0.2 * t + k + 6.5 * Math.max(0.001, Math.min(1, bullRev * rings.length - k)))), 0.045, 1, t * 7.3, 0.035); }
     drawBull(0);
 
     /* ---------- a round ---------- */
     let round = null;                    // { id, seed, start (performance.now ms), claimed:Set, fish:Map(i -> live), local }
     const scores = new Map();            // player id -> { name, score }
-    const _p = new THREE.Vector3(), _q = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3();
+    const _x = new THREE.Vector3(1, 0, 0), _p = new THREE.Vector3(), _q = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3();
     const me = () => mp?.myId ?? 'me';
     const online = () => !!(mp && mp.connected);
     const now = () => performance.now();
     const elapsed = () => round ? (now() - round.start) / 1000 : 0;
 
-    function startRound(id, seed, leftMs, claimed = [], pre = []) {
+    function startRound(id, seed, leftMs, claimed = [], pre = [], local = false) {
         endLive();
-        round = { id, seed, start: now() - (DUR * 1000 - leftMs), claimed: new Set(claimed), live: new Map(), specs: new Map(), over: false };
+        round = { local, id, seed, start: now() - (DUR * 1000 - leftMs), claimed: new Set(claimed), live: new Map(), specs: new Map(), over: false };
         scores.clear(); for (const s of pre) scores.set(s.id, { name: s.name, score: s.score });
         refreshTag();
     }
-    function endLive() { if (!round) return; for (const f of round.live.values()) { group.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); } round.live.clear(); }
+    function endLive() { if (!round) return; for (const f of round.live.values()) { fishRoot.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); } round.live.clear(); }
     const specFor = i => { let s = round.specs.get(i); if (!s) { s = spec(round.seed, i, floorY); round.specs.set(i, s); } return s; };
 
     /* the little score tag (hidden until you shoot your first fish) and the winner banner */
@@ -105,7 +158,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
     function refreshTag() {
         if (!round || round.over || mine() <= 0) { tag.classList.add('hidden'); return; }
         const left = Math.max(0, Math.ceil(DUR - elapsed()));
-        tag.textContent = `Fish ${mine()} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+        tag.innerHTML = ''; const nm = document.createElement('b'); nm.textContent = mine(); tag.append('Fish ', nm, ` \u00b7 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
         tag.classList.remove('hidden');
     }
     function showBanner(title, line) {
@@ -115,7 +168,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
 
     /* ---------- messages from the server (or from ourselves, when offline) ---------- */
     function onMsg(m) {
-        if (m.op === 'start') startRound(m.id, m.seed, m.left ?? DUR * 1000, m.claimed ?? [], m.scores ?? []);
+        if (m.op === 'start') startRound(m.id, m.seed, m.left ?? DUR * 1000, m.claimed ?? [], m.scores ?? [], !!m.local);
         else if (m.op === 'hit') {
             if (!round || m.id !== round.id) return;
             round.claimed.add(m.i);
@@ -139,7 +192,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
 
     /* offline: the same round, run by us */
     let localId = 0;
-    function localStart() { onMsg({ op: 'start', id: ++localId, seed: (Math.random() * 1e9) | 0, left: DUR * 1000 }); }
+    function localStart() { onMsg({ op: 'start', id: ++localId, seed: (Math.random() * 1e9) | 0, left: DUR * 1000, local: true }); }
     function localHit(i, v) {
         if (!round || round.over) return;
         const e = scores.get(me()) ?? { name: getName(), score: 0 };
@@ -147,44 +200,65 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
     }
 
     /* ---------- the fish themselves ---------- */
+    const bursts = [], shardGeo = new THREE.BoxGeometry(0.03, 0.03, 1);
+    function explode(at, size) {                          // it bursts into flying orange strokes
+        const mat = new THREE.MeshBasicMaterial({ color: ORANGE, transparent: true, toneMapped: false, fog: false }), g = new THREE.Group(), shards = [];
+        for (let k = 0; k < 22; k++) {
+            const m = new THREE.Mesh(shardGeo, mat); m.raycast = () => {}; m.scale.set(size * 0.35, size * 0.35, size * (0.08 + Math.random() * 0.22));
+            const d = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).normalize();
+            m.position.copy(at).addScaledVector(d, size * 0.15 * Math.random()); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
+            g.add(m); shards.push({ m, v: d.multiplyScalar(4 + Math.random() * 7), spin: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(14) });
+        }
+        fishRoot.add(g); bursts.push({ g, shards, mat, age: 0 });
+    }
     function spawnLive(s) {
-        const mesh = makeDoodle(THREE, SEGS[s.type], COLOR[s.type]);
-        group.add(mesh);
-        const f = { s, mesh, tick: -1, pos: new THREE.Vector3(), flip: 1, pop: 0, dying: false, vis: 0 };
+        const mesh = makeTubes(THREE, SEGS3[s.type], ORANGE);
+        fishRoot.add(mesh);
+        const f = { s, mesh, tick: -1, pos: new THREE.Vector3(), dying: false };
         round.live.set(s.i, f); return f;
     }
-    function pop(f, v, mineHit) {                          // shot: it jumps and disappears
-        f.dying = true; f.popAge = 0; f.v = v;
+    function removeLive(i, f) { fishRoot.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); round.live.delete(i); }
+    function pop(f, v, mineHit) {                          // shot: it explodes at once
+        if (f.dying) return;
+        f.dying = true; f.gone = true; explode(f.pos, f.s.size);
         if (mineHit) { navigator.vibrate?.(15); toast?.(`+${v}`); }
     }
 
     function update(dt) {
+        for (let b = bursts.length - 1; b >= 0; b--) {
+            const x = bursts[b]; x.age += dt;
+            for (const sh of x.shards) { sh.v.y -= 9 * dt; sh.m.position.addScaledVector(sh.v, dt); sh.m.rotation.x += sh.spin.x * dt; sh.m.rotation.y += sh.spin.y * dt; }
+            x.mat.opacity = Math.max(0, 1 - x.age / 0.9);
+            if (x.age > 0.9) { fishRoot.remove(x.g); x.mat.dispose(); bursts.splice(b, 1); }
+        }
+        const rain = isRaining();
+        bullRev = Math.max(0, Math.min(1, bullRev + (rain ? dt : -dt) / 1.3));
+        bull.visible = bullRev > 0.01; fishRoot.visible = rain && !photoHide;
         bullPulse = Math.max(0, bullPulse - dt * 3);
         bull.scale.setScalar(B.r * (1 + 0.2 * Math.sin(bullPulse * 9) * bullPulse));
-        const bt = Math.floor(performance.now() / 125); if (bt !== bullTick) { bullTick = bt; drawBull(bt * 0.31); }
+        const bt = Math.floor(performance.now() / 125); if (bt !== bullTick || (bullRev > 0 && bullRev < 1)) { bullTick = bt; drawBull(bt * 0.31); }
         if (!round) return;
         const t = elapsed();
-        if (t > DUR + 3 && !round.over) { round.over = true; if (!online()) onMsg({ op: 'end', id: round.id, scores: [...scores].map(([id, e]) => ({ id, name: e.name, score: e.score })).sort((a, b) => b.score - a.score) }); }
+        if (t > DUR + 3 && !round.over) { round.over = true; if (round.local || !online()) onMsg({ op: 'end', id: round.id, scores: [...scores].map(([id, e]) => ({ id, name: e.name, score: e.score })).sort((a, b) => b.score - a.score) }); }
         refreshTag();
-        camera.updateMatrixWorld();
-        _r.set(1, 0, 0).applyQuaternion(camera.quaternion);                                    // the camera's right-hand side
         for (let i = 0; i < MAX_FISH; i++) {                                                    // bring in the ones whose time has come
             const s = specFor(i);
-            if (t < s.spawn) break;
+            if (t < s.spawn || s.spawn > DUR) break;
             if (t > s.spawn + s.life || round.claimed.has(i) || round.live.has(i) || round.over && t > DUR) continue;
             spawnLive(s);
         }
-        for (const [i, f] of round.live) {
+        for (const [i, f] of [...round.live]) {
             const s = f.s, u = t - s.spawn;
-            if (!f.dying && (u > s.life || t > DUR + 1 || round.over && t > DUR)) { f.dying = true; f.popAge = 0; f.fade = true; }
-            place(s, t, f.pos); place(s, t + 0.2, _v).sub(f.pos);
-            f.flip = _v.dot(_r) < 0 ? -1 : 1;
-            const near = Math.min(1, u / 0.8, Math.max(0, (s.life - u) / 0.8));
-            let scale = s.size * (f.dying ? 1 : Math.max(0.01, near)), alpha = 1;
-            if (f.dying) { f.popAge += dt; const k = f.popAge / 0.4; scale = s.size * (f.fade ? 1 : 1 + 0.5 * Math.sin(Math.min(1, k) * Math.PI)); alpha = Math.max(0, 1 - k); if (k >= 1) { group.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); round.live.delete(i); continue; } }
-            f.mesh.position.copy(f.pos); f.mesh.quaternion.copy(camera.quaternion); f.mesh.scale.setScalar(scale); f.mesh.material.opacity = alpha;
-            const tk = Math.floor(now() / 125) + i * 3;
-            if (tk !== f.tick || f.flipDrawn !== f.flip) { f.tick = tk; f.flipDrawn = f.flip; drawLines(f.mesh, SHAPES[s.type](), 0.035 + (s.type === 'long' ? 0 : 0.01), f.flip, tk * 1.37, 0.018); }
+            if (f.gone) { removeLive(i, f); continue; }
+            const over = round.over || t > DUR;
+            const drawIn = Math.min(1, u / DRAW), drawOut = Math.max(over ? Math.min(1, (t - DUR) / 0.9) : 0, Math.min(1, Math.max(0, (u - (s.life - DRAW)) / DRAW)));
+            if (drawOut >= 1) { removeLive(i, f); continue; }
+            if (drawOut > 0) f.dying = true;                                                     // (on its way out: can't be shot any more)
+            place(s, t, f.pos); place(s, t + 0.15, _v).sub(f.pos);
+            if (_v.lengthSq() > 1e-8) { _v.normalize(); f.mesh.quaternion.setFromUnitVectors(_x, _v); }
+            f.mesh.position.copy(f.pos); f.mesh.scale.setScalar(s.size);
+            const tk = Math.floor(now() / 140) + i * 3;
+            if (tk !== f.tick || drawIn < 1 || drawOut > 0) { f.tick = tk; drawTubes(f.mesh, SHAPES3[s.type], 0.011, tk * 1.37, 0.03, drawOut, drawIn, now() / 160 + i, SEGS3[s.type]); }
         }
     }
 
@@ -194,26 +268,34 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         return _p.copy(a).addScaledVector(_q, k).distanceTo(c) < rad;
     }
     function arrowSegment(a, b) {                                              // called for each short flight step of one of YOUR arrows; true = it hit a fish
+        if (!isRaining()) return false;
+        if (bullseyeSegment(a, b)) tryStart();
         if (!round || round.over) return false;
         const t = elapsed();
         for (const [i, f] of round.live) {
             if (f.dying || round.claimed.has(i)) continue;
-            if (segHit(a, b, f.pos, f.s.size * 0.5)) {
+            if (segHit(a, b, f.pos, f.s.size * 0.6)) {
                 const v = VALUE[f.s.type]; round.claimed.add(i); pop(f, v, true);
-                if (online()) mp.sendFish({ t: 'fishhit', i, v }); else localHit(i, v);
+                if (online() && !round.local) mp.sendFish({ t: 'fishhit', i, v }); else localHit(i, v);
                 return true;
             }
         }
         return false;
     }
-    function surfaceHit(point) {                                                // one of YOUR arrows stuck in something: was it the bullseye?
-        if (Math.abs(point.z - B.z) > 0.5 || Math.hypot(point.x - B.x, point.y - B.y) > B.r * 1.1) return;
+    function tryStart() {                                                       // the bullseye was hit
+        if (!isRaining()) return;
         bullPulse = 1;
-        if (round && !round.over) return;                                       // (a round is already on)
-        if (online()) mp.sendFish({ t: 'fishstart' }); else localStart();
+        if (round && !round.over) return;
+        if (!online()) return localStart();
+        if (starting) return; starting = true;
+        mp.sendFish({ t: 'fishstart' });
+        setTimeout(() => { starting = false; if (!round || round.over) localStart(); }, 2500);      // (if the server never answers, play a round on your own)
     }
+    let starting = false;
+    function surfaceHit(point) { if (Math.hypot(point.x - B.x, point.y - B.y, point.z - B.z) < B.r * 1.35) tryStart(); }   // an arrow stuck in the wall near the target
+    function bullseyeSegment(a, b) { return segHit(a, b, bullCenter, B.r * 1.25); }            // an arrow passing through the target's circle
 
-    function setPhotoMode(on) { group.visible = !on; }
+    function setPhotoMode(on) { photoHide = on; group.visible = !on; }
     return { update, arrowSegment, surfaceHit, setPhotoMode, get active() { return !!round && !round.over; }, debugStart: localStart,
         debug: () => ({ live: round ? round.live.size : 0, first: round ? [...round.live.values()].filter(f => !f.dying).map(f => ({ x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type }))[0] ?? null : null, types: round ? [...new Set([...round.live.values()].map(f => f.s.type))] : [] }),
         debugSkip: sec => { if (round) round.start -= sec * 1000; } };

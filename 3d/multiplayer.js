@@ -134,11 +134,24 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         return sp;
     }
 
+    /* other players show through walls as an orange outline (drawn only where something is in front of them) */
+    const edgeCache = new Map(), outlineLines = new Set();
+    let outlinesOn = true;
+    const outlineMat = new THREE.LineBasicMaterial({ color: 0xff6031, transparent: true, opacity: 0.9, depthFunc: THREE.GreaterDepth, depthWrite: false, toneMapped: false, fog: false });
+    function outlineIt(root) {
+        const meshes = []; root.traverse(o => { if (o.isMesh && !o.isSkinnedMesh && o.geometry && !o.userData.noOutline) meshes.push(o); });
+        for (const m of meshes) {
+            let eg = edgeCache.get(m.geometry.uuid);
+            if (!eg) { try { eg = new THREE.EdgesGeometry(m.geometry, 35); } catch { continue; } edgeCache.set(m.geometry.uuid, eg); }
+            const l = new THREE.LineSegments(eg, outlineMat); l.raycast = () => {}; l.renderOrder = 998; l.userData.noOutline = true; l.visible = outlinesOn; l.frustumCulled = false;
+            m.add(l); outlineLines.add(l);
+        }
+    }
     function addAvatar(id, name, pose, tie = -1) {
         if (avatars.has(id)) return avatars.get(id);
         const group = new THREE.Group();
         const head = new THREE.Group();
-        head.add(headFor(id));
+        head.add(headFor(id)); outlineIt(head);
         group.add(head);
         const tag = makeTag(name || `Guest ${id}`);
         tag.position.y = MULTIPLAYER.tag.height + 0.12;
@@ -164,7 +177,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         node.add(worn);                                // turns to face the way the wearer faces
         a.tieNode = node; a.tieFacing = worn;
         a.tieSwing = { x: 0, z: 0, vx: 0, vz: 0, ready: false, last: new THREE.Vector3(), vel: new THREE.Vector3() };
-        a.group.add(node);
+        a.group.add(node); outlineIt(node);
     }
     const TIE = { len: 0.3, damp: 3.2, g: 9.8, maxAngle: 1.2, maxAcc: 45 };
     const tieAnchorPos = new THREE.Vector3(), tieAcc = new THREE.Vector3(), tieNewVel = new THREE.Vector3();
@@ -242,7 +255,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             focusAid?.(wrap);                      // heads get the photo-focus line like everything else
             headTemplates[k] = wrap;
             console.log(`multiplayer: head model loaded: ${spec.model}`);
-            for (const a of avatars.values()) if (headIndexFor(a.id) === k) { a.head.clear(); a.head.add(headFor(a.id)); }   // swap anyone already here who uses it
+            for (const a of avatars.values()) if (headIndexFor(a.id) === k) { a.head.clear(); a.head.add(headFor(a.id)); outlineIt(a.head); }   // swap anyone already here who uses it
         } catch (e) { console.warn(`multiplayer: head model could not be loaded: ${spec.model}`, e); }
     });
 
@@ -614,7 +627,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
     nameInput?.addEventListener('change', () => { saveName(); if (connected) send({ t: 'name', name: myName() }); });
 
-    function setTagsVisible(on) { for (const a of avatars.values()) a.tag.visible = on; }
+    function setTagsVisible(on) { for (const a of avatars.values()) a.tag.visible = on; outlinesOn = on; for (const l of outlineLines) l.visible = on; }
 
     return {
         start, update, setTagsVisible, setMyTie, setTieFactory,
