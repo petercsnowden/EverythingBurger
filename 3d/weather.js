@@ -395,6 +395,7 @@ function createMist(THREE, levels) {
                     float a = d * uMist * 0.34;
                     a *= 1.0 - smoothstep(80.0, 420.0, r);                           // thins out in the distance
                     a *= smoothstep(0.6, 5.0, abs(uCam.y - vW.y));                   // never slices across your face
+                    a *= 1.0 - smoothstep(18.0, 60.0, abs(uCam.y - vW.y));            // and from up high you can't see it as a flat white floor
                     a *= smoothstep(0.0, 6.0, r);
                     vec3 col = uHaze + (h(gl_FragCoord.xy) - 0.5) / 255.0;
                     gl_FragColor = vec4(col, a);
@@ -902,6 +903,8 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         set(k) { kind = KINDS[k] ? k : null; },                 // force a kind (null/'auto' goes back to the clock)
         get kind() { return target; },
         get cloud() { return cur.cloud; },
+        get fogK() { return Math.min(1, cur.fog / 0.004); },      // 0 clear .. 1 thick fog
+        get haze() { return haze; },                               // the colour of distance (linear rgb)
         get dark() { return cur.dark; },                 // 0 calm .. 1 full storm
         glow(p, colors) {                                // a firework went off: it lights the rain nearby
             const list = Array.isArray(colors) ? colors : [colors], a = new THREE.Color(list[0]), b = new THREE.Color(list[Math.floor(list.length / 2)] ?? list[0]);

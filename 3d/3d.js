@@ -891,6 +891,7 @@ async function onLoaded(gltf) {
                     } });
             } catch (e) { console.warn('Tie rack unavailable:', e); }
         }
+        if (!IS_MUSEUM && mp) { try { const { loadWornTies } = await import('./ties.js'); loadWornTies({ THREE, mp, loader }); } catch (e) { console.warn('Worn ties unavailable:', e); } }      // (the room has no rack, but you keep your tie on)
         // weather (museum only): the same for everyone, taken from the clock
         if (IS_MUSEUM) {
             try {
@@ -1847,7 +1848,7 @@ function frame() {
     weather?.update(dt);
     ties?.update(dt);
     flashlights?.update(dt);
-    clouds?.update(dt, weather?.cloud ?? 0, weather?.dark ?? 0);
+    clouds?.update(dt, weather?.cloud ?? 0, weather?.dark ?? 0, weather?.fogK ?? 0, weather?.haze ?? null);
     wall?.update(dt, entered && !camPanelOpen);
 
     if (phys) {

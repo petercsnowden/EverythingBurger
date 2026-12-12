@@ -79,7 +79,7 @@ export function createClouds({ THREE, scene, camera, floorY = 0, lights = 4 }) {
     }
     let cover = 0, stormK = 0, travel = 0;
     const DIR = { x: 0.8, z: 0.6 }, HALF = 520;                       // the wind blows them this way across the sky
-    function update(dt, cloud = 0, storm = 0) {
+    function update(dt, cloud = 0, storm = 0, fogK = 0, haze = null) {
         // the stormier it is, the faster the wind drives them, and the more banks gather
         const sTarget = Math.max(0, Math.min(1, (storm - 0.3) / 0.6));
         stormK += (sTarget - stormK) * Math.min(1, dt * 0.5);
@@ -92,7 +92,13 @@ export function createClouds({ THREE, scene, camera, floorY = 0, lights = 4 }) {
         cover += (cloud - cover) * Math.min(1, dt * 0.8);
         const vis = Math.max(0, Math.min(1, (cover - 0.03) / 0.5));
         group.visible = vis > 0.005 && !photoMode;
-        if (group.visible) for (const m of mats) { m.opacity = 0.62 * vis; m.color.setScalar(0.92 - 0.4 * cover * cover).multiply(tint); }
+        if (group.visible) for (const m of mats) {
+            m.opacity = 0.62 * vis * (1 - 0.3 * fogK); m.color.setScalar(0.92 - 0.4 * cover * cover).multiply(tint);
+            if (fogK > 0.01 && haze) {                                       // in fog the cloud banks go the colour of the fog, so they melt into it instead of showing up as dark grey slabs
+                m.color.multiplyScalar(1 - 0.85 * fogK);
+                m.emissive.setRGB(haze[0], haze[1], haze[2]).multiplyScalar(fogK * 1.05 / 0.6);
+            } else m.emissive.setHex(0x1a2236);
+        }
         clock += dt;
         for (const m of puffs) {                                      // each puff turns to face you and slowly swells, twists and wanders: the banks keep changing shape
             const u = m.userData;

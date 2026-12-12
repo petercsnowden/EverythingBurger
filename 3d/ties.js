@@ -401,3 +401,24 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     }
     return { update, makeWorn, group: root,  get near() { return near; }, get worn() { return worn; }, get open() { return boxOpen; }, openBox, closeBox };
 }
+
+
+/* The bedroom has no rack, but you still wear your tie there (and others see it): just the ties' models, handed to the multiplayer avatars. */
+export async function loadWornTies({ THREE, mp, loader = null }) {
+    const gl = loader || new GLTFLoader(), templates = [];
+    await Promise.all(TIE_LIST.map(async (t, i) => {
+        try {
+            const g = await gl.loadAsync(`./models/ties/${t.file}.glb`);
+            g.scene.updateMatrixWorld(true);
+            const bb = new THREE.Box3().setFromObject(g.scene), bx = (bb.min.x + bb.max.x) / 2;
+            g.scene.traverse(o => { if (o.isMesh) o.material.side = THREE.DoubleSide; });
+            templates[i] = { scene: g.scene, bx };
+        } catch (e) { console.warn(`tie could not be loaded: ${t.file}`, e); }
+    }));
+    mp?.setTieFactory?.(i => {
+        const t = templates[i]; if (!t) return null;
+        const wrap = new THREE.Group(), inner = t.scene.clone(true), hang = new THREE.Group();
+        inner.position.set(-t.bx, -ROD_Y, 0); hang.add(inner); hang.rotation.y = Math.PI / 2; hang.scale.setScalar(0.14); wrap.add(hang);
+        return wrap;
+    });
+}

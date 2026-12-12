@@ -188,10 +188,11 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         if (mag > TIE.maxAngle) { const f = TIE.maxAngle / mag; sw.x *= f; sw.z *= f; sw.vx *= .5; sw.vz *= .5; }
         a.tieNode.rotation.set(-sw.z, 0, sw.x);                                     // bottom of the tie swings toward +x / +z
     }
-    let myTie = -1;                                                                // everybody starts without a tie (it is not remembered between visits)
-    try { localStorage.removeItem('eb_tie'); } catch { /* fine */ }
+    let myTie = -1;                                                                // the tie you are wearing goes with you between the room and the museum (but is forgotten when you close the tab)
+    try { localStorage.removeItem('eb_tie'); const v = parseInt(sessionStorage.getItem('eb_tie'), 10); if (v >= 0 && v < 20) myTie = v; } catch { /* fine */ }
     function setMyTie(i) {
         myTie = i >= 0 ? i : -1;
+        try { sessionStorage.setItem('eb_tie', String(myTie)); } catch { /* fine */ }
         if (connected) send({ t: 'tie', i: myTie });
     }
     function setTieFactory(f) { tieFactory = f; for (const a of avatars.values()) applyTie(a); }
@@ -452,28 +453,43 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     function faceCanvas(k) {
         const S = 192, cv = document.createElement('canvas'); cv.width = cv.height = S;
         const g = cv.getContext('2d'); g.lineCap = 'round'; g.lineJoin = 'round';
-        const rnd = (n) => Math.sin(n * 12.9898 + k * 78.233) * 43758.5453 % 1;
-        const ink = k === 1 ? '#ff5a3c' : '#ffb347', fill = k === 1 ? 'rgba(80,12,8,0.55)' : 'rgba(40,24,6,0.5)';
-        const pass = (col, w, jit, draw) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); draw(jit); g.stroke(); };
-        // a head: a wobbly loop that doesn't quite meet
-        const head = jit => { for (let i = 0; i <= 26; i++) { const t = i / 26 * Math.PI * 2.06 - 1.2, r = 74 + rnd(i + jit) * 3.5; const x = S / 2 + Math.cos(t) * r, y = S / 2 + Math.sin(t) * r; i ? g.lineTo(x, y) : g.moveTo(x, y); } };
-        g.fillStyle = fill; g.beginPath(); g.arc(S / 2, S / 2, 72, 0, 7); g.fill();
-        const face = jit => {
-            const j = n => rnd(n + jit) * 2.5;
-            if (k === 0) {                                                       // happy: dot eyes, a wide smile
-                g.moveTo(66 + j(1), 76 + j(2)); g.lineTo(66 + j(3), 88 + j(4)); g.moveTo(126 + j(5), 76 + j(6)); g.lineTo(126 + j(7), 88 + j(8));
-                g.moveTo(58, 112); g.quadraticCurveTo(96, 156 + j(9), 134, 112);
-            } else if (k === 1) {                                                // angry: slanted brows, glaring eyes, a frown
-                g.moveTo(52 + j(1), 62 + j(2)); g.lineTo(86 + j(3), 80 + j(4)); g.moveTo(140 + j(5), 62 + j(6)); g.lineTo(106 + j(7), 80 + j(8));
-                g.moveTo(70 + j(9), 98); g.lineTo(72 + j(10), 106); g.moveTo(122 + j(11), 98); g.lineTo(120 + j(12), 106);
-                g.moveTo(62, 140); g.quadraticCurveTo(96, 112 + j(13), 130, 140);
-            } else {                                                             // laughing: squeezed ^ ^ eyes, a big open mouth, tears
-                g.moveTo(50, 84); g.lineTo(66 + j(1), 68 + j(2)); g.lineTo(82, 84); g.moveTo(110, 84); g.lineTo(126 + j(3), 68 + j(4)); g.lineTo(142, 84);
-                g.moveTo(54, 108); g.quadraticCurveTo(96, 112, 138, 108); g.quadraticCurveTo(132 + j(5), 156, 96, 158); g.quadraticCurveTo(60, 156, 54, 108);
-                g.moveTo(40, 92); g.quadraticCurveTo(30, 104, 38, 116); g.moveTo(152, 92); g.quadraticCurveTo(162, 104, 154, 116);
+        const ink = k === 1 ? '#ff4a2a' : '#ff6031';                                                  // the same orange marker as the arrows
+        let sd = k * 17.3 + 1;
+        const rnd = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647 - 0.5; };            // a small seeded wobble
+        const curve = (x0, y0, cx, cy, x1, y1, n = 20) => { const q = []; for (let i = 0; i <= n; i++) { const t = i / n; q.push([(1 - t) * (1 - t) * x0 + 2 * t * (1 - t) * cx + t * t * x1, (1 - t) * (1 - t) * y0 + 2 * t * (1 - t) * cy + t * t * y1]); } return q; };
+        // a brush stroke: one filled ribbon that swells and tapers (thick where the brush lands, a thin flick where it leaves), wandering a little as it goes
+        // shape: 'flick' = thick start tapering to a point, 'lens' = pointed at both ends, 'even' = a blunt line
+        const brush = (pts, w, shape = 'lens') => {
+            const P = []; for (let i = 0; i < pts.length - 1; i++) { const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], s = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 4)); for (let j = 0; j < s; j++) P.push([x0 + (x1 - x0) * j / s, y0 + (y1 - y0) * j / s]); }
+            P.push(pts[pts.length - 1]);
+            let dx = rnd() * 1.4, dy = rnd() * 1.4; for (const p of P) { dx += rnd() * 0.9; dy += rnd() * 0.9; p[0] += dx; p[1] += dy; }
+            const n = P.length, L = [], R = [];
+            for (let i = 0; i < n; i++) {
+                const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)], tx = b[0] - a[0], ty = b[1] - a[1], tl = Math.hypot(tx, ty) || 1, t = i / (n - 1);
+                const prof = shape === 'flick' ? 0.2 + 0.8 * Math.pow(1 - t, 0.6) : shape === 'lens' ? 0.3 + 0.7 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.92 + 0.04)), 0.5) : (t < 0.1 ? 0.45 + t * 5.5 : t > 0.9 ? 0.45 + (1 - t) * 5.5 : 1);
+                const hw = Math.max(0.5, w * 0.5 * prof * (1 + rnd() * 0.12));
+                L.push([P[i][0] - ty / tl * hw, P[i][1] + tx / tl * hw]); R.push([P[i][0] + ty / tl * hw, P[i][1] - tx / tl * hw]);
             }
+            g.beginPath(); L.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); for (let i = n - 1; i >= 0; i--) g.lineTo(R[i][0], R[i][1]); g.closePath(); g.fill();
+            g.beginPath(); g.arc(P[0][0], P[0][1], Math.max(0.5, w * 0.25), 0, 7); g.fill();
         };
-        for (const [col, w, jit] of [['rgba(255,150,80,0.35)', 15, 0], [ink, 8, 0], [ink, 5, 7]]) { pass(col, w, jit, () => head(jit)); pass(col, w * 0.85, jit, () => face(jit)); }
+        const dash = (x, y, h, bend) => curve(x, y, x + bend, y + h / 2, x - 1, y + h, 10);               // a short slightly curved dash
+        g.fillStyle = ink;
+        if (k === 0) {                                                                                  // happy: a dash eye, a little arch eye, a wide smile that flicks up at one end
+            brush(dash(60, 62, 24, -4), 13, 'lens');
+            brush(curve(112, 84, 124, 54, 142, 72, 12), 12, 'lens');
+            brush(curve(46, 106, 92, 156, 144, 98, 26), 19, 'flick');
+        } else if (k === 1) {                                                                           // angry: a small monobrow, dash eyes, a big downturned frown that tails off
+            brush([[72, 64], [84, 72], [96, 80], [108, 72], [120, 64]], 14, 'lens');
+            brush(dash(68, 90, 24, -5), 12, 'lens'); brush(dash(124, 90, 24, 5), 12, 'lens');
+            brush(curve(42, 166, 96, 82, 150, 160, 26), 19, 'flick');
+        } else {                                                                                        // laughing: > and < eyes (tilted, one bigger), and a big open mouth, filled in solid
+            const chev = (cx, cy, s, dir, tilt) => { const c = Math.cos(tilt), sn = Math.sin(tilt); return [[-dir * s, -s], [dir * s * 0.9, 0], [-dir * s, s]].map(([x, y]) => [cx + x * c - y * sn, cy + x * sn + y * c]); };
+            brush(chev(66, 78, 13, 1, -0.28), 12, 'even'); brush(chev(126, 74, 17, -1, 0.22), 14, 'even');
+            const mouth = [...curve(46, 108, 96, 120, 148, 100, 14), ...curve(148, 100, 140, 160, 94, 160, 12).slice(1), ...curve(94, 160, 52, 158, 46, 108, 12).slice(1)];
+            g.beginPath(); mouth.forEach(([x, y], i) => i ? g.lineTo(x + rnd() * 1.2, y + rnd() * 1.2) : g.moveTo(x, y)); g.closePath(); g.fill();
+            g.save(); g.globalCompositeOperation = 'destination-out'; brush(curve(72, 144, 98, 122, 124, 142, 16), 13, 'lens'); g.restore();      // the tongue: a brush stroke taken out of the mouth
+        }
         return cv;
     }
     function showReaction(id, k) {
