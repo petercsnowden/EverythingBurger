@@ -21,7 +21,8 @@ export const TOSS = {
     fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null }) {
+    const _fa = new THREE.Vector3(), _fb = new THREE.Vector3();
     const BALL_R = 0.09, EGG_TIE = 3;                 // (the egg tie is number 3 on the rack)
     const ORANGE = 0xff6031, INK = 0x1c1814, CREAM = 0xffe49f, BLUE = 0x95d4f0;
 
@@ -41,7 +42,6 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         const g = new THREE.Group();
         const snowing = getWeather?.()?.kind === 'snow';                   // it is snowing: the balls are snowballs
         g.add(new THREE.Mesh(ballGeo, matFor(snowing ? 0xffffff : PALETTE[i])));
-        g.add(new THREE.Mesh(bandGeo, matFor(snowing ? 0xcfe0f5 : PALETTE[j])));                // the stripe round the middle: it shows the ball spinning
         return g;
     }
     /* Everything that flies is drawn as marker strokes in one flat colour, redrawn with a fresh wobble several times a second:
@@ -268,17 +268,98 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     const splatYolk = new THREE.MeshStandardMaterial({ color: 0xffb81c, emissive: 0x4a2a00, roughness: 0.25, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     const discGeo = new THREE.CircleGeometry(1, 16), shellGeo = new THREE.BoxGeometry(0.035, 0.004, 0.028);
     const splats2 = [], shells = [];                    // cracked egg splats, flying shell bits
-    function crackEgg(at, n) {                          // at = where the egg met the surface, n = the way the surface faces
-        const g = new THREE.Group();
-        const mk = (mat, x, y, r, sx, sy, z) => { const m = new THREE.Mesh(discGeo, mat); m.position.set(x, y, z); m.scale.set(r * sx, r * sy, 1); g.add(m); return m; };
-        const rr = () => Math.random();
-        mk(splatWhite, 0, 0, 0.11 + rr() * 0.04, 0.8 + rr() * 0.7, 0.8 + rr() * 0.7, 0);
-        for (let k = 0; k < 4; k++) { const a = rr() * 6.28, d = 0.08 + rr() * 0.07; mk(splatWhite, Math.cos(a) * d, Math.sin(a) * d, 0.02 + rr() * 0.03, 1 + rr() * 0.6, 1, 0.0005); }
-        mk(splatYolk, (rr() - 0.5) * 0.03, (rr() - 0.5) * 0.03, 0.036, 1, 0.9 + rr() * 0.2, 0.001);
-        g.position.copy(at).addScaledVector(n, 0.012);
-        g.quaternion.setFromUnitVectors(_z, n); g.rotateZ(rr() * 6.28);
-        scene.add(g); splats2.push({ g, age: 0 });
-        while (splats2.length > 28) { scene.remove(splats2[0].g); splats2.shift(); }
+    /* The splat is a patch of mesh draped over whatever it hit: every point of it is dropped onto the real surface, runs up into a corner
+       where two walls meet, and wraps over the edge of a ledge or a block. On a wall it also drips down. */
+    const _drU = new THREE.Vector3(), _drV = new THREE.Vector3(), _drO = new THREE.Vector3(), _drD = new THREE.Vector3(), _drT = new THREE.Vector3(), _drN = new THREE.Vector3(), _drS = new THREE.Vector3();
+    let dFlat = false;
+    const LIFT = 0.008, _eu0 = new THREE.Vector3(), _ev0 = new THREE.Vector3();
+    function drape(at, n, u, v, x, y, out) {              // where the point (x, y) of the flat splat ends up on the real surface: out = world point; returns false if there is no surface there
+        _drT.copy(at).addScaledVector(u, x).addScaledVector(v, y);                     // the spot on the flat plane
+        if (dFlat) { out.copy(_drT).addScaledVector(n, LIFT); return true; }            // on something movable: no draping, just a flat splat
+        const len = Math.hypot(x, y);
+        const face = (h, from) => { _drN.set(h.normal?.x ?? n.x, h.normal?.y ?? n.y, h.normal?.z ?? n.z); if (_drN.dot(_drS.copy(from).sub(_drT)) < 0 && _drN.dot(_drD) > 0) _drN.negate(); return _drN; };
+        if (len > 1e-4) {
+            _drO.copy(at).addScaledVector(n, 0.05); _drD.copy(_drT).addScaledVector(n, 0.05).sub(_drO).normalize();           // sideways, along the surface: a wall in the way (an inside corner)
+            const h = phys.castSurface(_drO, _drD, len);
+            if (h && !h.item && h.dist > 0.004) { _drN.set(h.normal?.x ?? -_drD.x, h.normal?.y ?? -_drD.y, h.normal?.z ?? -_drD.z); if (_drN.dot(_drD) > 0) _drN.negate(); out.set(h.point.x, h.point.y, h.point.z).addScaledVector(_drN, LIFT); return true; }
+        }
+        _drO.copy(_drT).addScaledVector(n, 0.2); _drD.copy(n).negate();                                            // straight down onto it
+        let h = phys.castSurface(_drO, _drD, 0.45);
+        if (h && !h.item && h.dist > 0.02) { _drN.set(h.normal?.x ?? n.x, h.normal?.y ?? n.y, h.normal?.z ?? n.z); if (_drN.dot(n) < 0) _drN.negate(); out.set(h.point.x, h.point.y, h.point.z).addScaledVector(_drN, LIFT); return true; }
+        if (len > 1e-4) {                                                                                       // off the edge of the surface: wrap over it and down the side
+            _drO.copy(_drT).addScaledVector(n, -0.05); _drD.copy(_drT).sub(at).normalize().negate();
+            h = phys.castSurface(_drO, _drD, len + 0.1);
+            if (h && h.normal && !h.item) {
+                const nw = _drN.set(h.normal.x, h.normal.y, h.normal.z); if (nw.dot(_drD) > 0) nw.negate();
+                const over = h.dist;                                                                            // how far past the edge this point wanted to be
+                _drS.copy(n).negate().addScaledVector(nw, n.clone().negate().dot(nw) * -1);                      // "down" along the side wall
+                if (_drS.lengthSq() > 1e-6) _drS.normalize();
+                out.set(h.point.x, h.point.y, h.point.z).addScaledVector(_drS, Math.min(over, 0.2)).addScaledVector(nw, LIFT); return true;
+            }
+        }
+        return false;
+    }
+    function patch(g, at, n, u, v, cx, cy, radiusAt, rings, segs, mat, lift = 0) {
+        const pos = [], idx = [], tmp = new THREE.Vector3();
+        const ok0 = drape(at, n, u, v, cx, cy, tmp); if (!ok0) return;
+        pos.push(tmp.x - at.x, tmp.y - at.y, tmp.z - at.z);
+        for (let r = 1; r <= rings; r++) for (let s = 0; s < segs; s++) {
+            const th = s / segs * Math.PI * 2, rad = radiusAt(th) * r / rings;
+            if (drape(at, n, u, v, cx + Math.cos(th) * rad, cy + Math.sin(th) * rad, tmp)) pos.push(tmp.x - at.x, tmp.y - at.y, tmp.z - at.z);
+            else { const prev = r === 1 ? 0 : 1 + (r - 2) * segs + s; pos.push(pos[prev * 3], pos[prev * 3 + 1], pos[prev * 3 + 2]); }      // no surface here: stay at the inner edge
+        }
+        for (let s = 0; s < segs; s++) { const a = 1 + s, b = 1 + (s + 1) % segs; idx.push(0, a, b); }
+        for (let r = 1; r < rings; r++) for (let s = 0; s < segs; s++) {
+            const a = 1 + (r - 1) * segs + s, b = 1 + (r - 1) * segs + (s + 1) % segs, c = 1 + r * segs + s, d = 1 + r * segs + (s + 1) % segs;
+            idx.push(a, c, b, b, c, d);
+        }
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+        if (lift) { const nn = geo.attributes.normal, pp = geo.attributes.position; for (let i = 0; i < pp.count; i++) pp.setXYZ(i, pp.getX(i) + nn.getX(i) * lift, pp.getY(i) + nn.getY(i) * lift, pp.getZ(i) + nn.getZ(i) * lift); }
+        const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.raycast = () => {}; g.add(m);
+    }
+    /* (re)build a splat's patches. On a wall the egg slowly runs: a thin trail of white stays behind and the yolk creeps down it. */
+    function buildSplat(s) {
+        const { pop, at, n, u, v, base, p1, p2, onWall, down, satellites } = s;
+        dFlat = !!s.flat;
+        for (const m of [...pop.children]) { pop.remove(m); m.geometry.dispose(); }
+        const dd = Math.atan2(down.y, down.x), slid = s.slid;
+        const white = th => {
+            let d = th - dd; d = Math.atan2(Math.sin(d), Math.cos(d));
+            return base * (1 + 0.14 * Math.sin(3 * th + p1) + 0.07 * Math.sin(5 * th + p2)) + (onWall ? (0.08 + slid) * Math.exp(-d * d / (0.05 + 0.5 / (1 + slid * 25))) : 0);
+        };
+        patch(pop, at, n, u, v, 0, 0, white, onWall ? 12 : 6, 26, splatWhite, 0);
+        for (const sa of satellites) patch(pop, at, n, u, v, sa.x, sa.y, th => sa.r * (1 + 0.25 * Math.sin(3 * th + sa.ph)), 2, 9, splatWhite, 0.0002);
+        const yx = down.x * slid * 0.8, yy = down.y * slid * 0.8;
+        patch(pop, at, n, u, v, s.yo.x + yx, s.yo.y + yy, th => s.ry * (1 + 0.08 * Math.sin(2 * th + p1)), 3, 14, splatYolk, 0.0006);
+    }
+    function crackEgg(at0, n0) {                         // at = where the egg met the surface, n = the way the surface faces
+        const rr = Math.random;
+        const at = at0.clone(), n = n0.clone().normalize();
+        const h = phys.castSurface(_drO.copy(at).addScaledVector(n, 0.15), _drD.copy(n).negate(), 0.4);        // find the real surface under the egg
+        let item = null;
+        if (h && h.normal) { at.set(h.point.x, h.point.y, h.point.z); n.set(h.normal.x, h.normal.y, h.normal.z); if (n.dot(n0) < 0) n.negate(); item = h.item || null; }
+        let nearMovable = !!item || !h;                                                                    // is anything movable (a chair, a prop) right there? then no splat
+        if (!nearMovable) {
+            const o = _drO.copy(at).addScaledVector(n, 0.12);
+            for (let k = 0; k < 8 && !nearMovable; k++) { const a = k / 8 * Math.PI * 2; _drD.set(0, 0, 0).addScaledVector(n.y > 0.9 || n.y < -0.9 ? _eu0.set(1, 0, 0) : _eu0.set(0, 1, 0), Math.cos(a)).addScaledVector(_ev0.crossVectors(n, _eu0).normalize(), Math.sin(a)).addScaledVector(n, -0.35).normalize(); const q = phys.castSurface(o, _drD, 0.4); if (q?.item) nearMovable = true; }
+            const q2 = phys.castSurface(o, _drD.copy(n).negate(), 0.5); if (q2?.item) nearMovable = true;
+        }
+        const flat = nearMovable; if (flat && !h) { at.copy(at0); n.copy(n0).normalize(); }                      // (on or beside something movable: a flat splat where it hit, not draped)                                                        // an egg that lands on something movable (or nothing solid) just bursts: no splat
+        const ref = Math.abs(n.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+        const u = new THREE.Vector3().crossVectors(ref, n).normalize(), v = new THREE.Vector3().crossVectors(n, u);
+        const onWall = Math.abs(n.y) < 0.6 && !flat;                                                       // (only a fixed wall lets it run; on something that moves it rides along)
+        const dl = Math.hypot(u.y, v.y) || 1, down = { x: -u.y / dl, y: -v.y / dl };                       // the way "down" points in the splat's own plane
+        const satellites = []; for (let k = 0; k < 4; k++) { const a = rr() * 6.28, d = 0.1 + rr() * 0.07; satellites.push({ x: Math.cos(a) * d, y: Math.sin(a) * d, r: 0.012 + rr() * 0.022, ph: rr() * 6 }); }
+        const root = new THREE.Group(), pop = new THREE.Group(); root.add(pop);
+        root.position.copy(at); scene.add(root);
+        const s = { g: root, pop, at, n, u, v, base: 0.11 + rr() * 0.03, p1: rr() * 6.28, p2: rr() * 6.28, onWall, down, satellites, yo: { x: (rr() - 0.5) * 0.03, y: (rr() - 0.5) * 0.03 }, ry: 0.034 + rr() * 0.008, slid: 0, built: 0, age: 0, flat };
+        buildSplat(s);
+        splats2.push(s);
+        while (splats2.length > 28) { const o = splats2.shift(); scene.remove(o.g); o.pop.children.forEach(q => q.geometry?.dispose()); }
+        eggShells(at, n);
+    }
+    function eggShells(at, n) {
+        const rr = Math.random;
         for (let k = 0; k < 7; k++) {
             const m = new THREE.Mesh(shellGeo, eggMat); m.position.copy(at).addScaledVector(n, 0.03);
             const v = new THREE.Vector3((rr() - 0.5) * 3, (rr() - 0.5) * 3, (rr() - 0.5) * 3).addScaledVector(n, 1.5 + rr() * 2.5);
@@ -294,9 +375,13 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         }
         for (let i = splats2.length - 1; i >= 0; i--) {
             const s = splats2[i]; s.age += dt;
-            if (s.age > 14) { scene.remove(s.g); splats2.splice(i, 1); continue; }
-            const k = s.age > 12 ? Math.max(0, (14 - s.age) / 2) : Math.min(1, s.age / 0.08 + 0.3);      // pops on, dries up at the end
-            s.g.scale.setScalar(k);
+            if (s.age > 9) { s.g.parent?.remove(s.g); s.pop.children.forEach(q => q.geometry?.dispose()); splats2.splice(i, 1); continue; }
+            if (s.onWall) {                                                                                 // it creeps down the wall, slower and slower
+                s.slid = 0.3 * (1 - Math.exp(-s.age / 4));
+                if (s.slid - s.built > 0.012 && s.age < 7.5) { s.built = s.slid; buildSplat(s); }
+            }
+            const k = s.age > 7.5 ? Math.max(0, (9 - s.age) / 1.5) : Math.min(1, s.age / 0.08 + 0.3);   // pops on, dries up at the end
+            s.pop.scale.setScalar(k);
         }
     }
     const _en = new THREE.Vector3(), _ec = new THREE.Vector3();
@@ -619,11 +704,11 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         return _sd.copy(a).addScaledVector(_sv, t).distanceTo(p);
     }
     const _top = new THREE.Vector3(), _bot = new THREE.Vector3(), _pt = new THREE.Vector3();
-    function hitMe(kind, at, vx, vz) {
+    function hitMe(kind, at, vx, vz, power = 1) {
         if (hitCool > 0) return false;
         hitCool = TOSS.hitCooldown;
         const l = Math.hypot(vx, vz) || 1;
-        knockPlayer(vx / l * TOSS.knock, vz / l * TOSS.knock);
+        knockPlayer(vx / l * TOSS.knock * power, vz / l * TOSS.knock * power);
         redFlash();
         mp?.sendHit(kind, at);
         return true;
@@ -677,7 +762,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             if (!b.mine && hitCool <= 0) {
                 const lv = b.body.linvel();
                 if (Math.hypot(lv.x, lv.y, lv.z) > 3 && distToSegment(_sp.set(t.x, t.y, t.z), _top, _bot) < TOSS.hitRadius) {
-                    hitMe('ball', [t.x, t.y, t.z], lv.x, lv.z);
+                    hitMe('ball', [t.x, t.y, t.z], lv.x, lv.z, Math.min(3.6, 1.6 + Math.hypot(lv.x, lv.y, lv.z) * 0.11));      // a ball shoves harder the faster it comes
                     if (b.egg) crackEgg(_ec.set(t.x, t.y, t.z), _en.set(-lv.x, 0.3, -lv.z).normalize());
                     removeBall(i);
                 }
@@ -700,7 +785,12 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                     continue;
                 }
             }
+            if (a.mine && fishGame) {                                                   // fish: did my arrow pass through one on the way?
+                _fa.copy(a.p); _fb.copy(a.p).addScaledVector(_d, hit ? hit.dist : step);
+                if (fishGame.arrowSegment(_fa, _fb)) { disposeArrow(a.mesh); arrows.splice(i, 1); continue; }
+            }
             if (hit) {
+                if (a.mine && fishGame && !hit.item) fishGame.surfaceHit(hit.point);          // (stuck in the wall: was that the bullseye?)
                 if (hit.tag === 'tower' && hit.point.y > TOSS.towerBodyY) waterSplash(hit, _d);          // water only comes out of the tank, not its legs
                 a.p.set(hit.point.x, hit.point.y, hit.point.z);
                 a.stuck = true; a.age = 0;
@@ -739,5 +829,5 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         for (const a of arrows) if (!a.stuck) out.push({ x: a.p.x, y: a.p.y, z: a.p.z, vx: a.v.x, vy: a.v.y, vz: a.v.z, r: 0.04 });
         return out;
     }
-    return { update, movers, firework, waterSplash, setPhotoGlow, spawnArrow, spawnBall, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
+    return { update, movers, firework, waterSplash, setPhotoGlow, spawnArrow, spawnBall, crackEgg, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
 }

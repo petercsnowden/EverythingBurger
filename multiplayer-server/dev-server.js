@@ -20,6 +20,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': '*' });
     res.end(Buffer.from(p.data.slice(23), 'base64'));
 });
+setInterval(() => { for (const r of rooms.values()) r.fishTick(); }, 500);
 const wss = new WebSocketServer({ server });
 server.listen(PORT);
 wss.on('connection', (ws, req) => {

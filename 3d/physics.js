@@ -519,6 +519,15 @@ export async function createPhysics({
         const body = hit.collider.parent();
         return { dist, normal: hit.normal ? { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z } : null, point: { x: from.x + dir.x * dist, y: from.y + dir.y * dist, z: from.z + dir.z * dist }, item: (body && itemByHandle.get(body.handle)) || null, tag: tagByHandle.get(hit.collider.handle) || null };
     }
+    /* Like castShot, but flying balls (including the egg that is breaking right there) are invisible to it: only the scenery and the furniture count. */
+    const G_SURFACE = 0x0040FF86;
+    function castSurface(from, dir, maxDist) {
+        const hit = world.castRayAndGetNormal(new RAPIER.Ray(from, dir), maxDist, true, undefined, G_SURFACE, playerCollider);
+        if (!hit) return null;
+        const dist = hit.timeOfImpact ?? hit.toi ?? 0;
+        const body = hit.collider.parent();
+        return { dist, normal: hit.normal ? { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z } : null, point: { x: from.x + dir.x * dist, y: from.y + dir.y * dist, z: from.z + dir.z * dist }, item: (body && itemByHandle.get(body.handle)) || null };
+    }
     function pushItem(item, dir, impulse, point) {
         hooks.onTouch?.(item);
         item.body.applyImpulseAtPoint({ x: dir.x * impulse, y: dir.y * impulse, z: dir.z * impulse }, point, true);
@@ -589,7 +598,7 @@ export async function createPhysics({
     }
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, castShot, pushItem,
+        pickChair, grab, release, shove, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
     };
 }

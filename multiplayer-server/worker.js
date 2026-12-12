@@ -50,6 +50,20 @@ export class Room {
         this.saveTimer = setTimeout(() => this.state.storage.put('rests', rests).catch(() => {}), 2000);
     }
 
+    #nextAlarm() {                                        // every 20 s, or sooner when a fish round is about to end
+        if (this.logic.size <= 0) return;
+        const left = this.logic.fishMsLeft();
+        const wait = left == null ? 20000 : Math.min(20000, left + 100);
+        return this.state.storage.setAlarm(Date.now() + wait).catch(() => {});
+    }
+
+    async alarm() {                                       // every 20 s while anyone is here: let go of connections that have gone quiet
+        await this.ready;
+        this.logic.sweepIdle();
+        this.logic.fishTick();
+        this.#nextAlarm();
+    }
+
     async fetch(request) {
         await this.ready;
         const pm = new URL(request.url).pathname.match(/^\/photo\/[a-z]+\/([a-f0-9]{8,32})$/);
@@ -65,7 +79,12 @@ export class Room {
         server.accept();
         const conn = { send: t => server.send(t), close: () => { try { server.close(1000, 'bye'); } catch { /* already closed */ } } };
         this.logic.connect(conn);
-        server.addEventListener('message', e => this.logic.message(conn, typeof e.data === 'string' ? e.data : ''));
+        this.state.storage.setAlarm(Date.now() + 20000).catch(() => {});          // start checking for silent connections
+        server.addEventListener('message', e => {
+            const had = this.logic.fishMsLeft() != null;
+            this.logic.message(conn, typeof e.data === 'string' ? e.data : '');
+            if (!had && this.logic.fishMsLeft() != null) this.#nextAlarm();                // a round just started: wake up when it ends
+        });
         const gone = () => this.logic.disconnect(conn);
         server.addEventListener('close', gone);
         server.addEventListener('error', gone);

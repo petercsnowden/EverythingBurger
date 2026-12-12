@@ -1,7 +1,7 @@
 /* Touch controls for phones and tablets: the buttons (Carry, Ball, Snap, More), the small menu, first-visit hints and the
    "turn your device sideways" note. Walking and looking are the two floating thumbs handled in 3d.js; this file is the rest. */
 
-export function createTouchUI({ prefs, savePrefs, has, grab, release, throwBall, snap, openAlbum, setKneel, isKneeling, resetObjects, resetJenga, canResetObjects, canResetJenga, toast }) {
+export function createTouchUI({ prefs, savePrefs, has, grab, release, throwBall, snap, openAlbum, setKneel, isKneeling, resetObjects, resetJenga, canResetObjects, canResetJenga, toast, react = null, faceUrl = null }) {
     const $ = id => document.getElementById(id);
     const root = document.createElement('div');
     root.id = 'touch-ui';
@@ -23,6 +23,9 @@ export function createTouchUI({ prefs, savePrefs, has, grab, release, throwBall,
             <button id="t-jenga" type="button">Reset Jenga</button>
             <button id="t-hand" type="button">Left-handed: off</button>
             <button id="t-speed" type="button">Look speed: normal</button>
+            <div id="t-react" role="group" aria-label="Reactions" hidden>
+                <button type="button" data-k="0" aria-label="Happy"></button><button type="button" data-k="1" aria-label="Angry"></button><button type="button" data-k="2" aria-label="Laughing"></button>
+            </div>
         </div>
         <div id="t-coach" hidden>
             <span class="c-left">Drag to <b>walk</b></span>
@@ -77,11 +80,16 @@ export function createTouchUI({ prefs, savePrefs, has, grab, release, throwBall,
         q('#t-jenga').hidden = !canResetJenga();
     };
     const setMenu = open => {
-        menu.hidden = !open; more.setAttribute('aria-expanded', String(open)); more.classList.toggle('on', open);
+        root.classList.toggle('menu-open', open); menu.hidden = !open; more.setAttribute('aria-expanded', String(open)); more.classList.toggle('on', open);
         if (open) label();
     };
     more.addEventListener('click', () => setMenu(menu.hidden));
     addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target) && !more.contains(e.target)) setMenu(false); }, true);
+    const reactRow = q('#t-react');
+    if (react && faceUrl) {                                                       // tap a face: it pops up over your head for everyone
+        reactRow.hidden = false;
+        reactRow.querySelectorAll('button').forEach(bn => { const k = +bn.dataset.k; bn.innerHTML = `<img alt="" src="${faceUrl(k)}">`; bn.addEventListener('click', () => { react(k); setMenu(false); }); });
+    }
     q('#t-kneel').addEventListener('click', () => { setKneel(!isKneeling()); label(); });
     q('#t-album').addEventListener('click', () => { setMenu(false); openAlbum(); });
     q('#t-reset').addEventListener('click', () => { resetObjects(); setMenu(false); toast('Objects put back'); });

@@ -310,6 +310,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
 
     /* ------------------------------------------------------------ the connection */
+    let fishHandler = null;
     let ws = null, connected = false, started = false, asleep = false, hiddenTimer = null, myId = null, retry = 1000, retryTimer = null, joinedAt = 0;
     let lastPose = '', poseTimer = 0, objTimer = 0, heartbeat = 0;
 
@@ -363,6 +364,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'hit': tossHandler?.hit(m); break;
             case 'flash': flashAvatar(m.id); break;
             case 'react': showReaction(m.id, m.k); break;
+            case 'fish': fishHandler?.(m); break;
             case 'full': pill.textContent = 'This room is full'; pill.className = 'off'; started = false; break;
             case 'join': addAvatar(m.id, m.name); break;
             case 'leave': removeAvatar(m.id); break;
@@ -449,7 +451,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
 
     /* reactions: a hand-drawn face pops up over your head for a couple of seconds (0 happy, 1 angry, 2 laughing) */
-    const faceTex = [];
+    const faceTex = [], faceUrls = [];
     function faceCanvas(k) {
         const S = 192, cv = document.createElement('canvas'); cv.width = cv.height = S;
         const g = cv.getContext('2d'); g.lineCap = 'round'; g.lineJoin = 'round';
@@ -632,7 +634,10 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         tieOf(id) { return avatars.get(id)?.tie ?? -1; },          // which tie somebody is wearing (-1: none)
         sendToss(k, p, v) { send({ t: 'toss', k, p: p.map(x => round(x)), v: v.map(x => round(x)) }); },
         sendFlash() { send({ t: 'flash' }); },
+        setFishHandler(h) { fishHandler = h; },
+        sendFish(o) { send(o); },
         react,
+        faceUrl(k) { faceUrls[k] ??= faceCanvas(k).toDataURL(); return faceUrls[k]; },
         flashAt,
         sendHit(k, p) { send({ t: 'hit', k, p: p.map(x => round(x)) }); },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },

@@ -19,6 +19,7 @@ const MUSEUM = {
     fill: 0.6,                 // soft ambient fill for the live view (photos light the scene properly instead)
     blocks: /^block[1-6]$/i,   // the six stacked blocks that get physics
     blockMass: 30,             // kg each
+    bullseye: { x: -54.45, y: 11.3, z: -6.41, r: 0.45 },              // the sketched bullseye on the tower ahead of where you arrive (shoot it with an arrow to start the fish; it faces +z)
     tieRack: { x: -57.0, z: 0.0, yaw: Math.PI / 2, scale: 0.36 },     // the tie rack on the walkway just ahead of where you arrive (yaw: which way it faces; its front is where you stand to browse)
     jenga: { x: -34.9, z: -9.45, floorY: -4.6, layers: 18, L: 0.66, W: 0.22, H: 0.13, mass: 8 },     // the Jenga tower in the lower gallery's east room (floorY = that room's floor)
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
@@ -774,7 +775,7 @@ loader.load(
 );
 
 let phys = null;
-let toss = null, wall = null, weather = null, ties = null, clouds = null, flashlights = null, touchUI = null;
+let fish = null, toss = null, wall = null, weather = null, ties = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
@@ -866,7 +867,10 @@ async function onLoaded(gltf) {
             if (IS_MUSEUM && !isTouch) {              // solid clouds that light up when fireworks burst near them (desktop only: phones keep it light)
                 try { const { createClouds } = await import('./clouds.js'); clouds = createClouds({ THREE, scene, camera, floorY: MUSEUM.spawn.y }); } catch (e) { console.warn('Clouds unavailable:', e); }
             }
-            toss = createToss({ THREE, scene, camera, player, phys, mp, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
+            if (IS_MUSEUM) {                                    // the fish game: shoot the sketched bullseye on the tower
+                try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, bullseye: MUSEUM.bullseye, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
+            }
+            toss = createToss({ THREE, scene, camera, player, phys, mp, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
         // the tie rack (museum only)
         if (IS_MUSEUM) {
@@ -922,7 +926,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get ties() { return ties; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -930,6 +934,7 @@ async function onLoaded(gltf) {
             const { createTouchUI } = await import('./touch.js');
             touchUI = createTouchUI({
                 prefs: touchPrefs, savePrefs: saveTouchPrefs, toast,
+                react: mp ? k => mp.react(k) : null, faceUrl: mp ? k => mp.faceUrl(k) : null,
                 has: { toss: () => !!toss, phys: () => !!phys },
                 grab: () => { if (!phys || photo.state !== 'idle') return; camera.getWorldDirection(aim); phys.grab(camera.position, aim); },
                 release: () => phys?.release(),
@@ -1027,6 +1032,32 @@ document.addEventListener('pointerlockchange', () => {
     }
 });
 
+/* the "?" button: the controls list again, any time */
+{
+    const btn = document.createElement('button');
+    btn.id = 'help-btn'; btn.type = 'button'; btn.textContent = '?'; btn.setAttribute('aria-label', 'Show the controls'); btn.setAttribute('aria-haspopup', 'dialog');
+    const card = document.createElement('div');
+    card.id = 'help'; card.className = 'panel hidden'; card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', 'Controls');
+    document.body.append(btn, card);
+    const close = () => {
+        if (card.classList.contains('hidden')) return;
+        card.classList.add('hidden'); document.body.classList.remove('help-on'); modalOpen = false; btn.setAttribute('aria-expanded', 'false');
+        if (!isTouch && entered) relockOnClick = true;
+    };
+    const open = () => {
+        const src = $('intro');
+        card.innerHTML = '<h1>Controls</h1>';
+        for (const sel of ['.keys', '.touch-note']) { const n = src.querySelector(sel); if (n) card.append(n.cloneNode(true)); }
+        const done = document.createElement('button'); done.type = 'button'; done.id = 'help-close'; done.textContent = 'Got it'; done.addEventListener('click', close); card.append(done);
+        card.classList.remove('hidden'); document.body.classList.add('help-on'); modalOpen = true; btn.setAttribute('aria-expanded', 'true');
+        keys.clear?.(); toss?.cancel?.(); phys?.release?.();
+        if (document.pointerLockElement) document.exitPointerLock();
+        done.focus({ preventScroll: true });
+    };
+    btn.addEventListener('click', () => (card.classList.contains('hidden') ? open() : close()));
+    addEventListener('keydown', e => { if (e.code === 'Escape' && !card.classList.contains('hidden')) { close(); e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+}
+
 addEventListener('keydown', e => {
     if (wall?.zoomed) { if (e.code === 'Escape' || e.code === 'Enter') wall.close(); e.preventDefault(); return; }     // a photo from the wall is on screen
     if (albumOpen) {
@@ -1059,7 +1090,7 @@ addEventListener('keydown', e => {
     if (e.code === 'BracketRight') { if (!e.repeat) focusHoldStart(1); e.preventDefault(); return; }
     if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
     if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen) { toss.throwBall(); return; }
-    if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
+    if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if (e.code === 'Space' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
@@ -1339,6 +1370,7 @@ async function snapPhoto() {
     const cv = document.createElement('canvas');
     cv.width = Math.round(canvas.width * k); cv.height = Math.round(canvas.height * k);
     cv.getContext('2d').drawImage(canvas, 0, 0, cv.width, cv.height);
+    try { const fx = await import('./photofx.js'); fx.applyTieFilter(cv, photo.tie ?? -1); } catch (e) { console.warn('Tie photo look unavailable:', e); }      // the tie you are wearing adds its look on phones too
     const fl = $('snap-flash') || Object.assign(document.body.appendChild(document.createElement('div')), { id: 'snap-flash' });
     fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
     navigator.vibrate?.(20);
@@ -1397,7 +1429,7 @@ async function takePhoto() {
         camera.updateMatrixWorld(true);
         scene.updateMatrixWorld(true);
         museumSky(true);
-        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
+        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
         weather?.setVisible(false);         // (rain and snow are only for the live view)
         mp?.setTagsVisible(false);          // (name tags are flat pictures the ray tracer can't draw; the camera heads do show up in photos)
@@ -1614,7 +1646,7 @@ function exitPhoto(relock = true) {
     photo.cancelDenoise?.();
     softenSun(false);
     museumSky(false);
-    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false);
+    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); fish?.setPhotoMode(false);
     mp?.setTagsVisible(true);
     weather?.setVisible(true);
     renderer.toneMappingExposure = 1;
@@ -1844,7 +1876,7 @@ function frame() {
     syncCamera();
     camera.getWorldDirection(aim);
     mp?.update(dt);
-    toss?.update(dt);
+    toss?.update(dt); fish?.update(dt);
     weather?.update(dt);
     ties?.update(dt);
     flashlights?.update(dt);

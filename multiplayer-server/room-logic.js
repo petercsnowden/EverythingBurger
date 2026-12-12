@@ -30,6 +30,8 @@ export function cleanName(raw, fallback) {
     return s || fallback;
 }
 
+export const FISH = { durMs: 120000, gap: 1.45 };
+
 export class RoomLogic {
     /* options.onRestsChanged(restsObject): called (rarely) when the remembered object positions change, so the host can save them. */
     constructor({ rests = {}, photos = [], onRestsChanged = null, onPhotos = null, now = () => Date.now() } = {}) {
@@ -41,6 +43,8 @@ export class RoomLogic {
         this.onPhotos = onPhotos;                            // (added, droppedIds) so the host can save them
         this.now = now;
         this.nextId = 1;
+        this.fish = null;                  // the fish round that is on: { id, seed, start, claimed:Set, scores:Map(id -> {name, score}) }
+        this.fishId = 0; this.fishFreeAt = 0;
     }
 
     get size() { return this.players.size; }
@@ -110,6 +114,8 @@ export class RoomLogic {
                 me.reactAt = t;
                 return this.#broadcast({ t: 'react', id: conn.id, k }, conn.id);
             }
+            case 'fishstart': return this.#fishStart();
+            case 'fishhit': return this.#fishHit(conn, me, m);
             case 'claim': return this.#claim(conn, m);
             case 'objs': return this.#objs(conn, m);
             case 'rest': return this.#rest(conn, m);
@@ -126,6 +132,32 @@ export class RoomLogic {
             }
         }
     }
+
+    #fishMsg(f, left) {
+        return { t: 'fish', op: 'start', id: f.id, seed: f.seed, left, claimed: [...f.claimed], scores: [...f.scores].map(([id, e]) => ({ id, name: e.name, score: e.score })) };
+    }
+    #fishStart() {                                                                          // somebody shot the bullseye
+        const t = this.now();
+        if (this.fish || t < this.fishFreeAt) return;
+        this.fish = { id: ++this.fishId, seed: Math.floor(Math.random() * 1e9), start: t, claimed: new Set(), scores: new Map() };
+        this.#broadcast(this.#fishMsg(this.fish, FISH.durMs));
+    }
+    #fishHit(conn, me, m) {
+        const f = this.fish, t = this.now();
+        if (!f || !Number.isInteger(m.i) || m.i < 0 || m.i > 120 || !Number.isInteger(m.v) || m.v < 1 || m.v > 5) return;
+        if (f.claimed.has(m.i) || m.i * FISH.gap > (t - f.start) / 1000 + 2) return;       // already shot, or it can't be out yet
+        f.claimed.add(m.i);
+        const e = f.scores.get(conn.id) ?? { name: me.name, score: 0 }; e.score += m.v; e.name = me.name; f.scores.set(conn.id, e);
+        this.#broadcast({ t: 'fish', op: 'hit', id: f.id, i: m.i, v: m.v, by: conn.id, name: e.name, score: e.score });
+    }
+    fishTick() {                                                                            // (the host calls this: ends the round when its time is up)
+        const f = this.fish, t = this.now();
+        if (!f || t - f.start < FISH.durMs) return;
+        this.fish = null; this.fishFreeAt = t + 4000;
+        const scores = [...f.scores].map(([id, e]) => ({ id, name: e.name, score: e.score })).sort((a, b) => b.score - a.score);
+        this.#broadcast({ t: 'fish', op: 'end', id: f.id, scores });
+    }
+    fishMsLeft() { return this.fish ? Math.max(0, FISH.durMs - (this.now() - this.fish.start)) : null; }
 
     sweepIdle() { this.#sweep(this.now()); }          // (the host calls this on a timer, so a silent connection is let go even when nobody else is sending)
 
@@ -152,6 +184,7 @@ export class RoomLogic {
         for (const [i, o] of this.owners) owned.push({ i, id: o.id, tf: o.tf });
         conn.send(JSON.stringify({ t: 'welcome', id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
         this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
+        if (this.fish) conn.send(JSON.stringify(this.#fishMsg(this.fish, this.fishMsLeft())));      // joined while a fish round is on
     }
 
     wall() { return [...this.photos.values()].map(p => ({ id: p.id, name: p.name, slot: p.slot, ts: p.ts })); }
