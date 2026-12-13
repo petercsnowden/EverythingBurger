@@ -136,7 +136,7 @@ export async function createPhysics({
 
     const FOOT = HALF + RADIUS;                    // capsule centre -> sole of the foot
     const player = { x: playerStart.x, z: playerStart.z, y: (playerStart.y ?? floorTop) + FOOT + 0.02 };   // y = capsule centre
-    let vy = 0;
+    let vy = 0, grounded = false;
     // Returns where the visitor's feet are: { x, y, z } (y only changes in the museum).
     function movePlayer(dx, dz, dt = 1 / 60) {
         let dy = 0;
@@ -158,12 +158,14 @@ export async function createPhysics({
         player.x += m.x; player.z += m.z;
         if (vertical) {
             player.y += m.y;
-            if (cc.computedGrounded() || m.y > dy + 1e-4) vy = 0;
+            grounded = cc.computedGrounded();
+            if (grounded || m.y > dy + 1e-4) vy = 0;
             if (player.y - FOOT < respawnBelow) { teleportPlayer(playerStart.x, playerStart.z, playerStart.y ?? floorTop); }
         }
         playerBody.setNextKinematicTranslation({ x: player.x, y: vertical ? player.y : playerBody.translation().y, z: player.z });
         return { x: player.x, y: player.y - FOOT, z: player.z };
     }
+    function jump(speed = 5) { if (vertical && grounded) { vy = speed; grounded = false; return true; } return false; }       // (museum only: the bedroom's floor is flat, 3d.js hops the camera there)
     function teleportPlayer(x, z, feetY) {
         player.x = x; player.z = z;
         if (feetY !== undefined) player.y = feetY + FOOT + 0.02;
@@ -618,7 +620,7 @@ export async function createPhysics({
     }
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
+        pickChair, grab, release, shove, jump, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
     };
 }

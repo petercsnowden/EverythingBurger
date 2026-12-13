@@ -1092,10 +1092,12 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen) { toss.throwBall(); return; }
     if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
+    if (e.code === 'Digit9' && !e.repeat && entered && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { jumpOn = !jumpOn; toast(jumpOn ? 'Jumping on (Space)' : 'Jumping off', 1500); return; }
     if (e.code === 'Space' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
-        phys.grab(camera.position, aim);
-    }
+        const held = phys.grab(camera.position, aim);
+        if (!held && jumpOn && !modalOpen && !camPanelOpen) doJump();                  // (with jumping on, Space jumps unless there is a block to pick up)
+    } else if (e.code === 'Space' && !e.repeat && entered && jumpOn && !modalOpen && !camPanelOpen) doJump();
     keys.add(e.code);
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
@@ -1217,6 +1219,20 @@ function look(dx, dy) {
     if (photo.state !== 'idle') return;
     player.yaw -= dx * LOOK_SPEED / zoom;
     player.pitch = THREE.MathUtils.clamp(player.pitch - dy * LOOK_SPEED / zoom, -1.45, 1.45);
+}
+
+/* ------------------------------------------------------------------ jumping (press 9 to turn it on, then Space) */
+let jumpOn = false, jumpY = 0, jumpV = 0, jumpBase = 0;
+function doJump() {
+    if (phys?.vertical) { phys.jump(5.2); return; }                    // museum: a real jump through the physics
+    if (jumpY > 0 || jumpV !== 0) return;                              // bedroom: the floor is flat, so the eyes just hop
+    jumpBase = player.pos.y; jumpV = 4.4;
+}
+function updateJump(dt) {
+    if (phys?.vertical || (jumpY <= 0 && jumpV === 0)) return;
+    jumpV -= 9.81 * dt; jumpY += jumpV * dt;
+    if (jumpY <= 0) { jumpY = 0; jumpV = 0; }
+    player.pos.y = jumpBase + jumpY;
 }
 
 /* ------------------------------------------------------------------ kneel (hold Shift) */
@@ -1869,6 +1885,7 @@ function frame() {
 
     const dt = Math.min(clock.getDelta(), 0.1);
     step(dt);
+    updateJump(dt);
     updateZoom(dt);
     updateFocusAid(dt);
     updateKneel(dt);
