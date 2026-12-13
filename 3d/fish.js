@@ -17,10 +17,11 @@ const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(
 /* what fish number i is: its kind, when it appears, and the loop it flies */
 function spec(seed, i, floorY) {
     const r = mulberry((seed ^ Math.imul(i + 1, 2654435761)) >>> 0);
-    const k = r(), type = k < 0.34 ? 'short' : k < 0.58 ? 'long' : k < 0.8 ? 'catfish' : 'angler';
-    const hue = r();
+    const k = r(), hue = r(), zig = i >= 3 && r() < 0.1, dk = r(), dr = r();                  // zig: now and then a really fast, zig-zaggy one that sticks around much longer
+    const type = zig ? 'short' : k < 0.34 ? 'short' : k < 0.58 ? 'long' : k < 0.8 ? 'catfish' : 'angler';
+    const dodge = zig ? 0.55 : dk < 0.4 ? 0.4 + dr * 0.55 : 0;                                  // some kinds of fish see arrows coming and jink out of the way
     return {
-        i, type, size: SIZE[type] * (0.85 + r() * 0.3), spawn: i * GAP + r() * 0.6, life: 12 + r() * 5,
+        i, type, zig, dodge, size: SIZE[type] * (zig ? 0.8 : 0.85 + r() * 0.3), spawn: i * GAP + r() * 0.6, life: zig ? 36 + r() * 8 : 12 + r() * 5,
         hue, radius: 13 + r() * 18, y: floorY + 5 + r() * 15, w: (0.12 + r() * 0.08) * (r() < 0.5 ? -1 : 1), th0: r() * Math.PI * 2, ph: r() * 6.28,
     };
 }
@@ -95,6 +96,7 @@ function drawTubes(mesh, polys, rad, seed, wobble, from = 0, to = 1, swim = 0, t
 }
 
 /* ---------- the fish models: real low-poly fish, each with its edge list so an orange marker outline can be drawn round whatever silhouette you see ---------- */
+const hashRun = n => { const x = Math.sin(n * 91.7 + 12.3) * 43758.5453; return x - Math.floor(x); };
 const MODEL = { short: 'sardine', long: 'salmon', catfish: 'catfish', angler: 'angler' };
 
 async function loadModel(THREE, loader, name) {
@@ -152,7 +154,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
     /* ---------- a round ---------- */
     let round = null;                    // { id, seed, start (performance.now ms), claimed:Set, fish:Map(i -> live), local }
     const scores = new Map();            // player id -> { name, score }
-    const _y = new THREE.Vector3(0, 1, 0), _qw = new THREE.Quaternion(), _cl = new THREE.Vector3(), _e1 = new THREE.Vector3(), _x = new THREE.Vector3(1, 0, 0), _p = new THREE.Vector3(), _q = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3();
+    const _od = new THREE.Vector3(), _ax = new THREE.Vector3(), _a0 = new THREE.Vector3(), _a1 = new THREE.Vector3(), _y = new THREE.Vector3(0, 1, 0), _qw = new THREE.Quaternion(), _cl = new THREE.Vector3(), _e1 = new THREE.Vector3(), _x = new THREE.Vector3(1, 0, 0), _p = new THREE.Vector3(), _q = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3();
     const me = () => mp?.myId ?? 'me';
     const online = () => !!(mp && mp.connected);
     const now = () => performance.now();
@@ -186,7 +188,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
 
     /* ---------- messages from the server (or from ourselves, when offline) ---------- */
     function onMsg(m) {
-        if (m.op === 'start') startRound(m.id, m.seed, m.left ?? DUR * 1000, m.claimed ?? [], m.scores ?? [], !!m.local);
+        if (m.op === 'start') { gameOverAt = 0; startRound(m.id, m.seed, m.left ?? DUR * 1000, m.claimed ?? [], m.scores ?? [], !!m.local); }
         else if (m.op === 'hit') {
             if (!round || m.id !== round.id) return;
             round.claimed.add(m.i);
@@ -195,7 +197,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
             refreshTag();
         } else if (m.op === 'end') {
             if (!round || m.id !== round.id) return;
-            round.over = true; refreshTag(); tag.classList.add('hidden');
+            round.over = true; gameOverAt = now(); refreshTag(); tag.classList.add('hidden');
             const list = m.scores ?? [];
             if (!list.length || !(list[0].score > 0)) showBanner("Time's up", 'Nobody caught a fish');
             else {
@@ -245,7 +247,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
             const m = new THREE.Mesh(p.geo, mat); m.raycast = () => {}; m.frustumCulled = false; mesh.add(m); mats.push(mat);
         }
         fishRoot.add(mesh);
-        const f = { s, mesh, mats, cut, md, col, pos: new THREE.Vector3(), dying: false, path: planPath(s), vel: new THREE.Vector3() };
+        const f = { s, mesh, mats, cut, md, col, pos: new THREE.Vector3(), dying: false, path: planPath(s), vel: new THREE.Vector3(), off: new THREE.Vector3(), offT: new THREE.Vector3(), offHold: 0, dodgeCool: 0 };
         round.live.set(s.i, f); return f;
     }
     function removeLive(i, f) { killFish(f); round.live.delete(i); }
@@ -270,11 +272,12 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         const n = Math.ceil((s.life + 1.5) / DTP) + 2, P = new Float32Array(n * 3), pos = place(s, s.spawn, new THREE.Vector3()), r = s.size * 0.55, dir = new THREE.Vector3(), des = new THREE.Vector3(), cand = new THREE.Vector3(), tgt = new THREE.Vector3(), side = new THREE.Vector3();
         for (let tries = 0; tries < 20 && clearance(pos, _up, r) < r * 0.9; tries++) pos.y += 2.5;                 // it started inside something: come up out of it
         place(s, s.spawn + 0.8, tgt); dir.subVectors(tgt, pos).normalize();
-        const speed = 4.6;
+        const zig = s.zig, speed = zig ? 11 : 4.6, TS = zig ? 2.6 : 1;
         for (let k = 0; k < n; k++) {
             P[k * 3] = pos.x; P[k * 3 + 1] = pos.y; P[k * 3 + 2] = pos.z;
-            place(s, s.spawn + k * DTP + 1.0, tgt); des.subVectors(tgt, pos); if (des.lengthSq() > 1e-6) des.normalize(); else des.copy(dir);
-            dir.lerp(des, 0.16).normalize();
+            place(s, s.spawn + (k * DTP + 1.0) * TS, tgt); des.subVectors(tgt, pos); if (des.lengthSq() > 1e-6) des.normalize(); else des.copy(dir);
+            if (zig) { const leg = Math.floor(k * DTP / 0.55), sg = hashRun(leg * 7 + s.i) < 0.5 ? -1 : 1; des.applyAxisAngle(_up, sg * (0.9 + hashRun(leg + s.i * 3) * 0.7)); des.y += (hashRun(leg * 3 + s.i) - 0.5) * 0.9; des.normalize(); }      // a sharp new turn every half second or so
+            dir.lerp(des, zig ? 0.55 : 0.16).normalize();
             const look = speed * 1.1 + r;
             if (clearance(pos, dir, look) < look) {            // something ahead: look for a free direction (turning one way or the other, up, down) and bend towards it
                 let best = null, bestD = -1;
@@ -297,20 +300,27 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
 
     /* ---------- a fish whose time is up falls as a physical object, lies about for a while, then is wiped away ---------- */
     const corpses = [], corpseRoot = new THREE.Group(); group.add(corpseRoot);
+    let gameOverAt = 0;                                    // when the last game ended (0: one is on, or none has been played)
     function dropFish(f) {
         fishRoot.remove(f.mesh); corpseRoot.add(f.mesh);
         if (f.cut) { f.cut.uHi.value = 0.5; f.cut.uLo.value = -1; }
         let body = null;
         if (phys?.addFishBody) { try { body = phys.addFishBody(f.pos, f.vel, f.s.size * 0.5, f.s.size * 0.09, f.mesh.quaternion); } catch (e) { body = null; } }
-        corpses.push({ f, body, age: 0, wipe: 0, vy: 0 });
-        if (corpses.length > 10) { const old = corpses.find(o => o.age < 14); if (old) old.age = 14; }                     // too many lying about: the oldest starts to be wiped away
+        corpses.push({ f, body, age: 0, rid: round?.id ?? 0, fadeAt: 0, fade: 0, vy: 0 });
+        if (corpses.length > 12) { const old = corpses.find(o => !o.fadeAt); if (old) old.fadeAt = 1; }                     // too many lying about: the oldest starts to fade
     }
     function updateCorpses(dt) {
+        const tNow = now();
         for (let c = corpses.length - 1; c >= 0; c--) {
             const o = corpses[c], f = o.f; o.age += dt;
             if (o.body) { const p = o.body.translation(), q = o.body.rotation(); f.mesh.position.set(p.x, p.y, p.z); f.mesh.quaternion.set(q.x, q.y, q.z, q.w); }
-            else { o.vy -= 9 * dt; f.mesh.position.y += o.vy * dt; if (f.mesh.position.y < floorY - 8) o.age = 99; }                 // (no physics available: it just falls)
-            if (o.age > 14) { o.wipe += dt / 1.2; f.cut.uHi.value = 0.5 - o.wipe; if (o.wipe >= 1) { if (o.body) phys.removeBody(o.body); killFish(f); corpses.splice(c, 1); } }
+            else { o.vy -= 9 * dt; f.mesh.position.y += o.vy * dt; if (f.mesh.position.y < floorY - 8) o.fadeAt = 1; }                 // (no physics available: it just falls)
+            if (!o.fadeAt && ((gameOverAt && !(round && !round.over)) || (round && o.rid !== round.id) || o.age > 150)) o.fadeAt = tNow + 400 + Math.random() * 3500;       // the game is over (or a new one began): they start to fade, one by one
+            if (o.fadeAt && tNow >= o.fadeAt) {
+                if (!o.fade) for (const m of f.mats) { m.transparent = true; m.depthWrite = false; m.needsUpdate = true; }
+                o.fade += dt / 2.2; for (const m of f.mats) m.opacity = Math.max(0, 1 - o.fade);
+                if (o.fade >= 1) { if (o.body) phys.removeBody(o.body); killFish(f); corpses.splice(c, 1); }
+            }
         }
     }
 
@@ -344,6 +354,13 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
             const over = round.over || t > DUR;
             if (u > s.life || over && t > DUR + 0.2) { dropFish(f); round.live.delete(i); continue; }          // its time is up: it falls
             pathAt(f, t, f.pos); pathAt(f, t + 0.25, _v).sub(f.pos); f.vel.copy(_v).multiplyScalar(4);
+            if (f.s.dodge) {                                                                              // dodging: slide sideways out of the arrow's line, then drift back
+                f.dodgeCool = Math.max(0, f.dodgeCool - dt); f.offHold -= dt; if (f.offHold <= 0) f.offT.set(0, 0, 0);
+                f.off.lerp(f.offT, 1 - Math.exp(-(f.offT.lengthSq() > 0 ? 14 : 3) * dt));
+                const ol = f.off.length();
+                if (ol > 0.05) { _od.copy(f.off).divideScalar(ol); const room = clearance(f.pos, _od, ol + 0.7) - 0.7; if (room < ol) f.off.setLength(Math.max(0, room)); }
+                f.pos.add(f.off);
+            }
             if (_v.lengthSq() > 1e-8) { _v.normalize(); f.mesh.quaternion.setFromUnitVectors(_x, _v); _qw.setFromAxisAngle(_y, Math.sin(now() / 190 + i) * 0.13); f.mesh.quaternion.multiply(_qw); }          // (a little tail-wag)
             f.mesh.position.copy(f.pos); f.mesh.scale.setScalar(s.size);
             const drawIn = Math.min(1, u / DRAW);
@@ -360,16 +377,37 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         if (!isRaining()) return false;
         if (bullseyeSegment(a, b)) tryStart();
         if (!round || round.over) return false;
-        const t = elapsed();
+        const len = a.distanceTo(b), n = Math.max(1, Math.ceil(len / 0.25));
         for (const [i, f] of round.live) {
             if (f.dying || round.claimed.has(i)) continue;
-            if (segHit(a, b, f.pos, f.s.size * 0.6)) {
-                const v = VALUE[f.s.type]; round.claimed.add(i); pop(f, v, true);
-                if (online() && !round.local) mp.sendFish({ t: 'fishhit', i, v }); else localHit(i, v);
-                return true;
+            const half = f.s.size * 0.28, rad = f.s.size * 0.17;                                  // a snug capsule along the fish's body: arrows have to be fairly precise
+            _ax.copy(_x).applyQuaternion(f.mesh.quaternion);
+            _a0.copy(f.pos).addScaledVector(_ax, -half); _a1.copy(f.pos).addScaledVector(_ax, half);
+            for (let k = 0; k <= n; k++) {
+                _p.lerpVectors(a, b, k / n); _q.subVectors(_a1, _a0); const l2 = _q.lengthSq(), u = Math.max(0, Math.min(1, _r.subVectors(_p, _a0).dot(_q) / l2));
+                if (_r.copy(_a0).addScaledVector(_q, u).distanceTo(_p) < rad) {
+                    const v = VALUE[f.s.type]; round.claimed.add(i); pop(f, v, true);
+                    if (online() && !round.local) mp.sendFish({ t: 'fishhit', i, v }); else localHit(i, v);
+                    return true;
+                }
             }
         }
         return false;
+    }
+    function arrowNear(p, d) {                                                 // an arrow is flying: the fish that dodge may jink away from it
+        if (!round || round.over) return;
+        for (const f of round.live.values()) {
+            if (!f.s.dodge || f.dying || f.dodgeCool > 0) continue;
+            _q.subVectors(f.pos, p); const along = _q.dot(d);
+            if (along < 1.5 || along > 16) continue;
+            _r.copy(_q).addScaledVector(d, -along); const miss = _r.length();
+            if (miss > f.s.size * 0.5 + 1.4) continue;                                           // it isn't coming at me
+            f.dodgeCool = 0.9;
+            if (Math.random() > f.s.dodge) continue;                                             // (this one wasn't quick enough)
+            if (miss < 0.05) _r.set(-d.z, 0, d.x).normalize(); else _r.normalize();
+            if (Math.random() < 0.3) _r.y += 0.9 * (Math.random() < 0.5 ? -1 : 1);
+            f.offT.copy(_r.normalize()).multiplyScalar(f.s.size * 0.55 + 1.6 + along * 0.06); f.offHold = 0.7;
+        }
     }
     function tryStart() {                                                       // the bullseye was hit
         if (!isRaining()) return;
@@ -385,7 +423,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
     function bullseyeSegment(a, b) { return segHit(a, b, bullCenter, B.r * 1.25); }            // an arrow passing through the target's circle
 
     function setPhotoMode(on) { photoHide = on; group.visible = !on; }
-    return { update, arrowSegment, surfaceHit, setPhotoMode, get active() { return !!round && !round.over; }, debugStart: localStart, debugForce: () => { forceOn = true; },
-        debug: () => ({ live: round ? round.live.size : 0, first: round ? [...round.live.values()].filter(f => !f.dying).map(f => ({ x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type }))[0] ?? null : null, corpses: corpses.map(o => +o.f.mesh.position.y.toFixed(1)), list: round ? [...round.live.values()].map(f => ({ x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type })) : [], types: round ? [...new Set([...round.live.values()].map(f => f.s.type))] : [] }),
+    return { update, arrowSegment, arrowNear, surfaceHit, setPhotoMode, get active() { return !!round && !round.over; }, debugStart: localStart, debugForce: () => { forceOn = true; },
+        debug: () => ({ live: round ? round.live.size : 0, first: round ? [...round.live.values()].filter(f => !f.dying).map(f => ({ x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type }))[0] ?? null : null, corpses: corpses.map(o => +o.f.mesh.position.y.toFixed(1)), list: round ? [...round.live.values()].map(f => ({ plen: (() => { let L = 0, P = f.path; for (let k = 3; k < P.length; k += 3) L += Math.hypot(P[k]-P[k-3], P[k+1]-P[k-2], P[k+2]-P[k-1]); return L / (f.s.life + 1.5); })(), i: f.s.i, size: f.s.size, zig: f.s.zig, dodge: f.s.dodge, x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type })) : [], types: round ? [...new Set([...round.live.values()].map(f => f.s.type))] : [] }),
         debugSkip: sec => { if (round) round.start -= sec * 1000; } };
 }

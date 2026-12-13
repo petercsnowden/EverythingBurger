@@ -145,6 +145,8 @@ export async function createPhysics({
         // Shove any chair or block we are leaning on: it moves along with the walker.
         if (dt > 0 && (dx || dz)) for (let i = 0, n = cc.numComputedCollisions(); i < n; i++) {
             const body = cc.computedCollision(i)?.collider?.parent();
+            const pb = body && pushables.get(body.handle);
+            if (pb) { let vx = dx / dt, vz = dz / dt; const sp = Math.hypot(vx, vz); if (sp > 3.2) { vx *= 3.2 / sp; vz *= 3.2 / sp; } pb.setLinvel({ x: vx, y: pb.linvel().y + 0.4, z: vz }, true); continue; }       // a fallen fish: walk into it and it gets pushed along
             const ch = body && itemByHandle.get(body.handle);
             if (!ch || ch.small) continue;
             let vx = dx / dt, vz = dz / dt;
@@ -511,11 +513,14 @@ export async function createPhysics({
         body.setLinvel({ x: (v.x - k * n.x) * 0.92, y: v.y - k * n.y, z: (v.z - k * n.z) * 0.92 }, true);
     }
     /* A fish that has run out of time falls to the floor as a small tumbling body (it hits the furniture and the walls, not the visitor). */
+    const G_FISH = 0x0042FFFF;   // fish that have fallen: they bump into everything, the visitor (who can push them), the mountain and thrown balls
+    const pushables = new Map();
     function addFishBody(pos, vel, halfLen, halfRad, quat) {
         const body = world.createRigidBody(
             RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w }).setLinvel(vel.x, vel.y, vel.z).setAngvel({ x: (Math.random() - 0.5) * 6, y: (Math.random() - 0.5) * 3, z: (Math.random() - 0.5) * 6 }).setCcdEnabled(true).setLinearDamping(0.15).setAngularDamping(0.6),
         );
-        world.createCollider(RAPIER.ColliderDesc.cuboid(halfLen, halfRad, halfRad * 0.7).setMass(0.7).setRestitution(0.3).setFriction(0.7).setCollisionGroups(G_SMALL), body);
+        world.createCollider(RAPIER.ColliderDesc.cuboid(halfLen, halfRad, halfRad * 0.7).setMass(0.7).setRestitution(0.3).setFriction(0.7).setCollisionGroups(G_FISH), body);
+        pushables.set(body.handle, body);
         return body;
     }
     /* Like castSurface but only the fixed museum counts (no furniture, nothing that moves): the fish steer by it, and it must give every player the same answer. */
@@ -525,7 +530,7 @@ export async function createPhysics({
         const dist = hit.timeOfImpact ?? hit.toi ?? 0;
         return { dist, normal: hit.normal ? { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z } : null };
     }
-    function removeBody(body) { try { world.removeRigidBody(body); } catch { /* already gone */ } }
+    function removeBody(body) { pushables.delete(body.handle); try { world.removeRigidBody(body); } catch { /* already gone */ } }
     /* Sweep a short line (one frame of an arrow's flight). Returns { dist, point, item } or null. */
     function castShot(from, dir, maxDist) {
         const hit = world.castRayAndGetNormal(new RAPIER.Ray(from, dir), maxDist, true, undefined, G_SHOT, playerCollider);

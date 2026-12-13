@@ -786,6 +786,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                     continue;
                 }
             }
+            if (fishGame) safeFish(() => fishGame.arrowNear?.(a.p, _d));                 // (fish that dodge watch every arrow, anyone's)
             if (a.mine && fishGame) {                                                   // fish: did my arrow pass through one on the way?
                 _fa.copy(a.p); _fb.copy(a.p).addScaledVector(_d, hit ? hit.dist : step);
                 if (safeFish(() => fishGame.arrowSegment(_fa, _fb))) { disposeArrow(a.mesh); arrows.splice(i, 1); continue; }
