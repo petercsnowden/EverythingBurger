@@ -9,7 +9,7 @@ const DRAW = 1.1;                        // seconds a fish takes to be drawn in,
 const MAX_FISH = Math.ceil(DUR / GAP) + 2;
 const VALUE = { short: 1, long: 1, catfish: 1, angler: 1 };                                // every fish is one point (the kinds only look different)
 const ORANGE = 0xff6031;                                                                       // the arrows' orange linework
-const SIZE = { short: 2.6, long: 4.6, catfish: 3.6, angler: 3.4 };                            // metres nose to tail
+const SIZE = { short: 3.0, long: 4.8, catfish: 3.8, angler: 3.2 };                            // metres nose to tail
 const CENTER = { x: -40, z: -2 };        // the fish loop round the part of the museum you start in
 
 const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -93,6 +93,68 @@ function drawTubes(mesh, polys, rad, seed, wobble, from = 0, to = 1, swim = 0, t
     pos.needsUpdate = true;
 }
 
+/* ---------- the fish models: real low-poly fish, each with its edge list so an orange marker outline can be drawn round whatever silhouette you see ---------- */
+const MODEL = { short: 'sardine', long: 'salmon', catfish: 'catfish', angler: 'angler' };
+const MAX_EDGES = 200;
+
+async function loadModel(THREE, loader, name) {
+    const g = await loader.loadAsync(`./models/fish/${name}.glb`);
+    g.scene.updateMatrixWorld(true);
+    const parts = []; g.scene.traverse(o => { if (o.isMesh) parts.push({ geo: o.geometry.clone().applyMatrix4(o.matrixWorld), mat: o.material }); });
+    const box = new THREE.Box3(); for (const p of parts) { p.geo.computeBoundingBox(); box.union(p.geo.boundingBox); }
+    const c = box.getCenter(new THREE.Vector3()), len = box.max.x - box.min.x, flip = HEAD[name] < 0 ? -1 : 1;
+    const m = new THREE.Matrix4().makeScale(flip / len, 1 / len, flip / len).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));        // centred, one unit long, nose towards +x
+    const edges = [];
+    for (const p of parts) {
+        p.geo.applyMatrix4(m); p.geo.computeVertexNormals();
+        const P = p.geo.attributes.position, ix = p.geo.index, tri = (ix ? ix.count : P.count) / 3, vid = new Map(), id = i => { const key = `${Math.round(P.getX(i) * 4000)},${Math.round(P.getY(i) * 4000)},${Math.round(P.getZ(i) * 4000)}`; let v = vid.get(key); if (v === undefined) { v = vid.size; vid.set(key, v); } return v; };
+        const em = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3(), n = new THREE.Vector3();
+        for (let t = 0; t < tri; t++) {
+            const i0 = ix ? ix.getX(t * 3) : t * 3, i1 = ix ? ix.getX(t * 3 + 1) : t * 3 + 1, i2 = ix ? ix.getX(t * 3 + 2) : t * 3 + 2;
+            a.fromBufferAttribute(P, i0); b.fromBufferAttribute(P, i1); cc.fromBufferAttribute(P, i2);
+            n.subVectors(b, a).cross(cc.clone().sub(a)); if (n.lengthSq() < 1e-14) continue; n.normalize();
+            for (const [p, q] of [[i0, i1], [i1, i2], [i2, i0]]) {
+                const u = id(p), w = id(q), key = u < w ? u + '_' + w : w + '_' + u; let e = em.get(key);
+                if (!e) { e = { a: new THREE.Vector3().fromBufferAttribute(P, p), b: new THREE.Vector3().fromBufferAttribute(P, q), n: [] }; em.set(key, e); }
+                e.n.push(n.clone());
+            }
+        }
+        for (const e of em.values()) if (e.n.length < 2 || e.n[0].dot(e.n[1]) < 0.985) edges.push({ a: e.a, b: e.b, n1: e.n[0], n2: e.n[1] ?? null, m: e.a.clone().add(e.b).multiplyScalar(0.5) });     // (flat-on-flat joins are skipped)
+    }
+    return { parts, edges };
+}
+const HEAD = { sardine: -1, salmon: -1, catfish: -1, angler: -1 };       // which way each model's nose points in its file (-1: towards -x)
+
+/* every outline stroke is a thin four-sided marker line; capacity is fixed and unused ones collapse to a point */
+function drawStrokes(mesh, strokes, rad, seed, wobble, cap) {
+    const pos = mesh.geometry.attributes.position; let v = 0, c = 0;
+    const jit = k => { const x = Math.sin((k + seed) * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
+    for (const [A, Bq] of strokes) {
+        if (v >= cap * 8 * 2) break;
+        const ov = 0.012, dx0 = Bq.x - A.x, dy0 = Bq.y - A.y, dz0 = Bq.z - A.z, l0 = Math.hypot(dx0, dy0, dz0) || 1;
+        const sx = A.x - dx0 / l0 * ov + jit(c++) * wobble, sy = A.y - dy0 / l0 * ov + jit(c++) * wobble, sz = A.z - dz0 / l0 * ov + jit(c++) * wobble;
+        const ex = Bq.x + dx0 / l0 * ov + jit(c++) * wobble, ey = Bq.y + dy0 / l0 * ov + jit(c++) * wobble, ez = Bq.z + dz0 / l0 * ov + jit(c++) * wobble;
+        const mx = (sx + ex) / 2 + jit(c++) * wobble * 1.6, my = (sy + ey) / 2 + jit(c++) * wobble * 1.6, mz = (sz + ez) / 2 + jit(c++) * wobble * 1.6;      // the bend in the middle of a hand-drawn line
+        const pts = [[sx, sy, sz], [mx, my, mz], [ex, ey, ez]];
+        for (let i = 0; i < 2; i++) {
+            const [x0, y0, z0] = pts[i], [x1, y1, z1] = pts[i + 1]; let dx = x1 - x0, dy = y1 - y0, dz = z1 - z0; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
+            let uy = 0, uz = 1; if (Math.abs(dz) > 0.9) { uy = 1; uz = 0; }
+            let ax = dy * uz - dz * uy, ay = -dx * uz, az = dx * uy; const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
+            const bx = dy * az - dz * ay, by = dz * ax - dx * az, bz = dx * ay - dy * ax, r = rad * (0.7 + 0.7 * (jit(c++ + 77) + 0.5));
+            for (const [px, py, pz] of [[x0, y0, z0], [x1, y1, z1]]) {
+                pos.setXYZ(v++, px + ax * r, py + ay * r, pz + az * r); pos.setXYZ(v++, px + bx * r, py + by * r, pz + bz * r);
+                pos.setXYZ(v++, px - ax * r, py - ay * r, pz - az * r); pos.setXYZ(v++, px - bx * r, py - by * r, pz - bz * r);
+            }
+        }
+    }
+    for (; v < cap * 8 * 2; v++) pos.setXYZ(v, 0, 0, 0);
+    mesh.geometry.setDrawRange(0, Infinity);
+    pos.needsUpdate = true;
+}
+function makeStrokeMesh(THREE, cap) {                // two tubes (halves) per stroke
+    const g = makeTubes(THREE, cap * 2, ORANGE); return g;
+}
+
 /* a flat doodle: every line is a thin quad, rewritten in place with a fresh wobble each time */
 function makeDoodle(THREE, segs, color) {
     const geo = new THREE.BufferGeometry();
@@ -116,8 +178,9 @@ function drawLines(mesh, polys, width, flip, seed, wobble) {
     pos.needsUpdate = true;
 }
 
-export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, bullseye, isRaining = () => true, toast = null, getName = () => 'You' }) {
+export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, loader = null, bullseye, isRaining: isRainingFn = () => true, toast = null, getName = () => 'You' }) {
     const group = new THREE.Group(); group.name = 'fish'; scene.add(group);
+    let forceOn = false; const isRaining = () => forceOn || isRainingFn();
     const fishRoot = new THREE.Group(); group.add(fishRoot);                              // the fish and their bursts (hidden unless it is raining)
     const B = bullseye;
 
@@ -135,7 +198,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
     /* ---------- a round ---------- */
     let round = null;                    // { id, seed, start (performance.now ms), claimed:Set, fish:Map(i -> live), local }
     const scores = new Map();            // player id -> { name, score }
-    const _x = new THREE.Vector3(1, 0, 0), _p = new THREE.Vector3(), _q = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3();
+    const _y = new THREE.Vector3(0, 1, 0), _qw = new THREE.Quaternion(), _cl = new THREE.Vector3(), _e1 = new THREE.Vector3(), _x = new THREE.Vector3(1, 0, 0), _p = new THREE.Vector3(), _q = new THREE.Vector3(), _r = new THREE.Vector3(), _v = new THREE.Vector3();
     const me = () => mp?.myId ?? 'me';
     const online = () => !!(mp && mp.connected);
     const now = () => performance.now();
@@ -147,7 +210,8 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         scores.clear(); for (const s of pre) scores.set(s.id, { name: s.name, score: s.score });
         refreshTag();
     }
-    function endLive() { if (!round) return; for (const f of round.live.values()) { fishRoot.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); } round.live.clear(); }
+    function killFish(f) { fishRoot.remove(f.mesh); f.tubes.geometry.dispose(); f.tubes.material.dispose(); for (const m of f.mats) m.dispose(); }
+    function endLive() { if (!round) return; for (const f of round.live.values()) killFish(f); round.live.clear(); }
     const specFor = i => { let s = round.specs.get(i); if (!s) { s = spec(round.seed, i, floorY); round.specs.set(i, s); } return s; };
 
     /* the little score tag (hidden until you shoot your first fish) and the winner banner */
@@ -211,13 +275,25 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         }
         fishRoot.add(g); bursts.push({ g, shards, mat, age: 0 });
     }
+    const models = {};                                    // the loaded fish models, by kind
+    if (loader) for (const [kind, name] of Object.entries(MODEL)) loadModel(THREE, loader, name).then(m => { models[kind] = m; }).catch(e => console.warn('Fish model', name, e));
     function spawnLive(s) {
-        const mesh = makeTubes(THREE, SEGS3[s.type], ORANGE);
+        const md = models[s.type]; if (!md) return null;
+        const mesh = new THREE.Group(), cut = { uLo: { value: -1 }, uHi: { value: 1 } }, mats = [];
+        for (const p of md.parts) {                        // the model, with a cut across its length so it can be wiped in and out from nose to tail like the outline is drawn
+            const mat = p.mat.clone(); mat.side = THREE.DoubleSide; mat.onBeforeCompile = sh => {
+                sh.uniforms.uLo = cut.uLo; sh.uniforms.uHi = cut.uHi;
+                sh.vertexShader = 'varying float vFx;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFx = position.x;');
+                sh.fragmentShader = 'varying float vFx; uniform float uLo; uniform float uHi;\n' + sh.fragmentShader.replace('void main() {', 'void main() {\nif (vFx < uLo || vFx > uHi) discard;');
+            };
+            const m = new THREE.Mesh(p.geo, mat); m.raycast = () => {}; m.frustumCulled = false; mesh.add(m); mats.push(mat);
+        }
+        const tubes = makeStrokeMesh(THREE, MAX_EDGES); tubes.renderOrder = 7; Object.assign(tubes.material, { polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }); mesh.add(tubes);
         fishRoot.add(mesh);
-        const f = { s, mesh, tick: -1, pos: new THREE.Vector3(), dying: false };
+        const f = { s, mesh, tubes, mats, cut, md, tick: -1, pos: new THREE.Vector3(), dying: false };
         round.live.set(s.i, f); return f;
     }
-    function removeLive(i, f) { fishRoot.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); round.live.delete(i); }
+    function removeLive(i, f) { killFish(f); round.live.delete(i); }
     function pop(f, v, mineHit) {                          // shot: it explodes at once
         if (f.dying) return;
         f.dying = true; f.gone = true; explode(f.pos, f.s.size);
@@ -244,7 +320,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         for (let i = 0; i < MAX_FISH; i++) {                                                    // bring in the ones whose time has come
             const s = specFor(i);
             if (t < s.spawn || s.spawn > DUR) break;
-            if (t > s.spawn + s.life || round.claimed.has(i) || round.live.has(i) || round.over && t > DUR) continue;
+            if (t > s.spawn + s.life || round.claimed.has(i) || round.live.has(i) || round.over && t > DUR || !models[s.type]) continue;
             spawnLive(s);
         }
         for (const [i, f] of [...round.live]) {
@@ -255,10 +331,22 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
             if (drawOut >= 1) { removeLive(i, f); continue; }
             if (drawOut > 0) f.dying = true;                                                     // (on its way out: can't be shot any more)
             place(s, t, f.pos); place(s, t + 0.15, _v).sub(f.pos);
-            if (_v.lengthSq() > 1e-8) { _v.normalize(); f.mesh.quaternion.setFromUnitVectors(_x, _v); }
+            if (_v.lengthSq() > 1e-8) { _v.normalize(); f.mesh.quaternion.setFromUnitVectors(_x, _v); _qw.setFromAxisAngle(_y, Math.sin(now() / 190 + i) * 0.13); f.mesh.quaternion.multiply(_qw); }          // (a little tail-wag)
             f.mesh.position.copy(f.pos); f.mesh.scale.setScalar(s.size);
+            f.cut.uHi.value = 0.5 - drawOut; f.cut.uLo.value = 0.5 - drawIn - 0.001;                     // the model shows between these two points along its length (head at +0.5)
             const tk = Math.floor(now() / 140) + i * 3;
-            if (tk !== f.tick || drawIn < 1 || drawOut > 0) { f.tick = tk; drawTubes(f.mesh, SHAPES3[s.type], 0.011, tk * 1.37, 0.03, drawOut, drawIn, now() / 160 + i, SEGS3[s.type]); }
+            if (tk !== f.tick || drawIn < 1 || drawOut > 0) {
+                f.tick = tk; f.mesh.updateMatrixWorld(true);
+                _cl.copy(camera.position); f.mesh.worldToLocal(_cl);                                       // where you are, from the fish's point of view
+                const strokes = [];
+                for (const e of f.md.edges) {
+                    const tpos = 0.5 - e.m.x; if (tpos < drawOut - 0.02 || tpos > drawIn) continue;             // only the part that has been drawn so far
+                    _e1.subVectors(_cl, e.m); const front1 = e.n1.dot(_e1) > 0;
+                    if (e.n2 && (e.n2.dot(_e1) > 0) === front1) continue;                                      // not on the silhouette
+                    strokes.push([e.a, e.b]); if (strokes.length >= MAX_EDGES) break;
+                }
+                drawStrokes(f.tubes, strokes, 0.0065, tk * 1.37, 0.005, MAX_EDGES);
+            }
         }
     }
 
@@ -296,7 +384,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
     function bullseyeSegment(a, b) { return segHit(a, b, bullCenter, B.r * 1.25); }            // an arrow passing through the target's circle
 
     function setPhotoMode(on) { photoHide = on; group.visible = !on; }
-    return { update, arrowSegment, surfaceHit, setPhotoMode, get active() { return !!round && !round.over; }, debugStart: localStart,
-        debug: () => ({ live: round ? round.live.size : 0, first: round ? [...round.live.values()].filter(f => !f.dying).map(f => ({ x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type }))[0] ?? null : null, types: round ? [...new Set([...round.live.values()].map(f => f.s.type))] : [] }),
+    return { update, arrowSegment, surfaceHit, setPhotoMode, get active() { return !!round && !round.over; }, debugStart: localStart, debugForce: () => { forceOn = true; },
+        debug: () => ({ live: round ? round.live.size : 0, first: round ? [...round.live.values()].filter(f => !f.dying).map(f => ({ x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type }))[0] ?? null : null, list: round ? [...round.live.values()].map(f => ({ x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type })) : [], types: round ? [...new Set([...round.live.values()].map(f => f.s.type))] : [] }),
         debugSkip: sec => { if (round) round.start -= sec * 1000; } };
 }
