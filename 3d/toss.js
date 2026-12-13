@@ -455,8 +455,8 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     ];
     /* fireworks: long stringy trails, like the water spilling from the tower - every spark flies out, slows and falls,
        leaving a wobbly marker line behind it that shortens away at the end. */
-    function firework(p, tie = -1) {
-        const cols = FW_COLORS[tie] || [LINE_ORANGE, 0xffe49f];
+    function firework(p, tie = -1, colsOverride = null) {
+        const cols = colsOverride || FW_COLORS[tie] || [LINE_ORANGE, 0xffe49f];
         onFirework?.(p, cols);
         const meshes = cols.map(c => { const s = strokeMesh(FW_N * 70 + 400, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
         const parts = [];
