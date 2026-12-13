@@ -10,7 +10,7 @@ const MAX_FISH = Math.ceil(DUR / GAP) + 2;
 const VALUE = { short: 1, long: 1, catfish: 1, angler: 1 };                                // every fish is one point (the kinds only look different)
 const ORANGE = 0xff6031;                                                                       // the arrows' orange linework
 const SIZE = { short: 3.0, long: 4.8, catfish: 3.8, angler: 3.2 };                            // metres nose to tail
-const CENTER = { x: -40, z: -2 };        // the fish loop round the part of the museum you start in
+const CENTER = { x: -38, z: -8 };        // the fish loop round the part of the museum you start in
 
 const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 
@@ -21,13 +21,13 @@ function spec(seed, i, floorY) {
     const type = zig ? 'short' : k < 0.34 ? 'short' : k < 0.58 ? 'long' : k < 0.8 ? 'catfish' : 'angler';
     const dodge = zig ? 0.55 : dk < 0.4 ? 0.4 + dr * 0.55 : 0;                                  // some kinds of fish see arrows coming and jink out of the way
     return {
-        i, type, zig, dodge, size: SIZE[type] * (zig ? 0.8 : 0.85 + r() * 0.3), spawn: i * GAP + r() * 0.6, life: zig ? 36 + r() * 8 : 12 + r() * 5,
-        hue, radius: 13 + r() * 18, y: floorY + 5 + r() * 15, w: (0.12 + r() * 0.08) * (r() < 0.5 ? -1 : 1), th0: r() * Math.PI * 2, ph: r() * 6.28,
+        i, type, zig, dodge, size: SIZE[type] * (zig ? 0.8 : 0.85 + r() * 0.3), spawn: i * GAP + r() * 0.6, life: zig ? 36 + r() * 8 : 24 + r() * 8,
+        hue, cx: CENTER.x + (r() - 0.5) * 22, cz: CENTER.z + (r() - 0.5) * 22, radius: 7 + r() * 20, y: floorY + 11 + r() * 24, w: (0.12 + r() * 0.08) * (r() < 0.5 ? -1 : 1), th0: r() * Math.PI * 2, ph: r() * 6.28,
     };
 }
 function place(s, t, out) {              // where it is, t seconds into the round: round the loop, weaving in and out and bobbing up and down
     const u = t - s.spawn, th = s.th0 + s.w * u, rad = s.radius + 4.5 * Math.sin(u * 1.1 + s.ph) + 2 * Math.sin(u * 2.3);
-    return out.set(CENTER.x + Math.cos(th) * rad, s.y + Math.sin(u * 1.6 + s.ph) * 3.2 + Math.sin(u * 0.55) * 1.6, CENTER.z + Math.sin(th) * rad);
+    return out.set(s.cx + Math.cos(th) * rad, s.y + Math.sin(u * 1.6 + s.ph) * 3.2 + Math.sin(u * 0.55) * 1.6, s.cz + Math.sin(th) * rad);
 }
 
 /* ---------- the doodles: outlines in "fish lengths", facing +x, drawn as marker lines ---------- */
@@ -325,6 +325,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
     }
 
     function update(dt) {
+        if (photoHide) return;
         updateCorpses(dt);
         for (let b = bursts.length - 1; b >= 0; b--) {
             const x = bursts[b]; x.age += dt;
@@ -334,7 +335,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         }
         const rain = isRaining();
         bullRev = Math.max(0, Math.min(1, bullRev + (rain ? dt : -dt) / 1.3));
-        bull.visible = bullRev > 0.01; fishRoot.visible = rain && !photoHide;
+        bull.visible = bullRev > 0.01 && !photoHide; fishRoot.visible = rain;
         bullPulse = Math.max(0, bullPulse - dt * 3);
         bull.scale.setScalar(B.r * (1 + 0.2 * Math.sin(bullPulse * 9) * bullPulse));
         const bt = Math.floor(performance.now() / 125); if (bt !== bullTick || (bullRev > 0 && bullRev < 1)) { bullTick = bt; drawBull(bt * 0.31); }
@@ -422,7 +423,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
     function surfaceHit(point) { if (Math.hypot(point.x - B.x, point.y - B.y, point.z - B.z) < B.r * 1.35) tryStart(); }   // an arrow stuck in the wall near the target
     function bullseyeSegment(a, b) { return segHit(a, b, bullCenter, B.r * 1.25); }            // an arrow passing through the target's circle
 
-    function setPhotoMode(on) { photoHide = on; group.visible = !on; }
+    function setPhotoMode(on) { photoHide = on; bull.visible = !on && bullRev > 0.01; }          // photos include the fish (the ray tracer sees them); everything holds still while one is taken
     return { update, arrowSegment, arrowNear, surfaceHit, setPhotoMode, get active() { return !!round && !round.over; }, debugStart: localStart, debugForce: () => { forceOn = true; },
         debug: () => ({ live: round ? round.live.size : 0, first: round ? [...round.live.values()].filter(f => !f.dying).map(f => ({ x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type }))[0] ?? null : null, corpses: corpses.map(o => +o.f.mesh.position.y.toFixed(1)), list: round ? [...round.live.values()].map(f => ({ plen: (() => { let L = 0, P = f.path; for (let k = 3; k < P.length; k += 3) L += Math.hypot(P[k]-P[k-3], P[k+1]-P[k-2], P[k+2]-P[k-1]); return L / (f.s.life + 1.5); })(), i: f.s.i, size: f.s.size, zig: f.s.zig, dodge: f.s.dodge, x: f.pos.x, y: f.pos.y, z: f.pos.z, type: f.s.type })) : [], types: round ? [...new Set([...round.live.values()].map(f => f.s.type))] : [] }),
         debugSkip: sec => { if (round) round.start -= sec * 1000; } };
