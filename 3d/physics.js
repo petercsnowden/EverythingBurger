@@ -510,6 +510,21 @@ export async function createPhysics({
         body.setTranslation({ x: px + n.x * 0.005, y: py + n.y * 0.005, z: pz + n.z * 0.005 }, true);
         body.setLinvel({ x: (v.x - k * n.x) * 0.92, y: v.y - k * n.y, z: (v.z - k * n.z) * 0.92 }, true);
     }
+    /* A fish that has run out of time falls to the floor as a small tumbling body (it hits the furniture and the walls, not the visitor). */
+    function addFishBody(pos, vel, halfLen, halfRad, quat) {
+        const body = world.createRigidBody(
+            RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w }).setLinvel(vel.x, vel.y, vel.z).setAngvel({ x: (Math.random() - 0.5) * 6, y: (Math.random() - 0.5) * 3, z: (Math.random() - 0.5) * 6 }).setCcdEnabled(true).setLinearDamping(0.15).setAngularDamping(0.6),
+        );
+        world.createCollider(RAPIER.ColliderDesc.cuboid(halfLen, halfRad, halfRad * 0.7).setMass(0.7).setRestitution(0.3).setFriction(0.7).setCollisionGroups(G_SMALL), body);
+        return body;
+    }
+    /* Like castSurface but only the fixed museum counts (no furniture, nothing that moves): the fish steer by it, and it must give every player the same answer. */
+    function castStatic(from, dir, maxDist) {
+        const hit = world.castRayAndGetNormal(new RAPIER.Ray(from, dir), maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC, G_SURFACE, playerCollider);
+        if (!hit) return null;
+        const dist = hit.timeOfImpact ?? hit.toi ?? 0;
+        return { dist, normal: hit.normal ? { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z } : null };
+    }
     function removeBody(body) { try { world.removeRigidBody(body); } catch { /* already gone */ } }
     /* Sweep a short line (one frame of an arrow's flight). Returns { dist, point, item } or null. */
     function castShot(from, dir, maxDist) {
@@ -598,7 +613,7 @@ export async function createPhysics({
     }
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, castShot, castSurface, pushItem,
+        pickChair, grab, release, shove, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
     };
 }
