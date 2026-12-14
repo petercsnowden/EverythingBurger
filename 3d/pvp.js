@@ -88,7 +88,8 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
             case 'start': items?.clear(); onRound?.(); showBanner('Go!<small>Knock out as many players as you can</small>', 3000); respawnMe(); break;
             case 'kill': {
                 onKill?.(m);
-                if (m.raid) say(m.id === mp.myId ? (m.by >= 0 ? `Air raid got you (${m.byName} gets the point)` : 'The air raid got you') : m.by >= 0 ? `${m.name} was caught in the air raid (${m.byName} gets the point)` : `${m.name} was caught in the air raid`);
+                if (m.runover) say(m.id === mp.myId ? 'You were run over by a sparkler' : `${m.name} was run over by a sparkler`);
+                else if (m.raid) say(m.id === mp.myId ? (m.by >= 0 ? `Air raid got you (${m.byName} gets the point)` : 'The air raid got you') : m.by >= 0 ? `${m.name} was caught in the air raid (${m.byName} gets the point)` : `${m.name} was caught in the air raid`);
                 else if (m.boom) say(m.id === mp.myId ? 'You blew up' : `${m.name} was caught in the blast`);
                 else if (m.fall) say(m.id === mp.myId ? (m.by >= 0 ? `You fell off the map (${m.byName} gets the point)` : 'You fell off the map') : m.by >= 0 ? `${m.name} fell off the map (${m.byName} gets the point)` : `${m.name} fell off the map`);
                 else say(m.by === mp.myId ? `You eliminated ${m.name}` : m.id === mp.myId ? `${m.byName} eliminated you` : `${m.byName} eliminated ${m.name}`);
