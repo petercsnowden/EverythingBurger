@@ -40,7 +40,7 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
     const banner = mkEl('div', 'pvp-banner'); banner.classList.add('hidden');
     const deadEl = mkEl('div', 'pvp-dead'); deadEl.classList.add('hidden');
 
-    let phase = 'game', round = 1, endAt = performance.now() + 180000, players = new Map(), me = { h: 4, k: 0, dead: 0 };
+    let phase = 'game', round = 1, endAt = performance.now() + 180000, players = new Map(), me = { h: 3, k: 0, dead: 0 };
     let deadUntil = 0, bannerUntil = 0, bombAt = 0;
 
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -52,7 +52,7 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
     function showBanner(html, ms) { banner.innerHTML = html; banner.classList.remove('hidden'); bannerUntil = performance.now() + ms; }
 
     function renderHearts() {
-        heartsEl.innerHTML = [0, 1, 2, 3].map(i => me.h >= i + 1 ? '<span>❤️</span>' : me.h >= i + 0.5 ? '<span class="half"><span class="off">❤️</span><i>❤️</i></span>' : '<span class="off">❤️</span>').join('');
+        heartsEl.innerHTML = [0, 1, 2].map(i => me.h >= i + 1 ? '<span>❤️</span>' : me.h >= i + 0.5 ? '<span class="half"><span class="off">❤️</span><i>❤️</i></span>' : '<span class="off">❤️</span>').join('');
     }
     function renderSide() {
         const rows = [...players.entries()].map(([id, p]) => ({ id, name: mp.nameOf(id), ...p })).sort((a, b) => b.k - a.k || a.d - b.d).slice(0, 6);
@@ -80,14 +80,16 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
             case 'item': items?.add(m.iid, m.kind, m.p, m.age || 0); break;
             case 'gone':
                 items?.remove(m.iid);
-                if (m.by === mp.myId) { const t = { triple: 'Triple shot! Your arrows fan out until you are eliminated.', umbrella: 'Umbrella! Slower, but you float down gently.', bomb: 'Sparkling bomb! Get close to people: it goes off in 6 seconds.' }[m.kind]; if (t) showBanner(`<small>${t}</small>`, 2800); }
+                if (m.by === mp.myId) { const t = { triple: 'Triple shot! Your arrows fan out until you are eliminated.', umbrella: 'Umbrella! Slower, but you float down gently.', airraid: 'Air raid! Mortars are coming for everyone, you too. Get under cover!', bomb: 'Sparkling bomb! Get close to people: it goes off in 6 seconds.' }[m.kind]; if (t) showBanner(`<small>${t}</small>`, 2800); }
                 break;
             case 'eaten': onEaten?.(m); if (m.by === mp.myId) say('You ate a head: +\u00bd heart'); break;
+            case 'raid': items?.raid(m); showBanner('AIR RAID<small>Take cover, or get under an umbrella</small>', 3200); say(`${mp.nameOf(m.by)} called an air raid`); break;
             case 'boom': items?.boom(m); say(`${mp.nameOf(m.id)} blew up!`); break;
             case 'start': items?.clear(); onRound?.(); showBanner('Go!<small>Knock out as many players as you can</small>', 3000); respawnMe(); break;
             case 'kill': {
                 onKill?.(m);
-                if (m.boom) say(m.id === mp.myId ? 'You blew up' : `${m.name} was caught in the blast`);
+                if (m.raid) say(m.id === mp.myId ? (m.by >= 0 ? `Air raid got you (${m.byName} gets the point)` : 'The air raid got you') : m.by >= 0 ? `${m.name} was caught in the air raid (${m.byName} gets the point)` : `${m.name} was caught in the air raid`);
+                else if (m.boom) say(m.id === mp.myId ? 'You blew up' : `${m.name} was caught in the blast`);
                 else if (m.fall) say(m.id === mp.myId ? (m.by >= 0 ? `You fell off the map (${m.byName} gets the point)` : 'You fell off the map') : m.by >= 0 ? `${m.name} fell off the map (${m.byName} gets the point)` : `${m.name} fell off the map`);
                 else say(m.by === mp.myId ? `You eliminated ${m.name}` : m.id === mp.myId ? `${m.byName} eliminated you` : `${m.byName} eliminated ${m.name}`);
                 break;

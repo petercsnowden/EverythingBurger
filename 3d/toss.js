@@ -22,7 +22,7 @@ export const TOSS = {
     fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null, isDead = null, headHit = null, isTriple = null }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null, isDead = null, headHit = null, isTriple = null, isShielded = null }) {
     const _fa = new THREE.Vector3(), _fb = new THREE.Vector3();
     const safeFish = fn => { try { return fn(); } catch (e) { console.warn('fish game:', e); return false; } };      // (the fish game can never stop the arrows)
     const BALL_R = 0.09, EGG_TIE = 3;                 // (the egg tie is number 3 on the rack)
@@ -256,7 +256,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     function spawnBall(pos, vel, mine, egg = false) {
         const mesh = makeBall(egg);
         mesh.position.copy(pos); scene.add(mesh);
-        const body = phys.addBall(pos, vel, mine, BALL_R);
+        const body = phys.addBall(pos, vel, mine, BALL_R, headHit ? 0.12 : 1);        // (the arena's balls fly almost straight, like bullets)
         balls.push({ mesh, body, born: performance.now(), mine, egg, pv: vel.clone(), snow: !egg && getWeather?.()?.kind === 'snow' });
         while (balls.length > TOSS.maxBalls) removeBall(0);
     }
@@ -630,7 +630,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         ballCool = TOSS.ballCooldown;
         camera.getWorldDirection(_d);
         const pos = camera.position.clone().addScaledVector(_d, 0.55); pos.y -= 0.12;
-        const vel = _d.clone().multiplyScalar(TOSS.ballSpeed); vel.y += 1.8;
+        const vel = _d.clone().multiplyScalar(headHit ? 60 : TOSS.ballSpeed); vel.y += headHit ? 0.3 : 1.8;      // (the arena: much faster, more like a gun)
         spawnBall(pos, vel, true, mp?.myTie === EGG_TIE);          // an egg tie wearer throws eggs
         mp?.sendToss('ball', [pos.x, pos.y, pos.z], [vel.x, vel.y, vel.z]);
     }
@@ -676,7 +676,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     body.photo-on #draw-meter, body.album-on #draw-meter { display: none !important; }`;
     document.head.append(style, meter);
 
-    const _up = new THREE.Vector3(0, 1, 0);
+    const _up = new THREE.Vector3(0, 1, 0), _cn = new THREE.Vector3();
     let holding = false, holdT = 0, drawing = false, drawT = 0, bowCool = 0;
     function pressStart() { holding = true; holdT = 0; drawing = false; drawT = 0; }
     function cancel() { holding = false; drawing = false; bow.visible = false; meter.classList.add('hidden'); }
@@ -843,6 +843,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             checkScore(b, t);
             if (b.egg && checkEggCrack(b, t, b.body.linvel())) { removeBall(i); continue; }
             if (performance.now() - b.born > (b.snow ? TOSS.snowLife : TOSS.ballLife) * 1000 || t.y < -200) { removeBall(i); continue; }
+            if (!b.mine && isShielded?.() && distToSegment(_cn.set(player.pos.x, player.pos.y + 0.2, player.pos.z), b.prev ?? _sp.set(t.x, t.y, t.z), _sp.set(t.x, t.y, t.z)) < 0.85) { removeBall(i); continue; }      // (my umbrella stops it)
             if (!b.mine && hitCool <= 0) {
                 const lv = b.body.linvel();
                 const near = headHit ? distToSegment(_top, b.prev ?? _sp.set(t.x, t.y, t.z), _sp.set(t.x, t.y, t.z)) < hitR + BALL_R : distToSegment(_sp.set(t.x, t.y, t.z), _top, _bot) < hitR;      // (in the arena the ball's whole path since last frame counts, so a fast one can't skip through a head)
@@ -863,6 +864,10 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             const step = a.v.length() * dt;
             _d.copy(a.v).normalize();
             const hit = phys.castShot(a.p, _d, step + 0.05);
+            if (!a.mine && isShielded?.()) {                    // my umbrella stops it
+                _pt.copy(a.p).addScaledVector(_d, Math.min(step, hit ? hit.dist : step));
+                if (distToSegment(_cn.set(player.pos.x, player.pos.y + 0.2, player.pos.z), a.p, _pt) < 0.85) { disposeArrow(a.mesh); arrows.splice(i, 1); continue; }
+            }
             if (!a.mine && hitCool <= 0) {                      // does it pass through me?
                 _pt.copy(a.p).addScaledVector(_d, Math.min(step, hit ? hit.dist : step));
                 if (headHit ? distToSegment(_top, a.p, _pt) < hitR : distToSegment(_pt, _top, _bot) < hitR) {          // (arena: the whole stretch the arrow flew this step must miss my head)

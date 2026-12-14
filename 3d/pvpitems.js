@@ -4,12 +4,13 @@
      umbrella        slows your walking and your fall until you are eliminated
    The server decides what falls where and who gets it (multiplayer-server/room-logic.js); this file only draws it and says "I touched it". */
 const FALL_S = 3.2, DROP_H = 45;
-const KINDS = { triple: 0xff8a1f, bomb: 0xffe9a8, umbrella: 0xe8453c };
+const KINDS = { triple: 0xff8a1f, bomb: 0xffe9a8, umbrella: 0xe8453c, airraid: 0xff2020 };
+const RAID_R = 4.5, G = 9.81;                  // (the blast of one mortar; it must match PVP.raid.radius in room-logic.js)
 
-export function createPvpItems({ THREE, scene, camera, player, mp, fireworks = null }) {
+export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, fireworks = null, hasUmbrella = () => false, alive = () => true, eyeAboveFeet = 1.6 }) {
     const items = new Map();                     // iid -> { kind, p, t0, obj, sent }
     const fx = new Map();                        // player id -> { umb, spark, t }  (what other people are wearing)
-    const waves = [];
+    const waves = [], shells = [];
 
     const glowTex = (() => {
         const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
@@ -57,6 +58,7 @@ export function createPvpItems({ THREE, scene, camera, player, mp, fireworks = n
             const orb = new THREE.Mesh(new THREE.SphereGeometry(kind === 'bomb' ? 0.28 : 0.34, 20, 14), new THREE.MeshBasicMaterial({ color: col, toneMapped: false }));
             body.add(orb, glow(kind === 'bomb' ? 0xffb0ff : col, 2.2));
             if (kind === 'bomb') { const sp = makeSparkle(70, 0.7); body.add(sp); g.userData.sparkle = sp; }
+            else if (kind === 'airraid') { for (let k = 0; k < 4; k++) { const a = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.34, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); a.rotation.x = Math.PI; const h = new THREE.Group(); h.rotation.y = k * Math.PI / 2; a.position.set(0.38, -0.05, 0); h.add(a); body.add(h); } }     // (four little missiles pointing down)
             else { for (let k = 0; k < 3; k++) { const a = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.26, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); a.rotation.z = -Math.PI / 2; const h = new THREE.Group(); h.rotation.y = (k - 1) * 0.5; a.position.x = 0.5; h.add(a); body.add(h); } }     // (three little arrows fanned out)
         }
         const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 40, 8, 1, true), new THREE.MeshBasicMaterial({ color: kind === 'bomb' ? 0xffc8ff : col, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
@@ -78,7 +80,7 @@ export function createPvpItems({ THREE, scene, camera, player, mp, fireworks = n
         const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
         mesh.position.copy(at); mesh.raycast = () => {}; scene.add(mesh);
         waves.push({ mesh, t: 0, R: Math.min(m.r || 12, 14) });
-        try { fireworks?.(at, [0xff8a1f, 0xffe49f, 0xff5cc8, 0x7be0ff]); fireworks?.(at.clone().add(new THREE.Vector3(0, 2, 0)), [0xffffff, 0xffd27a]); } catch { /* the picture is optional */ }
+        try { fireworks?.(at, m.small ? [0xff5a2a, 0xffd27a] : [0xff8a1f, 0xffe49f, 0xff5cc8, 0x7be0ff]); if (!m.small) fireworks?.(at.clone().add(new THREE.Vector3(0, 2, 0)), [0xffffff, 0xffd27a]); } catch { /* the picture is optional */ }
     }
 
     function setPowers(players) {                // who is wearing what (called with every state update)
@@ -97,8 +99,61 @@ export function createPvpItems({ THREE, scene, camera, player, mp, fireworks = n
         for (const [id, e] of [...fx]) if (!seen.has(id)) { e.umb && e.grp.remove(e.umb); e.spark && e.grp.remove(e.spark); fx.delete(id); }
     }
 
+    /* The air raid: the server says where each mortar starts, how fast it goes and when; every page flies the same arcs,
+       stops each one at the first thing it meets (so cover works), and the player under it reports a hit to the server. */
+    function raid(m) {
+        const now = performance.now(), F = 2.6;
+        for (const sh of m.shells || []) {
+            const T = [sh.o[0] + sh.v[0] * F, sh.o[1] + sh.v[1] * F - 0.5 * G * F * F, sh.o[2] + sh.v[2] * F];
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false })); head.raycast = () => {};
+            const halo = glow(0xff7a2a, 2.2); head.add(halo);
+            const N = 22, trail = new THREE.BufferGeometry(); trail.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+            const tcol = new Float32Array(N * 3); for (let i = 0; i < N; i++) { const f = 1 - i / N; tcol[i * 3] = f; tcol[i * 3 + 1] = f * f * 0.7; tcol[i * 3 + 2] = f * f * f * 0.3; } trail.setAttribute('color', new THREE.BufferAttribute(tcol, 3));
+            const pts = new THREE.Points(trail, new THREE.PointsMaterial({ size: 0.35, map: glowTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); pts.frustumCulled = false; pts.raycast = () => {};
+            const ring = new THREE.Mesh(new THREE.RingGeometry(RAID_R - 0.35, RAID_R, 40), new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+            ring.rotation.x = -Math.PI / 2; ring.position.set(T[0], T[1] + 0.1, T[2]); ring.raycast = () => {};
+            head.visible = pts.visible = false; scene.add(head, pts, ring);
+            shells.push({ rid: m.rid, n: sh.n, t0: now + sh.delay, o: sh.o, v: sh.v, F, head, trail, pts, ring, hist: [], prev: null, done: false });
+        }
+    }
+    function endShell(sh, at) {
+        sh.done = true; scene.remove(sh.head, sh.pts, sh.ring);
+        sh.head.geometry.dispose(); sh.head.material.dispose(); sh.trail.dispose(); sh.pts.material.dispose(); sh.ring.geometry.dispose(); sh.ring.material.dispose();
+        if (!at) return;
+        boom({ p: [at.x, at.y, at.z], r: RAID_R + 1.5, small: true });
+        if (!alive() || hasUmbrella()) return;                           // an umbrella keeps the blast off you
+        const c = { x: player.pos.x, y: player.pos.y - eyeAboveFeet * 0.55, z: player.pos.z };      // (the middle of your body)
+        const dx = c.x - at.x, dy = c.y - at.y, dz = c.z - at.z, d = Math.hypot(dx, dy, dz);
+        if (d > RAID_R) return;
+        if (phys && d > 0.4) { const h = phys.castSurface({ x: at.x, y: at.y, z: at.z }, { x: dx / d, y: dy / d, z: dz / d }, d - 0.1); if (h) return; }       // cover in the way: the blast stops there
+        mp.sendRaidHit(sh.rid, sh.n);
+    }
+    function stepShells(dt) {
+        const now = performance.now();
+        for (let i = shells.length - 1; i >= 0; i--) {
+            const sh = shells[i];
+            if (sh.done) { shells.splice(i, 1); continue; }
+            if (now < sh.t0) { sh.ring.material.opacity = 0.25 + 0.2 * Math.sin(now / 90); continue; }
+            const t = (now - sh.t0) / 1000;
+            const P = { x: sh.o[0] + sh.v[0] * t, y: sh.o[1] + sh.v[1] * t - 0.5 * G * t * t, z: sh.o[2] + sh.v[2] * t };
+            sh.ring.material.opacity = 0.45 + 0.3 * Math.sin(now / 50);
+            if (sh.prev) {
+                const dx = P.x - sh.prev.x, dy = P.y - sh.prev.y, dz = P.z - sh.prev.z, L = Math.hypot(dx, dy, dz);
+                const h = L > 0.01 && phys ? phys.castSurface(sh.prev, { x: dx / L, y: dy / L, z: dz / L }, L + 0.1) : null;
+                if (h) { const n = h.normal || { x: 0, y: 1, z: 0 }; endShell(sh, { x: h.point.x + n.x * 0.3, y: h.point.y + n.y * 0.3, z: h.point.z + n.z * 0.3 }); continue; }
+            }
+            if (t >= sh.F + 0.2) { endShell(sh, P); continue; }           // (missed everything: it goes off at the end of its arc)
+            sh.prev = P; sh.head.visible = sh.pts.visible = true; sh.head.position.set(P.x, P.y, P.z);
+            sh.hist.unshift(P.x, P.y, P.z); if (sh.hist.length > 66) sh.hist.length = 66;
+            const arr = sh.trail.attributes.position.array; for (let k = 0; k < 22; k++) { const j = Math.min(k * 3, sh.hist.length - 3); arr[k * 3] = sh.hist[j]; arr[k * 3 + 1] = sh.hist[j + 1]; arr[k * 3 + 2] = sh.hist[j + 2]; }
+            sh.trail.attributes.position.needsUpdate = true;
+        }
+    }
+    function clearShells() { for (const sh of shells) if (!sh.done) endShell(sh, null); shells.length = 0; }
+
     return {
-        add, remove, clear, boom, setPowers,
+        raid, clear() { clear(); clearShells(); },
+        add, remove, boom, setPowers,
         __land() { for (const it of items.values()) it.t0 = -1e9; },
         __dbg() { return [...items].map(([iid, it]) => ({ iid, kind: it.kind, p: it.p })); },
         update(dt, canPick) {
@@ -114,6 +169,7 @@ export function createPvpItems({ THREE, scene, camera, player, mp, fireworks = n
                     if (Math.hypot(dx, dz) < 1.5 && Math.abs(dy) < 1.8) { it.sent = now; mp.sendPick(iid); }
                 }
             }
+            stepShells(dt);
             for (const e of fx.values()) { e.spark?.userData.tick(t); if (e.umb) e.umb.rotation.y = t * 0.8; }
             for (let i = waves.length - 1; i >= 0; i--) {
                 const w = waves[i]; w.t += dt;

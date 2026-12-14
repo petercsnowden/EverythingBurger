@@ -516,9 +516,9 @@ export async function createPhysics({
     }
 
     /* ---------- thrown things (see toss.js) ---------- */
-    function addBall(pos, vel, mine = true, radius = 0.09) {
+    function addBall(pos, vel, mine = true, radius = 0.09, gravityScale = 1) {
         const body = world.createRigidBody(
-            RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setLinvel(vel.x, vel.y, vel.z).setCcdEnabled(true).setLinearDamping(0.05).setAngularDamping(0.8),
+            RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setLinvel(vel.x, vel.y, vel.z).setCcdEnabled(true).setLinearDamping(gravityScale < 1 ? 0 : 0.05).setAngularDamping(0.8).setGravityScale(gravityScale),
         );
         world.createCollider(
             RAPIER.ColliderDesc.ball(radius).setMass(0.4).setRestitution(0.55).setFriction(0.5).setCollisionGroups(mine ? G_BALL_MINE : G_BALL_THEIRS),

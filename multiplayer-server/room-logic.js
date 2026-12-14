@@ -33,10 +33,11 @@ export function cleanName(raw, fallback) {
 export const FISH = { durMs: 120000, gap: 1.45 };
 // The PvP arena (a room whose code is "pvp"): 3-minute rounds, a 20-second break between them, 4 hearts each, back after 3 seconds.
 export const PVP = {
-    gameMs: 180000, breakMs: 20000, respawnMs: 3000, hearts: 4, hitGapMs: 250, boardShown: 20, boardKept: 200,
+    gameMs: 180000, breakMs: 20000, respawnMs: 3000, hearts: 3, hitGapMs: 250, boardShown: 20, boardKept: 200,
     eatHearts: 0.5,                          // eating a dropped head heals this much (hearts are counted in halves)
     items: { firstMs: 8000, everyMs: [16000, 30000], max: 3, lifeMs: 70000, pickRange: 5,
-        weights: { triple: 0.4, umbrella: 0.35, bomb: 0.25 } },     // what falls from the sky, and how often each kind
+        weights: { triple: 0.35, umbrella: 0.3, bomb: 0.2, airraid: 0.2 } },     // what falls from the sky, and how often each kind
+    raid: { shells: 7, flightMs: 2600, spreadMs: 3800, hearts: 2, radius: 4.5 },     // the air raid orb: this many mortars, each taking 2 hearts from anybody in its blast who is not covered
     bombMs: 6000, boomRadius: 12, boomHearts: 3,                    // the sparkling orb: 6 seconds, then everybody within this many metres loses 3 hearts
 };
 // Places where things can land (floors that are flat and open, measured from the museum model).
@@ -58,7 +59,7 @@ export class RoomLogic {
         this.pvpOn = false;                // is this the PvP arena?
         this.pvp = null;                   // the round that is on: { phase: 'game' | 'break', until, round }
         this.pvpRound = 0;
-        this.items = new Map(); this.itemSeq = 0;      // what has fallen from the sky and is still lying there: iid -> { iid, kind, p, born }
+        this.items = new Map(); this.itemSeq = 0; this.raidSeq = 0; this.raids = new Map();      // what has fallen from the sky and is still lying there: iid -> { iid, kind, p, born }
         this.heads = new Set(); this.headSeq = 0;      // dropped heads that nobody has eaten yet
         this.board = board.map(e => ({ name: String(e.name), wins: Number(e.wins) || 0 }));      // the leaderboard: { name, wins }, best first
         this.onBoard = onBoard;
@@ -130,6 +131,7 @@ export class RoomLogic {
             case 'toss': return this.#toss(conn, m);
             case 'pvpfall': return this.#pvpFall(conn);
             case 'pvppick': return this.#pvpPick(conn, m);
+            case 'pvpraid': return this.#pvpRaidHit(conn, m);
             case 'pvpeat': return this.#pvpEat(conn, m);
             case 'hit': return this.#hit(conn, m);
             case 'flash': return this.#broadcast({ t: 'flash', id: conn.id }, conn.id);      // "I took a photo": everyone else sees a flash
@@ -286,7 +288,7 @@ export class RoomLogic {
     #pvpStart() {
         this.pvp = { phase: 'game', until: this.now() + PVP.gameMs, round: ++this.pvpRound };
         for (const p of this.players.values()) { p.hearts = PVP.hearts; p.kills = 0; p.deaths = 0; p.deadUntil = 0; p.dmg.clear(); this.#strip(p); }
-        this.items.clear(); this.heads.clear(); this.pvp.nextItemAt = this.now() + PVP.items.firstMs;
+        this.items.clear(); this.heads.clear(); this.raids.clear(); this.pvp.nextItemAt = this.now() + PVP.items.firstMs;
         this.#broadcast({ t: 'pvp', op: 'start', round: this.pvp.round, left: PVP.gameMs });
         this.#pvpSend();
     }
@@ -304,7 +306,7 @@ export class RoomLogic {
             this.onBoard?.(this.board);
         }
         for (const p of this.players.values()) { p.deadUntil = 0; this.#strip(p); }
-        this.items.clear(); this.heads.clear();
+        this.items.clear(); this.heads.clear(); this.raids.clear();
         this.pvp = { phase: 'break', until: this.now() + PVP.breakMs, round: this.pvp.round };
         this.#broadcast({ t: 'pvp', op: 'end', round: this.pvp.round, left: PVP.breakMs, winners: winners.map(w => w.name), best, scores, board: this.topBoard() });
         this.#pvpSend();
@@ -332,8 +334,8 @@ export class RoomLogic {
         const I = PVP.items, t = this.now();
         this.pvp.nextItemAt = t + I.everyMs[0] + Math.random() * (I.everyMs[1] - I.everyMs[0]);
         if (this.items.size >= I.max || !this.players.size) return;
-        let r = Math.random() * (I.weights.triple + I.weights.umbrella + I.weights.bomb), kind = 'triple';
-        if ((r -= I.weights.triple) >= 0) kind = (r -= I.weights.umbrella) >= 0 ? 'bomb' : 'umbrella';
+        const W = I.weights; let r = Math.random() * (W.triple + W.umbrella + W.bomb + W.airraid), kind = 'triple';
+        if ((r -= W.triple) >= 0) { kind = 'umbrella'; if ((r -= W.umbrella) >= 0) { kind = 'bomb'; if ((r -= W.bomb) >= 0) kind = 'airraid'; } }
         const taken = new Set([...this.items.values()].map(i => i.spot));
         const free = PVP_SPOTS.map((_, i) => i).filter(i => !taken.has(i));
         if (!free.length) return;
@@ -347,6 +349,12 @@ export class RoomLogic {
         if (!me || !it || !this.pvp || this.pvp.phase !== 'game' || me.deadUntil) return;
         const pp = me.pose?.p;
         if (pp && (Math.hypot(pp[0] - it.p[0], pp[2] - it.p[2]) > PVP.items.pickRange || Math.abs(pp[1] - it.p[1]) > 7)) return;      // (too far away: the claim is ignored)
+        if (it.kind === 'airraid') {                                  // the air raid goes off straight away (and nobody is safe from it, the one who called it included)
+            this.items.delete(it.iid);
+            this.#broadcast({ t: 'pvp', op: 'gone', iid: it.iid, by: conn.id, kind: it.kind });
+            this.#pvpRaid(conn);
+            return;
+        }
         if ((it.kind === 'triple' && me.triple) || (it.kind === 'umbrella' && me.umbrella) || (it.kind === 'bomb' && me.bombUntil)) return;      // (you already have one)
         if (it.kind === 'triple') me.triple = true; else if (it.kind === 'umbrella') me.umbrella = true; else me.bombUntil = this.now() + PVP.bombMs;
         this.items.delete(it.iid);
@@ -377,6 +385,44 @@ export class RoomLogic {
             if (p.hearts === 0) die(p, pid);
         }
         die(me, id);
+        this.#pvpSend();
+    }
+
+    #creditFor(me, meId) {                                                // who gets the point when something other than a player kills you: most damage this life, on a tie the most recent hit
+        let best = null, bestId = -1;
+        for (const [id, d] of me.dmg) {
+            const who = this.players.get(id);
+            if (!who || !who.name || id === meId) continue;
+            if (!best || d.n > best.n || (d.n === best.n && d.last > best.last)) { best = d; bestId = id; }
+        }
+        return best ? bestId : -1;
+    }
+    #pvpRaid(conn) {                                                      // a handful of mortars, aimed at the people in the arena and at random places
+        const R = PVP.raid, N = R.shells, F = R.flightMs / 1000, targets = [];
+        for (const p of this.players.values()) if (p.name && !p.deadUntil && p.pose?.p) targets.push([p.pose.p[0] + (Math.random() - 0.5) * 5, p.pose.p[1] - 1.6, p.pose.p[2] + (Math.random() - 0.5) * 5]);
+        while (targets.length < N) targets.push([...PVP_SPOTS[Math.floor(Math.random() * PVP_SPOTS.length)]]);
+        targets.sort(() => Math.random() - 0.5); targets.length = Math.min(targets.length, N);
+        const rd = x => Math.round(x * 10) / 10;
+        const shells = targets.map((T, n) => {
+            const a = Math.random() * 6.283, rad = 28 + Math.random() * 24, O = [T[0] + Math.cos(a) * rad, T[1] + 60 + Math.random() * 12, T[2] + Math.sin(a) * rad];
+            return { n, delay: Math.round(n / targets.length * R.spreadMs + Math.random() * 300), o: O.map(rd), v: [rd((T[0] - O[0]) / F), rd((T[1] - O[1] + 0.5 * 9.81 * F * F) / F), rd((T[2] - O[2]) / F)] };
+        });
+        const rid = ++this.raidSeq;
+        this.raids.set(rid, { until: this.now() + R.spreadMs + R.flightMs + 4000, hit: new Set(), n: shells.length });
+        if (this.raids.size > 12) this.raids.delete(this.raids.keys().next().value);
+        this.#broadcast({ t: 'pvp', op: 'raid', rid, by: conn.id, shells });
+    }
+    #pvpRaidHit(conn, m) {                                                // the player under a mortar says so (cover and umbrellas were checked where they stand); the server keeps count
+        const me = this.players.get(conn.id), t = this.now(), raid = this.raids.get(m.rid);
+        if (!me || !me.name || !raid || !this.pvp || this.pvp.phase !== 'game' || me.deadUntil || me.umbrella || t > raid.until) return;
+        if (!Number.isInteger(m.n) || m.n < 0 || m.n >= raid.n) return;
+        const key = conn.id + ':' + m.n; if (raid.hit.has(key)) return; raid.hit.add(key);
+        me.hearts = Math.max(0, me.hearts - PVP.raid.hearts);
+        if (me.hearts === 0) {
+            const by = this.#creditFor(me, conn.id), hitter = by >= 0 ? this.players.get(by) : null;
+            me.deadUntil = t + PVP.respawnMs; me.deaths++; this.#strip(me); if (hitter) hitter.kills++;
+            this.#broadcast({ t: 'pvp', op: 'kill', by, id: conn.id, byName: hitter?.name ?? '', name: me.name, raid: true, hid: this.#newHead() });
+        }
         this.#pvpSend();
     }
 

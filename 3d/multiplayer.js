@@ -145,8 +145,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         if (heartTex[key]) return heartTex[key];
         const W = 256, H = 64, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
         const c = cv.getContext('2d');
-        for (let i = 0; i < 4; i++) {
-            const x = 32 + i * 64, y = 34, s = 22;
+        for (let i = 0; i < 3; i++) {
+            const x = 64 + i * 64, y = 34, s = 22;
             const shape = () => { c.beginPath(); c.moveTo(x, y + s * 0.85); c.bezierCurveTo(x - s * 1.5, y - s * 0.2, x - s * 0.7, y - s * 1.2, x, y - s * 0.4); c.bezierCurveTo(x + s * 0.7, y - s * 1.2, x + s * 1.5, y - s * 0.2, x, y + s * 0.85); c.closePath(); };
             shape(); c.fillStyle = 'rgba(40,20,20,.55)'; c.fill();                 // (an empty heart)
             if (key >= (i + 1) * 2 || key === i * 2 + 1) {                          // (a whole one, or the left half of one)
@@ -715,7 +715,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         sendHit(k, p, by) { send({ t: 'hit', k, p: p.map(x => round(x)), ...(Number.isInteger(by) ? { by } : {}) }); },
         headModel(id) { const g = new THREE.Group(); g.add(headFor(id)); g.scale.setScalar(pvpMode ? PVP_HEAD_SCALE : 1); return g; },          // a copy of somebody's head (the arena drops it where they fall)
         avatarGroup(id) { return avatars.get(id)?.group ?? null; },
-        sendPick(iid) { send({ t: 'pvppick', iid }); }, sendEat(hid) { send({ t: 'pvpeat', hid }); },
+        sendPick(iid) { send({ t: 'pvppick', iid }); }, sendRaidHit(rid, n) { send({ t: 'pvpraid', rid, n }); }, sendEat(hid) { send({ t: 'pvpeat', hid }); },
         pvpMode, setHearts, sendFall() { send({ t: 'pvpfall' }); },
         others() { return [...avatars.values()].filter(a => !a.hp?.dead).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, setPvpHandler(h) { pvpHandler = h; },
         nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },
