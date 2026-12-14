@@ -28,6 +28,7 @@ export const MULTIPLAYER = {
     nameKey: 'everythingBurger.playerName',
 };
 
+export const PVP_HEAD_SCALE = 1.8;               // in the arena everybody's head is this much bigger (and the hit test follows it, see toss.js)
 const OBJ_ACTIVE_SPEED = 0.15;                 // m/s: a loose object moving faster than this counts as "being driven by me"
 const OBJ_QUIET_SPEED = 0.04;                  // m/s: below this it counts as at rest...
 const OBJ_QUIET_TIME = 0.6;                    // ...once it has stayed that way this many seconds
@@ -136,6 +137,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         return sp;
     }
 
+    const HEAD_LIFT = pvpMode ? 0.15 * (PVP_HEAD_SCALE - 1) : 0;       // (bigger heads: the tag and hearts ride higher)
     /* hearts over a player's head (the PvP arena): four hearts, red for each one left */
     const heartTex = [];
     function heartsTexture(n) {
@@ -165,7 +167,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             const m = new THREE.SpriteMaterial({ map: heartsTexture(a.hp.n), transparent: true, toneMapped: false, depthTest: false, depthWrite: false });
             a.hearts = new THREE.Sprite(m);
             a.hearts.scale.set(0.5, 0.125, 1); a.hearts.renderOrder = 999; a.hearts.raycast = () => {};
-            a.hearts.position.y = MULTIPLAYER.tag.height + 0.12 + 0.19;
+            a.hearts.position.y = MULTIPLAYER.tag.height + 0.12 + HEAD_LIFT + 0.19;
             a.group.add(a.hearts);
         }
         a.hearts.material.map = heartsTexture(a.hp.n); a.hearts.material.needsUpdate = true;
@@ -177,9 +179,10 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         const group = new THREE.Group();
         const head = new THREE.Group();
         head.add(headFor(id));
+        if (pvpMode) head.scale.setScalar(PVP_HEAD_SCALE);
         group.add(head);
         const tag = makeTag(name || `Guest ${id}`);
-        tag.position.y = MULTIPLAYER.tag.height + 0.12;
+        tag.position.y = MULTIPLAYER.tag.height + 0.12 + HEAD_LIFT;
         group.add(tag);
         scene.add(group);
         const a = { id, group, head, tag, name, tie, tieNode: null, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }, fresh: true };
@@ -209,7 +212,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const tieAnchorPos = new THREE.Vector3(), tieAcc = new THREE.Vector3(), tieNewVel = new THREE.Vector3();
     function updateTie(a, dt) {
         const sw = a.tieSwing;
-        tieAnchorPos.copy(TIE_ANCHOR).applyQuaternion(a.head.quaternion);        // follows the camera as it tips up and down
+        tieAnchorPos.copy(TIE_ANCHOR).multiplyScalar(pvpMode ? PVP_HEAD_SCALE : 1).applyQuaternion(a.head.quaternion);        // follows the camera as it tips up and down
         a.tieNode.position.copy(tieAnchorPos);
         a.tieFacing.rotation.y = a.yaw;
         tieAnchorPos.add(a.group.position);                                        // world position of the hook
@@ -361,6 +364,32 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         else pill.textContent = retry > 1000 ? 'Offline · retrying…' : 'Connecting…', pill.className = 'off';
     }
 
+    /* two people in one room can't share a name: when the server says it's taken, ask for another and say hello again */
+    let nameAsk = null;
+    function askAnotherName(m) {
+        pill.textContent = 'Pick another name'; pill.className = 'off';
+        try { document.exitPointerLock?.(); } catch { /* fine */ }
+        if (nameAsk) { nameAsk.note.textContent = `"${m.name}" is taken too. Try another:`; nameAsk.input.select(); return; }
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);z-index:60;width:min(360px,90vw);padding:16px 20px;background:var(--cream,#FFE49F);color:#000;border:4px solid #000;border-radius:22px;text-align:center;font:17px var(--body,Georgia,serif)';
+        const note = document.createElement('p'); note.style.margin = '0 0 10px'; note.textContent = `Somebody here is already called "${m.name}". Pick another name:`;
+        const input = document.createElement('input'); input.type = 'text'; input.maxLength = 20; input.autocomplete = 'off'; input.value = '';
+        input.style.cssText = 'width:80%;padding:7px 12px;font:400 16px var(--body,Georgia,serif);text-align:center;background:#fff;color:#000;border:2px solid #000;border-radius:999px';
+        const go = document.createElement('button'); go.type = 'button'; go.textContent = 'Join';
+        go.style.cssText = 'display:block;margin:12px auto 0;padding:6px 22px;font:400 18px var(--display,Georgia,serif);background:var(--blue,#95D4F0);color:#000;border:3px solid #000;border-radius:999px;cursor:pointer';
+        const submit = () => {
+            const v = input.value.replace(/\s+/g, ' ').trim().slice(0, 20);
+            if (!v) { input.focus(); return; }
+            if (nameInput) nameInput.value = v;
+            saveName(); send({ t: 'hello', name: v });
+        };
+        go.addEventListener('click', submit);
+        input.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') submit(); });
+        box.append(note, input, go); document.body.append(box);
+        nameAsk = { box, note, input };
+        setTimeout(() => input.focus(), 50);
+    }
+
     function connect() {
         clearTimeout(retryTimer);
         try { ws = new WebSocket(wsUrl); } catch { scheduleRetry(); return; }
@@ -388,6 +417,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         switch (m.t) {
             case 'welcome': {
                 connected = true; myId = m.id; joinedAt = performance.now();
+                if (nameAsk) { nameAsk.box.remove(); nameAsk = null; }
                 lastWall = m.wall || []; wallHandler?.set(lastWall);
                 for (const p of m.players) addAvatar(p.id, p.name, p.pose, p.tie ?? -1);
                 if (myTie >= 0) send({ t: 'tie', i: myTie });
@@ -405,6 +435,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'react': showReaction(m.id, m.k); break;
             case 'fish': fishHandler?.(m); break;
             case 'pvp': pvpHandler?.(m); break;
+            case 'taken': askAnotherName(m); break;
             case 'full': pill.textContent = 'This room is full'; pill.className = 'off'; started = false; break;
             case 'join': addAvatar(m.id, m.name); break;
             case 'leave': removeAvatar(m.id); break;

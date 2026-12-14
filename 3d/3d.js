@@ -26,7 +26,7 @@ const MUSEUM = {
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
     door: { x: -56, z: 7.08, y: 5.69, range: 2.6 },   // the "My bedroom" door: walk up to it (within this many metres) and look at it to go back
     fallLimit: 32,             // fall this far below the start and you are put back (it used to be 12, which caught people standing on the lower floors)
-    pvpButton: { x: -50.85, y: 1.1, z: 5.4, scale: 0.25, yaw: 0 },     // the red PvP button: on the landing at the top edge of the stairs that go down another level
+    pvpButton: { x: -45.5, y: -3.5, z: -1.0, scale: 0.3, yaw: 0 },     // the red PvP button: in the middle of the lower platform at the bottom of the stairs (y = that floor)
     respawn: { x: -56, y: 17, z: -3.4, yaw: 0 },     // where you reappear: in the air just south of the west gable tower, facing its roof; run forward and you drop onto the lower edge of the roof (stand still and you land on the platform)
 };
 const ROOM_DOOR = { x: 2.72, z: 2.0, range: 1.5 };   // the bedroom door (centre of its frame in the +z wall)
@@ -42,6 +42,7 @@ const CEILING_Y = 2.39;        // underside of the ceiling in this model (metres
 const WALK_SPEED = IS_MUSEUM ? 3.8 : 1.8;   // m/s: a stroll in the bedroom, a brisk walk through the big museum
 const KNEEL_DROP = 0.65;         // metres the eyes drop while Shift is held (1.6 m standing -> about 0.95 m kneeling)
 const KNEEL_SPEED = 0.55;        // walking speed multiplier while kneeling
+let lookSens = 1;                // (the arena has a Sensitivity panel in place of the camera settings)
 const LOOK_SPEED = 0.0024;       // radians per pixel (divided by the zoom, so aiming stays fine)
 const BASE_FOV = 70;
 const ZOOM_MAX = 8;              // the most you can zoom in (4 = 4x). Raise this number to zoom in further.
@@ -446,7 +447,7 @@ function applyQuality() {
     // (each control is optional: a page that doesn't have a button simply skips it)
     const setText = (id, t) => { const el = $(id); if (el) el.textContent = t; };
     setText('quality', `Photo quality: ${QUALITIES[qualityIndex].name}`);
-    setText('aperture', camText());
+    setText('aperture', PVP ? 'Sensitivity' : camText());
     $('focus-group')?.classList.add('hidden');    // the on-screen focus buttons are gone (the focus slider in the Camera panel and the [ ] keys remain)
     updateFocusLabel();
 }
@@ -693,6 +694,35 @@ function setupCameraPanel() {
     body.photo-on #cam-panel, body.album-on #cam-panel { display: none !important; }`;
     document.head.append(style);
 
+    if (PVP) {                                                    // the arena: the same little panel, but it holds the look sensitivity instead of the camera settings
+        const KEY = 'everythingBurger.lookSens';
+        try { const v = Number(localStorage.getItem(KEY)); if (v >= 0.2 && v <= 4) lookSens = v; } catch { /* storage unavailable */ }
+        const panel = document.createElement('div');
+        panel.id = 'cam-panel'; panel.className = 'hidden';
+        panel.innerHTML = '<h3>Sensitivity</h3><p class="lp-note">How fast the view turns when you move the mouse or your thumb. Press C or Esc to close.</p>';
+        const lab = document.createElement('label'), out = document.createElement('output'), inp = document.createElement('input');
+        inp.type = 'range'; inp.min = Math.log(0.25); inp.max = Math.log(4); inp.step = 0.01;
+        const h = document.createElement('span'); h.className = 'lp-hint'; h.innerHTML = '<span>slower</span><span>faster</span>';
+        lab.append(document.createTextNode('Look speed'), out, inp, h);
+        const show = () => { out.textContent = `${lookSens.toFixed(2)}\u00d7`; inp.value = Math.log(lookSens); };
+        inp.addEventListener('input', () => { lookSens = Math.exp(Number(inp.value)); show(); });
+        inp.addEventListener('change', () => { try { localStorage.setItem(KEY, String(lookSens)); } catch { /* storage unavailable */ } inp.blur(); });
+        inp.addEventListener('pointerup', () => inp.blur());
+        panel.append(lab);
+        const btns = document.createElement('div'); btns.className = 'lp-btns';
+        const mk = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', e => { fn(); e.currentTarget.blur(); }); btns.append(b); };
+        mk('Reset', () => { lookSens = 1; show(); try { localStorage.removeItem(KEY); } catch { /* storage unavailable */ } });
+        mk('Close', () => toggleCameraPanel(false));
+        panel.append(btns);
+        document.body.append(panel);
+        $('aperture')?.addEventListener('click', e => { toggleCameraPanel(); e.currentTarget.blur(); });
+        camPanelAvailable = true; show();
+        const hide = document.createElement('style');            // (no photo buttons in the arena)
+        hide.textContent = '#photo-btn, #album-btn, #focus-group, #album-wall { display: none !important; }';
+        document.head.append(hide);
+        return;
+    }
+
     const panel = document.createElement('div');
     panel.id = 'cam-panel'; panel.className = 'hidden';
     panel.innerHTML = `<h3>Camera</h3><p class="lp-note">Aperture changes the blur. ISO changes how bright (and grainy) your photos come out. Press C or Esc to close.</p>`;
@@ -891,14 +921,14 @@ async function onLoaded(gltf) {
             if (IS_MUSEUM) {                                    // the fish game: shoot the sketched bullseye on the tower
                 try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, loader, phys, fireworks: (p, c) => { try { toss?.firework(p, -1, c); } catch {} }, bullseye: MUSEUM.bullseye, isRaining: () => !!weather?.drizzling, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
             }
-            toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
+            toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
         // the red PvP button on the landing at the top of the lower stairs, and (in the arena) the hearts, clock and scores
         if (IS_MUSEUM) {
             try {
                 const { createPvpButton } = await import('./button.js');
                 pvpBtn = await createPvpButton({ THREE, scene, camera, loader, phys, spot: MUSEUM.pvpButton,
-                    label: PVP ? 'Back to the museum' : 'PvP arena', hint: PVP ? 'Click to leave the arena' : 'Click to enter the PvP arena',
+                    hint: PVP ? 'Click to leave the arena' : 'Click to enter the PvP arena',
                     onPress: () => leaveTo(pvpHref(!PVP)) });
             } catch (e) { console.warn('PvP button unavailable:', e); }
             if (PVP && mp) {
@@ -1131,6 +1161,7 @@ addEventListener('keydown', e => {
     if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && tryStartSlide()) return;      // (on a rail, Shift slides instead of kneeling)
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) startSkid();
     if (e.code === 'Digit9' && !e.repeat && entered && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { jumpOn = !jumpOn; toast(jumpOn ? 'Jumping on (Space)' : 'Jumping off', 1500); return; }
     if (e.code === 'Space' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
@@ -1258,14 +1289,29 @@ function resetStick(side) {
 
 function look(dx, dy) {
     if (photo.state !== 'idle') return;
-    player.yaw -= dx * LOOK_SPEED / zoom;
-    player.pitch = THREE.MathUtils.clamp(player.pitch - dy * LOOK_SPEED / zoom, -1.45, 1.45);
+    player.yaw -= dx * LOOK_SPEED * lookSens / zoom;
+    player.pitch = THREE.MathUtils.clamp(player.pitch - dy * LOOK_SPEED * lookSens / zoom, -1.45, 1.45);
 }
 
 /* ------------------------------------------------------------------ sliding down a rail (press Shift while standing on one) */
 const SLIDE_SPEED = 7;
 let slide = null;
 const drift = { x: 0, z: 0, t: 0 };
+const skid = { x: 0, z: 0, at: -9 };                      // the Shift slide in the arena (and when it last began)
+function startSkid() {
+    const now = performance.now();
+    if (!PVP || !entered || pvpDead || slide || !phys?.grounded || now - skid.at < 900) return;
+    let f = 0, s = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1; if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) s += 1; if (keys.has('KeyA') || keys.has('ArrowLeft')) s -= 1;
+    if (!f && !s) f = 1;                                   // standing still: slide the way you are facing
+    const l = Math.hypot(f, s);
+    f /= l; s /= l;
+    const sp = 11;
+    skid.x = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * s) * sp;
+    skid.z = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * s) * sp;
+    skid.at = now;
+}
 let hop = null;                                          // the little flight off the end of a handrail
 let slidePlace = null;                                   // where the handrail puts you this frame                      // the push you carry through the air after the hop off a rail
 function hopDir(hx, hz, outside, x = player.pos.x, z = player.pos.z, fy = player.pos.y - EYE_ABOVE_FEET) {      // which way to hop at the end of a rail: onto solid, wide floor at about this height (never an edge, a drop or the void); back along the rail if there is none
@@ -1325,7 +1371,7 @@ function tryStartSlide() {
 }
 
 /* ------------------------------------------------------------------ jumping (press 9 to turn it on, then Space) */
-let jumpOn = false, jumpY = 0, jumpV = 0, jumpBase = 0;
+let jumpOn = PVP, jumpY = 0, jumpV = 0, jumpBase = 0;
 function canLetGo() {                                      // letting go of a rail is fine, unless you are looking towards the invisible wall (or already out through it)
     if (!slide) return true;
     if (slide.outside) return false;
@@ -1336,7 +1382,7 @@ function canLetGo() {                                      // letting go of a ra
 function doJump() {
     if (slide && !canLetGo()) return;
     slide = null;
-    if (phys?.vertical) { phys.jump(5.2); return; }                    // museum: a real jump through the physics
+    if (phys?.vertical) { phys.jump(PVP ? 6.4 : 5.2); return; }                    // museum: a real jump through the physics
     if (jumpY > 0 || jumpV !== 0) return;                              // bedroom: the floor is flat, so the eyes just hop
     jumpBase = player.pos.y; jumpV = 4.4;
 }
@@ -1491,6 +1537,7 @@ applyQuality();
 
 /* On phones and tablets a photo is just a snapshot of what is on screen: instant, no ray tracing (that kept crashing phones). */
 async function snapPhoto() {
+    if (PVP) return;
     if (photo.state !== 'idle' || albumOpen || modalOpen) return;
     mp?.sendFlash?.();
     renderer.render(scene, camera);                                   // a fresh frame, copied straight away
@@ -1512,6 +1559,7 @@ async function snapPhoto() {
 }
 
 async function takePhoto() {
+    if (PVP) return;                                          // (no photos in the arena)
     photo.tie = ties?.worn ?? -1;
     if (isTouch) return snapPhoto();
     if (photo.state !== 'idle' || albumOpen || !photosSupported || $('hud').classList.contains('hidden')) return;
@@ -1837,6 +1885,7 @@ async function refreshAlbumCount() {
 }
 
 async function openAlbum() {
+    if (PVP) return;
     if (albumOpen || photo.state !== 'idle' || $('hud').classList.contains('hidden')) return;
     albumOpen = true;
     phys?.release();
@@ -2007,11 +2056,16 @@ function step(dt) {
         phys?.setRailMode?.(!!slide || !!(drift.x || drift.z));      // on a rail (or in the hop off it) the invisible barrier lets you through
         if (!slide && (f || s)) {
             tmp.set(s, f); if (tmp.length() > 1) tmp.normalize();
-            const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED) * kneel);
+            const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED * (PVP ? 1.6 : 1)) * kneel) * (PVP ? (phys?.vertical && !phys.grounded ? 1.9 : 1.45) : 1);      // (the arena: faster on foot, and faster still in the air so jumps carry farther)
             fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
             right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
             dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
             dz = (fwd.z * tmp.y + right.z * tmp.x) * speed * dt;
+        }
+        if (skid.x || skid.z) {                         // the arena's Shift slide: a burst along the floor that fades quickly
+            dx += skid.x * dt; dz += skid.z * dt;
+            const k = Math.exp(-2.6 * dt); skid.x *= k; skid.z *= k;
+            if (Math.hypot(skid.x, skid.z) < 0.5) skid.x = skid.z = 0;
         }
         if (drift.x || drift.z) {                       // carried on through the air until you land
             drift.t += dt; dx += drift.x * dt; dz += drift.z * dt;

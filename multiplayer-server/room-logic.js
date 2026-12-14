@@ -98,7 +98,9 @@ export class RoomLogic {
         if (!me.name) return;                                   // nothing else is accepted before hello
         switch (m.t) {
             case 'name': {
-                me.name = cleanName(m.name, me.name);
+                const nn = cleanName(m.name, me.name);
+                if (this.#nameTaken(nn, conn.id)) { conn.send(JSON.stringify({ t: 'taken', name: nn, rename: true })); break; }
+                me.name = nn;
                 this.#broadcast({ t: 'name', id: conn.id, name: me.name }, conn.id);
                 break;
             }
@@ -187,7 +189,9 @@ export class RoomLogic {
             this.players.delete(conn.id);
             return;
         }
-        me.name = cleanName(m.name, `Guest ${conn.id}`);
+        const wanted = cleanName(m.name, `Guest ${conn.id}`);
+        if (this.#nameTaken(wanted, conn.id)) { conn.send(JSON.stringify({ t: 'taken', name: wanted })); return; }      // somebody here already has it: the page asks for another and says hello again
+        me.name = wanted;
         const players = [];
         for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose, tie: p.tie ?? -1 });
         const owned = [];
@@ -196,6 +200,12 @@ export class RoomLogic {
         this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
         if (this.fish) conn.send(JSON.stringify(this.#fishMsg(this.fish, this.fishMsLeft())));      // joined while a fish round is on
         if (this.pvpOn && this.pvp) { conn.send(JSON.stringify({ t: 'pvp', op: 'board', board: this.topBoard() })); this.#pvpSend(); }      // (everyone gets the state, so the newcomer's hearts show at once)
+    }
+
+    #nameTaken(name, exceptId) {                                          // is somebody else in this room using this name? (a connection gone quiet for a few seconds doesn't count: that is usually you, coming back)
+        const key = name.toLowerCase(), t = this.now();
+        for (const [id, p] of this.players) if (id !== exceptId && p.name && p.name.toLowerCase() === key && t - p.seen < 4000) return true;
+        return false;
     }
 
     wall() { return [...this.photos.values()].map(p => ({ id: p.id, name: p.name, slot: p.slot, ts: p.ts })); }

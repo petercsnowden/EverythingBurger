@@ -22,7 +22,7 @@ export const TOSS = {
     fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null, isDead = null }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null, isDead = null, headHit = null }) {
     const _fa = new THREE.Vector3(), _fb = new THREE.Vector3();
     const safeFish = fn => { try { return fn(); } catch (e) { console.warn('fish game:', e); return false; } };      // (the fish game can never stop the arrows)
     const BALL_R = 0.09, EGG_TIE = 3;                 // (the egg tie is number 3 on the rack)
@@ -715,9 +715,10 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         mp?.sendHit(kind, at, by);
         return true;
     }
-    function bodyAxis() {                                    // my body as a line from head to waist
-        _top.set(player.pos.x, player.pos.y - 0.1, player.pos.z);
-        _bot.set(player.pos.x, player.pos.y - eyeAboveFeet + 0.35, player.pos.z);
+    const hitR = headHit?.r ?? TOSS.hitRadius;
+    function bodyAxis() {                                    // what can be hit: my body as a line from head to waist, or (in the arena) just my head, a ball the size of the head everyone sees
+        _top.set(player.pos.x, player.pos.y - (headHit ? 0.03 : 0.1), player.pos.z);
+        if (headHit) _bot.copy(_top); else _bot.set(player.pos.x, player.pos.y - eyeAboveFeet + 0.35, player.pos.z);
     }
 
     mp?.setTossHandler({
@@ -838,12 +839,14 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             if (performance.now() - b.born > (b.snow ? TOSS.snowLife : TOSS.ballLife) * 1000 || t.y < -200) { removeBall(i); continue; }
             if (!b.mine && hitCool <= 0) {
                 const lv = b.body.linvel();
-                if (Math.hypot(lv.x, lv.y, lv.z) > 3 && distToSegment(_sp.set(t.x, t.y, t.z), _top, _bot) < TOSS.hitRadius) {
+                const near = headHit ? distToSegment(_top, b.prev ?? _sp.set(t.x, t.y, t.z), _sp.set(t.x, t.y, t.z)) < hitR + BALL_R : distToSegment(_sp.set(t.x, t.y, t.z), _top, _bot) < hitR;      // (in the arena the ball's whole path since last frame counts, so a fast one can't skip through a head)
+                if (Math.hypot(lv.x, lv.y, lv.z) > 3 && near) {
                     hitMe('ball', [t.x, t.y, t.z], lv.x, lv.z, Math.min(3.6, 1.6 + Math.hypot(lv.x, lv.y, lv.z) * 0.11), b.owner);      // a ball shoves harder the faster it comes
                     if (b.egg) crackEgg(_ec.set(t.x, t.y, t.z), _en.set(-lv.x, 0.3, -lv.z).normalize());
-                    removeBall(i);
+                    removeBall(i); continue;
                 }
             }
+            if (headHit) (b.prev ??= new THREE.Vector3()).set(t.x, t.y, t.z);
         }
         // arrows: fly in short straight steps, stopping at whatever they meet
         for (let i = arrows.length - 1; i >= 0; i--) {
@@ -856,7 +859,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             const hit = phys.castShot(a.p, _d, step + 0.05);
             if (!a.mine && hitCool <= 0) {                      // does it pass through me?
                 _pt.copy(a.p).addScaledVector(_d, Math.min(step, hit ? hit.dist : step));
-                if (distToSegment(_pt, _top, _bot) < TOSS.hitRadius) {
+                if (headHit ? distToSegment(_top, a.p, _pt) < hitR : distToSegment(_pt, _top, _bot) < hitR) {          // (arena: the whole stretch the arrow flew this step must miss my head)
                     hitMe('arrow', [_pt.x, _pt.y, _pt.z], a.v.x, a.v.z, 1, a.owner);
                     disposeArrow(a.mesh); arrows.splice(i, 1);
                     continue;
