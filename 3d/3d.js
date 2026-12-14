@@ -4,6 +4,14 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { RAIL_PATHS } from './rails.js';
 
+/* The laptop in the bedroom shows the website, and the website has a link into this 3D page. Run inside that laptop it would be a
+   second room, a second physics world and a second visitor inside the first, so it just says so instead. */
+const insideLaptop = (() => { try { return window.self !== window.top && !!window.parent.document.getElementById('laptop-ui'); } catch { return false; } })();
+if (insideLaptop) {
+    document.body.innerHTML = '<div style="position:fixed;inset:0;display:grid;place-items:center;background:#FFE49F;color:#000;text-align:center;font:400 26px/1.25 Georgia,serif;padding:24px">You are already inside the 3D experience.<br>Close the laptop to get back to the room.</div>';
+    throw new Error('3D page opened inside the in-game laptop: stopped on purpose');
+}
+
 /* The room is drawn with ordinary real-time rendering. The path tracer is only loaded and run
    when you press "Take photo", so walking around costs nothing extra and the page starts fast. */
 
@@ -1002,7 +1010,7 @@ async function onLoaded(gltf) {
                     else if (!isTouch) relockOnClick = true;
                 } });
         } catch (e) { console.warn('Bedroom extras unavailable:', e); }
-        if (!IS_MUSEUM) import('./outside.js').then(({ createOutside }) => createOutside({ THREE, scene, loader, wsBase: mp?.wsBase ?? '', roomCode: mp?.roomCode ?? '' })).then(o => { outside = o; }).catch(e => console.warn('The view outside is unavailable:', e));          // (loads in the background)
+        if (!IS_MUSEUM) import('./outside.js').then(({ createOutside }) => createOutside({ THREE, scene, camera, renderer, loader, wsBase: mp?.wsBase ?? '', roomCode: mp?.roomCode ?? '' })).then(o => { outside = o; }).catch(e => console.warn('The view outside is unavailable:', e));          // (loads in the background)
         // tossables (Q = ball, hold left click = bow)
         try {
             const { createToss } = await import('./toss.js');

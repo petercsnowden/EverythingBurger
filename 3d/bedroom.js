@@ -9,7 +9,8 @@ const KEY = 'everythingBurger.roomLight';
 /* The laptop's screen: the website's front page, put together from the site's own pictures in the same places the page puts them
    (positions are in 'vw', a hundredth of the page width, exactly as in styles.css). Anything that can't be loaded is just left out. */
 function drawScreen(cv, done) {
-    const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, BAR = 34, vw = W / 100, B = '../assets/images/';
+    const work = document.createElement('canvas'); work.width = cv.width; work.height = cv.height;
+    const ctx0 = cv.getContext('2d'), ctx = work.getContext('2d'), W = cv.width, H = cv.height, BAR = 34, vw = W / 100, B = '../assets/images/';
     const paint = () => {
         ctx.fillStyle = '#FFE49F'; ctx.fillRect(0, 0, W, H);
         ctx.save(); ctx.beginPath(); ctx.rect(0, BAR, W, H - BAR); ctx.clip(); ctx.translate(0, BAR);
@@ -19,6 +20,11 @@ function drawScreen(cv, done) {
         ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect?.(W * 0.18, 6, W * 0.64, BAR - 12, 10); ctx.fill();
         ctx.fillStyle = '#555'; ctx.font = '15px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('everythingburger.studio', W / 2, BAR / 2);
         ctx.fillStyle = '#ff5f57'; ctx.beginPath(); ctx.arc(16, BAR / 2, 5, 0, 7); ctx.fill(); ctx.fillStyle = '#febc2e'; ctx.beginPath(); ctx.arc(32, BAR / 2, 5, 0, 7); ctx.fill(); ctx.fillStyle = '#28c840'; ctx.beginPath(); ctx.arc(48, BAR / 2, 5, 0, 7); ctx.fill();
+        // stylise: chunky pixels and faint scan lines, so it reads as a screen and costs less to look at
+        const small = document.createElement('canvas'); small.width = 176; small.height = 110;
+        small.getContext('2d').drawImage(work, 0, 0, small.width, small.height);
+        ctx0.imageSmoothingEnabled = false; ctx0.drawImage(small, 0, 0, W, H);
+        ctx0.fillStyle = 'rgba(0,0,0,0.10)'; for (let y = 0; y < H; y += 6) ctx0.fillRect(0, y, W, 2);
         done();
     };
     const circle = (color, left, top, size) => ({ z: 0, draw: c => { c.fillStyle = color; c.beginPath(); c.arc((left + size / 2) * vw, (top + size / 2) * vw, size / 2 * vw, 0, Math.PI * 2); c.fill(); } });
@@ -52,14 +58,13 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     }
     try { if (sessionStorage.getItem(KEY) === '0') setLight(false, true); } catch { /* fine */ }
 
-    /* ---------------------------------------------------------------- the blinds (up by default, so the view outside shows) */
+    /* ---------------------------------------------------------------- the blinds (down, as modelled; E at the window raises them) */
     const blinds = root.getObjectByName('Blinds');
     const blindBox = new THREE.Box3();
-    let blindsUp = true, blindK = 1, blindTo = 0.1;
+    let blindsUp = false, blindK = 1, blindTo = 1;
     const blind0 = blinds ? { top: (blindBox.setFromObject(blinds), blindBox.max.y), sy: blinds.scale.y, py: blinds.position.y } : null;
     function applyBlinds() { if (!blinds) return; blinds.scale.y = blind0.sy * blindK; blinds.position.y = blind0.top + blindK * (blind0.py - blind0.top); blinds.updateMatrixWorld(true); }
     function setBlinds(up) { blindsUp = !!up; blindTo = blindsUp ? 0.1 : 1; }
-    if (blinds) { blindK = 0.1; applyBlinds(); }
 
     /* ---------------------------------------------------------------- the laptop, standing open */
     const lap = root.getObjectByName('Laptop');
@@ -94,7 +99,18 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     }
     // the window that opens on the laptop: the real website in a frame
     const ui = document.createElement('div'); ui.id = 'laptop-ui';
-    ui.innerHTML = `<div class="lap-frame" role="dialog" aria-label="Laptop"><button type="button" class="lap-x" aria-label="Close laptop">✕</button><iframe class="lap-screen" title="Everything Burger website" allow="fullscreen"></iframe></div>`;
+    ui.innerHTML = `<div class="lap-frame" role="dialog" aria-label="Laptop">
+        <div class="lap-screen-wrap">
+            <div class="lap-menubar"><span class="lap-burger">\u25CF</span><b>Everything OS</b><span>File</span><span>Edit</span><span>View</span><span class="lap-gap"></span><span class="lap-clock"></span></div>
+            <div class="lap-desktop">
+                <div class="lap-win"><div class="lap-titlebar"><i></i><i></i><i></i><span>Everything Burger \u2014 Browser</span></div><iframe class="lap-screen" title="Everything Burger website" allow="fullscreen"></iframe><div class="lap-status">everythingburger.studio</div></div>
+            </div>
+            <div class="lap-taskbar"><button type="button" class="lap-start">\u{1F354} Start</button><span class="lap-task">Browser</span><button type="button" class="lap-off">Shut down</button></div>
+            <div class="lap-scan"></div>
+        </div>
+        <div class="lap-chin"><span class="lap-led"></span><span class="lap-brand">EVERYTHING BURGER</span></div>
+        <button type="button" class="lap-x" aria-label="Close laptop">\u2715</button>
+    </div>`;
     document.body.append(ui);
     const frameEl = ui.querySelector('iframe');
     let lapOpen = false;
@@ -104,6 +120,8 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     }
     function closeLaptop() { if (!lapOpen) return; lapOpen = false; ui.classList.remove('on'); onModal(false); }
     ui.querySelector('.lap-x').addEventListener('click', closeLaptop);
+    ui.querySelector('.lap-off').addEventListener('click', closeLaptop);
+    const clockEl = ui.querySelector('.lap-clock'); const tick = () => { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }; tick(); setInterval(tick, 20000);
     ui.addEventListener('pointerdown', e => { if (e.target === ui) closeLaptop(); });
 
     /* ---------------------------------------------------------------- sitting */
@@ -153,10 +171,30 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     #bed-prompt.on { display: block; }
     #bed-prompt b { font-family: var(--display, Georgia, serif); font-weight: 400; color: var(--orange, #FF6031); letter-spacing: .03em; font-size: 1.12em; }
     body.photo-on #bed-prompt, body.album-on #bed-prompt { display: none !important; }
-    #laptop-ui { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; padding: 14px; background: rgba(13,13,13,.86); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+    #laptop-ui { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; padding: 14px; background: rgba(13,13,13,.88); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
     #laptop-ui.on { display: flex; }
-    #laptop-ui .lap-frame { position: relative; width: min(1100px, 96vw); height: min(720px, 90vh); padding: 14px 14px 22px; background: #26262a; border: 3px solid #000; border-radius: 16px 16px 8px 8px; box-shadow: 0 10px 0 #9b9ba0, 0 12px 0 #000; }
-    #laptop-ui .lap-screen { width: 100%; height: 100%; border: 0; border-radius: 4px; background: #fff; }
+    #laptop-ui.on .lap-frame { animation: lap-on .45s ease-out; }
+    @keyframes lap-on { 0% { transform: scale(.9); filter: brightness(2.2); } 100% { transform: none; filter: none; } }
+    #laptop-ui .lap-frame { position: relative; width: min(1120px, 96vw); height: min(740px, 92vh); padding: 18px 18px 8px; display: flex; flex-direction: column; background: linear-gradient(#d9d3c3, #c9c2b0); border: 3px solid #000; border-radius: 22px 22px 10px 10px; box-shadow: 0 10px 0 #8d8777, 0 12px 0 #000; }
+    #laptop-ui .lap-screen-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: #FFE49F; border: 4px solid #1b1b1d; border-radius: 14px; box-shadow: inset 0 0 40px rgba(0,0,0,.35); font: 700 13px/1 'Courier New', monospace; color: #000; }
+    #laptop-ui .lap-menubar { display: flex; align-items: center; gap: 14px; padding: 5px 12px; background: #fff; border-bottom: 3px solid #000; }
+    #laptop-ui .lap-burger { color: #FF6031; }
+    #laptop-ui .lap-gap { flex: 1; }
+    #laptop-ui .lap-desktop { flex: 1; min-height: 0; padding: 12px; background: #FFE49F radial-gradient(circle, rgba(0,0,0,.14) 1.4px, transparent 1.6px) 0 0 / 14px 14px; display: flex; }
+    #laptop-ui .lap-win { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #fff; border: 3px solid #000; border-radius: 8px; box-shadow: 6px 7px 0 #000; overflow: hidden; }
+    #laptop-ui .lap-titlebar { display: flex; align-items: center; gap: 7px; padding: 5px 10px; background: repeating-linear-gradient(#FF6031 0 3px, #ff7a52 3px 6px); border-bottom: 3px solid #000; }
+    #laptop-ui .lap-titlebar i { width: 12px; height: 12px; border: 2px solid #000; border-radius: 50%; background: #FFE49F; }
+    #laptop-ui .lap-titlebar span { flex: 1; text-align: center; padding-right: 50px; letter-spacing: .06em; }
+    #laptop-ui .lap-screen { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+    #laptop-ui .lap-status { padding: 3px 10px; font-size: 11px; background: #eee; border-top: 2px solid #000; }
+    #laptop-ui .lap-taskbar { display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: #95D4F0; border-top: 3px solid #000; }
+    #laptop-ui .lap-taskbar button { font: inherit; padding: 3px 10px; background: #FFE49F; border: 2px solid #000; border-radius: 6px; box-shadow: 2px 2px 0 #000; cursor: pointer; }
+    #laptop-ui .lap-taskbar .lap-off { margin-left: auto; }
+    #laptop-ui .lap-task { padding: 3px 10px; background: #fff; border: 2px solid #000; border-radius: 6px; }
+    #laptop-ui .lap-scan { position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, rgba(0,0,0,.09) 0 1px, transparent 1px 3px), radial-gradient(ellipse at center, transparent 62%, rgba(0,0,0,.28) 100%); mix-blend-mode: multiply; }
+    #laptop-ui .lap-chin { display: flex; align-items: center; justify-content: center; gap: 14px; height: 30px; }
+    #laptop-ui .lap-led { width: 9px; height: 9px; border-radius: 50%; background: #43e05a; box-shadow: 0 0 6px #43e05a; }
+    #laptop-ui .lap-brand { font: 400 13px var(--display, Georgia, serif); letter-spacing: .25em; color: #5b564a; }
     #laptop-ui .lap-x { position: absolute; right: -12px; top: -14px; z-index: 2; width: 34px; height: 34px; border-radius: 50%; border: 3px solid #000; background: var(--cream, #FFE49F); font-size: 16px; cursor: pointer; }`;
     document.head.append(css);
 

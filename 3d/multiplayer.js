@@ -749,7 +749,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     return {
         start, update, setTagsVisible, labelSnapshot, self, setMyTie, setTieFactory, setMyHead,
         get headCount() { return headSpecs.length; }, headName: i => headSpecs[i]?.name || `Camera ${i + 1}`,
-        headModel: (i, id = 0) => headFor(id, i), get myHeadIndex() { return myHeadIndex(); }, onHeadLoaded: f => { headLoaded = f; },
+        headByIndex: i => headFor(0, i), get myHeadIndex() { return myHeadIndex(); }, onHeadLoaded: f => { headLoaded = f; },
         tieModel: i => (tieFactory && i >= 0 ? tieFactory(i) : null),
         get myTie() { return myTie; },
         get avatarTies() { return [...avatars.values()].map(a => ({ id: a.id, tie: a.tie, hasNode: !!a.tieNode, rot: a.tieNode ? [a.tieNode.rotation.x, a.tieNode.rotation.z] : null, top: a.tieNode ? a.tieNode.getWorldPosition(new THREE.Vector3()).toArray() : null, head: a.group.position.toArray() })); },

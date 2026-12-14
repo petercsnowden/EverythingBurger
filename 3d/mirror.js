@@ -133,6 +133,7 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
 
     /* the big preview: a little renderer of its own that turns the head slowly */
     let R3 = null, sScene = null, sCam = null, spin = null, shownPreview = -2, raf = 0, lastT = 0;
+    mp?.onHeadLoaded?.(() => { shownPreview = -2; });             // (a head that was still loading when you flipped to it replaces its stand-in)
     function ensureStage() {
         if (R3) return;
         R3 = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
@@ -145,7 +146,7 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
     }
     function showPreview() {
         spin.clear(); shownPreview = sel;
-        const m = mp.headModel(sel, 0), holder = new THREE.Group(); holder.add(m);
+        const m = mp.headByIndex(sel), holder = new THREE.Group(); holder.add(m);
         holder.updateMatrixWorld(true);
         const bb = new THREE.Box3().setFromObject(holder), c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
         const k = 1.0 / Math.max(sz.x, sz.y, sz.z, 0.01);               // about a metre across, in the middle
