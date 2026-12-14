@@ -22,7 +22,7 @@ export const TOSS = {
     fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null, isDead = null, headHit = null }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null, isDead = null, headHit = null, isTriple = null }) {
     const _fa = new THREE.Vector3(), _fb = new THREE.Vector3();
     const safeFish = fn => { try { return fn(); } catch (e) { console.warn('fish game:', e); return false; } };      // (the fish game can never stop the arrows)
     const BALL_R = 0.09, EGG_TIE = 3;                 // (the egg tie is number 3 on the rack)
@@ -676,6 +676,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     body.photo-on #draw-meter, body.album-on #draw-meter { display: none !important; }`;
     document.head.append(style, meter);
 
+    const _up = new THREE.Vector3(0, 1, 0);
     let holding = false, holdT = 0, drawing = false, drawT = 0, bowCool = 0;
     function pressStart() { holding = true; holdT = 0; drawing = false; drawT = 0; }
     function cancel() { holding = false; drawing = false; bow.visible = false; meter.classList.add('hidden'); }
@@ -693,6 +694,11 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         const vel = _d.clone().multiplyScalar(speed);
         spawnArrow(pos, vel, true);
         mp?.sendToss('arrow', [pos.x, pos.y, pos.z], [vel.x, vel.y, vel.z]);
+        if (isTriple?.()) for (const turn of [0.15, -0.15]) {          // triple shot: two more arrows fanned out to each side, level with the first
+            const v2 = vel.clone().applyAxisAngle(_up, turn), p2 = pos.clone();
+            spawnArrow(p2, v2, true);
+            mp?.sendToss('arrow', [p2.x, p2.y, p2.z], [v2.x, v2.y, v2.z]);
+        }
         return false;
     }
 

@@ -32,7 +32,15 @@ export function cleanName(raw, fallback) {
 
 export const FISH = { durMs: 120000, gap: 1.45 };
 // The PvP arena (a room whose code is "pvp"): 3-minute rounds, a 20-second break between them, 4 hearts each, back after 3 seconds.
-export const PVP = { gameMs: 180000, breakMs: 20000, respawnMs: 3000, hearts: 4, hitGapMs: 250, boardShown: 20, boardKept: 200 };
+export const PVP = {
+    gameMs: 180000, breakMs: 20000, respawnMs: 3000, hearts: 4, hitGapMs: 250, boardShown: 20, boardKept: 200,
+    eatHearts: 0.5,                          // eating a dropped head heals this much (hearts are counted in halves)
+    items: { firstMs: 8000, everyMs: [16000, 30000], max: 3, lifeMs: 70000, pickRange: 5,
+        weights: { triple: 0.4, umbrella: 0.35, bomb: 0.25 } },     // what falls from the sky, and how often each kind
+    bombMs: 6000, boomRadius: 12, boomHearts: 3,                    // the sparkling orb: 6 seconds, then everybody within this many metres loses 3 hearts
+};
+// Places where things can land (floors that are flat and open, measured from the museum model).
+export const PVP_SPOTS = [[-58, 1.02, -69], [-52, 1.05, 5], [-42, 5.68, -9], [-46, 1.02, -71], [-56, 5.68, -5], [-50, 1.02, -63], [-50, 5.68, -9], [-52, 1.02, -73], [-56, 1.02, -65], [-56, 5.68, 3], [-48, 1.02, -67], [-58, -4.31, -43], [-42, -3.52, 3], [-36, -3.7, -33], [-56, -4.24, -21], [-44, -4.1, -49], [-48, -3.93, -35], [-58, -4.19, -31], [-46, -3.32, -25], [-48, -3.52, -5], [-40, -3.93, -41], [-48, -3.75, -43], [-56, -4.03, -37], [-48, -3.52, 1], [-42, -3.73, -35]];
 
 export class RoomLogic {
     /* options.onRestsChanged(restsObject): called (rarely) when the remembered object positions change, so the host can save them. */
@@ -50,6 +58,8 @@ export class RoomLogic {
         this.pvpOn = false;                // is this the PvP arena?
         this.pvp = null;                   // the round that is on: { phase: 'game' | 'break', until, round }
         this.pvpRound = 0;
+        this.items = new Map(); this.itemSeq = 0;      // what has fallen from the sky and is still lying there: iid -> { iid, kind, p, born }
+        this.heads = new Set(); this.headSeq = 0;      // dropped heads that nobody has eaten yet
         this.board = board.map(e => ({ name: String(e.name), wins: Number(e.wins) || 0 }));      // the leaderboard: { name, wins }, best first
         this.onBoard = onBoard;
     }
@@ -58,7 +68,7 @@ export class RoomLogic {
 
     connect(conn) {
         conn.id = this.nextId++;
-        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now(), seen: this.now(), hearts: PVP.hearts, kills: 0, deaths: 0, deadUntil: 0, lastLoss: 0, dmg: new Map() });
+        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now(), seen: this.now(), hearts: PVP.hearts, kills: 0, deaths: 0, deadUntil: 0, lastLoss: 0, dmg: new Map(), triple: false, umbrella: false, bombUntil: 0 });
         if (this.pvpOn && !this.pvp) this.#pvpStart();
         return conn.id;
     }
@@ -119,6 +129,8 @@ export class RoomLogic {
             case 'photo': return this.#photo(conn, me, m);
             case 'toss': return this.#toss(conn, m);
             case 'pvpfall': return this.#pvpFall(conn);
+            case 'pvppick': return this.#pvpPick(conn, m);
+            case 'pvpeat': return this.#pvpEat(conn, m);
             case 'hit': return this.#hit(conn, m);
             case 'flash': return this.#broadcast({ t: 'flash', id: conn.id }, conn.id);      // "I took a photo": everyone else sees a flash
             case 'react': {                                                                    // a little face over your head: 0 happy, 1 angry, 2 laughing
@@ -200,7 +212,7 @@ export class RoomLogic {
         conn.send(JSON.stringify({ t: 'welcome', id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
         this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
         if (this.fish) conn.send(JSON.stringify(this.#fishMsg(this.fish, this.fishMsLeft())));      // joined while a fish round is on
-        if (this.pvpOn && this.pvp) { conn.send(JSON.stringify({ t: 'pvp', op: 'board', board: this.topBoard() })); this.#pvpSend(); }      // (everyone gets the state, so the newcomer's hearts show at once)
+        if (this.pvpOn && this.pvp) { conn.send(JSON.stringify({ t: 'pvp', op: 'board', board: this.topBoard() })); this.#pvpSend(); conn.send(JSON.stringify({ t: 'pvp', op: 'items', list: [...this.items.values()].map(i => ({ iid: i.iid, kind: i.kind, p: i.p, age: this.now() - i.born })) })); }      // (everyone gets the state, so the newcomer's hearts show at once)
     }
 
     #nameTaken(name, exceptId) {                                          // is somebody else in this room using this name? (a connection gone quiet for a few seconds doesn't count: that is usually you, coming back)
@@ -252,6 +264,8 @@ export class RoomLogic {
     pvpMsLeft() {                                                         // time until something happens (a round ends, somebody comes back)
         if (!this.pvpOn || !this.pvp) return null;
         let t = this.pvp.until;
+        if (this.pvp.phase === 'game' && this.pvp.nextItemAt && this.pvp.nextItemAt < t) t = this.pvp.nextItemAt;
+        for (const p of this.players.values()) if (p.bombUntil && p.bombUntil < t) t = p.bombUntil;
         for (const p of this.players.values()) if (p.deadUntil && p.deadUntil < t) t = p.deadUntil;
         return Math.max(0, t - this.now());
     }
@@ -262,7 +276,7 @@ export class RoomLogic {
     #pvpState() {
         const t = this.now();
         return { t: 'pvp', op: 'state', phase: this.pvp.phase, round: this.pvp.round, left: Math.max(0, this.pvp.until - t),
-            players: [...this.players.entries()].filter(([, p]) => p.name).map(([id, p]) => ({ id, h: p.hearts, k: p.kills, d: p.deaths, dead: p.deadUntil ? Math.max(1, p.deadUntil - t) : 0 })) };
+            players: [...this.players.entries()].filter(([, p]) => p.name).map(([id, p]) => ({ id, h: p.hearts, k: p.kills, d: p.deaths, dead: p.deadUntil ? Math.max(1, p.deadUntil - t) : 0, tr: p.triple ? 1 : 0, um: p.umbrella ? 1 : 0, bm: p.bombUntil ? Math.max(1, p.bombUntil - t) : 0 })) };
     }
     #pvpSend(to) {
         if (!this.pvp) return;
@@ -271,7 +285,8 @@ export class RoomLogic {
     }
     #pvpStart() {
         this.pvp = { phase: 'game', until: this.now() + PVP.gameMs, round: ++this.pvpRound };
-        for (const p of this.players.values()) { p.hearts = PVP.hearts; p.kills = 0; p.deaths = 0; p.deadUntil = 0; p.dmg.clear(); }
+        for (const p of this.players.values()) { p.hearts = PVP.hearts; p.kills = 0; p.deaths = 0; p.deadUntil = 0; p.dmg.clear(); this.#strip(p); }
+        this.items.clear(); this.heads.clear(); this.pvp.nextItemAt = this.now() + PVP.items.firstMs;
         this.#broadcast({ t: 'pvp', op: 'start', round: this.pvp.round, left: PVP.gameMs });
         this.#pvpSend();
     }
@@ -288,7 +303,8 @@ export class RoomLogic {
             this.board.length = Math.min(this.board.length, PVP.boardKept);
             this.onBoard?.(this.board);
         }
-        for (const p of this.players.values()) p.deadUntil = 0;
+        for (const p of this.players.values()) { p.deadUntil = 0; this.#strip(p); }
+        this.items.clear(); this.heads.clear();
         this.pvp = { phase: 'break', until: this.now() + PVP.breakMs, round: this.pvp.round };
         this.#broadcast({ t: 'pvp', op: 'end', round: this.pvp.round, left: PVP.breakMs, winners: winners.map(w => w.name), best, scores, board: this.topBoard() });
         this.#pvpSend();
@@ -297,6 +313,11 @@ export class RoomLogic {
         if (!this.pvpOn || !this.pvp) return;
         const t = this.now();
         let changed = false;
+        if (this.pvp.phase === 'game') {
+            for (const [id, p] of this.players) if (p.bombUntil && t >= p.bombUntil && p.name && !p.deadUntil) this.#pvpBoom(id);
+            for (const it of [...this.items.values()]) if (t - it.born > PVP.items.lifeMs) { this.items.delete(it.iid); this.#broadcast({ t: 'pvp', op: 'gone', iid: it.iid, by: -1 }); }
+            if (this.pvp.nextItemAt && t >= this.pvp.nextItemAt) this.#pvpDrop();
+        }
         for (const [id, p] of this.players) if (p.deadUntil && t >= p.deadUntil) {
             p.deadUntil = 0; p.hearts = PVP.hearts; p.dmg.clear(); changed = true;
             this.#broadcast({ t: 'pvp', op: 'respawn', id });
@@ -304,6 +325,61 @@ export class RoomLogic {
         if (t >= this.pvp.until) { if (this.pvp.phase === 'game') this.#pvpEnd(); else this.#pvpStart(); return; }
         if (changed) this.#pvpSend();
     }
+    #strip(p) { p.triple = false; p.umbrella = false; p.bombUntil = 0; }                // (what you picked up is lost when you die)
+    #newHead() { const hid = ++this.headSeq; this.heads.add(hid); if (this.heads.size > 80) this.heads.delete(this.heads.values().next().value); return hid; }
+
+    #pvpDrop() {                                                          // something falls from the sky
+        const I = PVP.items, t = this.now();
+        this.pvp.nextItemAt = t + I.everyMs[0] + Math.random() * (I.everyMs[1] - I.everyMs[0]);
+        if (this.items.size >= I.max || !this.players.size) return;
+        let r = Math.random() * (I.weights.triple + I.weights.umbrella + I.weights.bomb), kind = 'triple';
+        if ((r -= I.weights.triple) >= 0) kind = (r -= I.weights.umbrella) >= 0 ? 'bomb' : 'umbrella';
+        const taken = new Set([...this.items.values()].map(i => i.spot));
+        const free = PVP_SPOTS.map((_, i) => i).filter(i => !taken.has(i));
+        if (!free.length) return;
+        const spot = free[Math.floor(Math.random() * free.length)];
+        const it = { iid: ++this.itemSeq, kind, spot, p: PVP_SPOTS[spot], born: t };
+        this.items.set(it.iid, it);
+        this.#broadcast({ t: 'pvp', op: 'item', iid: it.iid, kind, p: it.p, age: 0 });
+    }
+    #pvpPick(conn, m) {                                                   // "I touched it"
+        const me = this.players.get(conn.id), it = this.items.get(m.iid);
+        if (!me || !it || !this.pvp || this.pvp.phase !== 'game' || me.deadUntil) return;
+        const pp = me.pose?.p;
+        if (pp && (Math.hypot(pp[0] - it.p[0], pp[2] - it.p[2]) > PVP.items.pickRange || Math.abs(pp[1] - it.p[1]) > 7)) return;      // (too far away: the claim is ignored)
+        if ((it.kind === 'triple' && me.triple) || (it.kind === 'umbrella' && me.umbrella) || (it.kind === 'bomb' && me.bombUntil)) return;      // (you already have one)
+        if (it.kind === 'triple') me.triple = true; else if (it.kind === 'umbrella') me.umbrella = true; else me.bombUntil = this.now() + PVP.bombMs;
+        this.items.delete(it.iid);
+        this.#broadcast({ t: 'pvp', op: 'gone', iid: it.iid, by: conn.id, kind: it.kind });
+        this.#pvpSend();
+    }
+    #pvpEat(conn, m) {                                                    // eat a dropped head: half a heart back
+        const me = this.players.get(conn.id);
+        if (!me || !this.pvp || me.deadUntil || !this.heads.has(m.hid) || me.hearts >= PVP.hearts) return;
+        this.heads.delete(m.hid);
+        me.hearts = Math.min(PVP.hearts, me.hearts + PVP.eatHearts);
+        this.#broadcast({ t: 'pvp', op: 'eaten', hid: m.hid, by: conn.id });
+        this.#pvpSend();
+    }
+    #pvpBoom(id) {                                                        // the sparkling head goes off: everybody close by loses hearts, and the bomber dies. Nobody is credited.
+        const me = this.players.get(id), t = this.now(), at = me?.pose?.p;
+        if (!me) return;
+        me.bombUntil = 0;
+        this.#broadcast({ t: 'pvp', op: 'boom', id, p: at ?? [0, 0, 0], r: PVP.boomRadius });
+        const die = (p, pid) => {
+            p.hearts = 0; p.deadUntil = t + PVP.respawnMs; p.deaths++; this.#strip(p);
+            this.#broadcast({ t: 'pvp', op: 'kill', by: -1, id: pid, byName: '', name: p.name, boom: true, hid: this.#newHead() });
+        };
+        if (at) for (const [pid, p] of this.players) {
+            if (pid === id || !p.name || p.deadUntil || !p.pose) continue;
+            if (Math.hypot(p.pose.p[0] - at[0], p.pose.p[1] - at[1], p.pose.p[2] - at[2]) > PVP.boomRadius) continue;
+            p.hearts = Math.max(0, p.hearts - PVP.boomHearts);
+            if (p.hearts === 0) die(p, pid);
+        }
+        die(me, id);
+        this.#pvpSend();
+    }
+
     #pvpFall(conn) {                                                      // somebody fell off the map and was sent back: that is a death, and the point goes to whoever hurt them most
         const me = this.players.get(conn.id), t = this.now();
         if (!me || !this.pvp || this.pvp.phase !== 'game' || me.deadUntil) return;
@@ -313,7 +389,7 @@ export class RoomLogic {
             if (!who || !who.name || id === conn.id) continue;
             if (!best || d.n > best.n || (d.n === best.n && d.last > best.last)) { best = d; bestId = id; }
         }
-        me.hearts = 0; me.deadUntil = t + PVP.respawnMs; me.deaths++;
+        me.hearts = 0; me.deadUntil = t + PVP.respawnMs; me.deaths++; this.#strip(me);
         const hitter = best ? this.players.get(bestId) : null;
         if (hitter) hitter.kills++;
         this.#broadcast({ t: 'pvp', op: 'kill', by: hitter ? bestId : -1, id: conn.id, byName: hitter?.name ?? '', name: me.name, fall: true });
@@ -329,8 +405,8 @@ export class RoomLogic {
         me.hearts = Math.max(0, me.hearts - 1);
         const d = me.dmg.get(by) ?? { n: 0, last: 0 }; d.n++; d.last = t; me.dmg.set(by, d);          // (who has hurt me this life, how much, and when last)
         if (me.hearts === 0) {
-            me.deadUntil = t + PVP.respawnMs; me.deaths++; hitter.kills++;
-            this.#broadcast({ t: 'pvp', op: 'kill', by, id: conn.id, byName: hitter.name, name: me.name });
+            me.deadUntil = t + PVP.respawnMs; me.deaths++; hitter.kills++; this.#strip(me);
+            this.#broadcast({ t: 'pvp', op: 'kill', by, id: conn.id, byName: hitter.name, name: me.name, hid: this.#newHead() });
         }
         this.#pvpSend();
     }

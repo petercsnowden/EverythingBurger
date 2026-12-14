@@ -140,21 +140,23 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const HEAD_LIFT = pvpMode ? 0.15 * (PVP_HEAD_SCALE - 1) : 0;       // (bigger heads: the tag and hearts ride higher)
     /* hearts over a player's head (the PvP arena): four hearts, red for each one left */
     const heartTex = [];
-    function heartsTexture(n) {
-        if (heartTex[n]) return heartTex[n];
+    function heartsTexture(n) {                                       // n counts in halves of a heart (3.5 = three and a half)
+        const key = Math.round(n * 2);
+        if (heartTex[key]) return heartTex[key];
         const W = 256, H = 64, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
         const c = cv.getContext('2d');
         for (let i = 0; i < 4; i++) {
             const x = 32 + i * 64, y = 34, s = 22;
-            c.beginPath(); c.moveTo(x, y + s * 0.85);
-            c.bezierCurveTo(x - s * 1.5, y - s * 0.2, x - s * 0.7, y - s * 1.2, x, y - s * 0.4);
-            c.bezierCurveTo(x + s * 0.7, y - s * 1.2, x + s * 1.5, y - s * 0.2, x, y + s * 0.85);
-            c.closePath();
-            c.fillStyle = i < n ? '#e02b2b' : 'rgba(40,20,20,.55)'; c.fill();
-            c.lineWidth = 6; c.lineJoin = 'round'; c.strokeStyle = '#000'; c.stroke();
+            const shape = () => { c.beginPath(); c.moveTo(x, y + s * 0.85); c.bezierCurveTo(x - s * 1.5, y - s * 0.2, x - s * 0.7, y - s * 1.2, x, y - s * 0.4); c.bezierCurveTo(x + s * 0.7, y - s * 1.2, x + s * 1.5, y - s * 0.2, x, y + s * 0.85); c.closePath(); };
+            shape(); c.fillStyle = 'rgba(40,20,20,.55)'; c.fill();                 // (an empty heart)
+            if (key >= (i + 1) * 2 || key === i * 2 + 1) {                          // (a whole one, or the left half of one)
+                c.save(); if (key < (i + 1) * 2) { c.beginPath(); c.rect(x - s * 1.6, 0, s * 1.6, H); c.clip(); }
+                shape(); c.fillStyle = '#e02b2b'; c.fill(); c.restore();
+            }
+            shape(); c.lineWidth = 6; c.lineJoin = 'round'; c.strokeStyle = '#000'; c.stroke();
         }
         const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-        return (heartTex[n] = tex);
+        return (heartTex[key] = tex);
     }
     function setHearts(id, n, dead) {
         const a = avatars.get(id); if (!a) return;
@@ -712,6 +714,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         flashAt,
         sendHit(k, p, by) { send({ t: 'hit', k, p: p.map(x => round(x)), ...(Number.isInteger(by) ? { by } : {}) }); },
         headModel(id) { const g = new THREE.Group(); g.add(headFor(id)); g.scale.setScalar(pvpMode ? PVP_HEAD_SCALE : 1); return g; },          // a copy of somebody's head (the arena drops it where they fall)
+        avatarGroup(id) { return avatars.get(id)?.group ?? null; },
+        sendPick(iid) { send({ t: 'pvppick', iid }); }, sendEat(hid) { send({ t: 'pvpeat', hid }); },
         pvpMode, setHearts, sendFall() { send({ t: 'pvpfall' }); },
         others() { return [...avatars.values()].filter(a => !a.hp?.dead).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, setPvpHandler(h) { pvpHandler = h; },
         nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },

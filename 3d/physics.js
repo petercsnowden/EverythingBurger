@@ -145,7 +145,7 @@ export async function createPhysics({
     // Returns where the visitor's feet are: { x, y, z } (y only changes in the museum).
     function movePlayer(dx, dz, dt = 1 / 60) {
         let dy = 0, vyBefore = 0;
-        if (vertical && dt > 0) { vy = Math.max(vy - 9.81 * dt, -30); dy = vy * dt; vyBefore = vy; }
+        if (vertical && dt > 0) { vy = Math.max(vy - 9.81 * dt, -(fallCap ?? 30)); dy = vy * dt; vyBefore = vy; }
         cc.computeColliderMovement(playerCollider, { x: dx, y: dy, z: dz }, undefined, railMode ? G_PLAYER_RAIL : G_PLAYER);
         // Shove any chair or block we are leaning on: it moves along with the walker.
         if (dt > 0 && (dx || dz)) for (let i = 0, n = cc.numComputedCollisions(); i < n; i++) {
@@ -199,6 +199,7 @@ export async function createPhysics({
     }
     function setVy(v) { vy = v; grounded = false; sinceGround = 1; jumpGrace = 0.14; }
     function jump(speed = 5) { if (vertical && jumpGrace <= 0 && (grounded || sinceGround < 0.25)) { vy = speed; grounded = false; sinceGround = 1; jumpGrace = 0.14; return true; } return false; }       // (a quarter second after leaving the ground still counts, and stairs are fine)       // (museum only: the bedroom's floor is flat, 3d.js hops the camera there)
+    let fallCap = null;                          // (an umbrella: you drift down slower than this speed)
     function teleportPlayer(x, z, feetY) {
         player.x = x; player.z = z;
         if (feetY !== undefined) player.y = feetY + FOOT + 0.02;
@@ -726,7 +727,7 @@ export async function createPhysics({
         return out;
     }
     return {
-        RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, addBox: (a, b, c, d, e, f) => fixedBox(a, b, c, d, e, f), resetChairs,
+        RAPIER, world, chairs: items, movePlayer, teleportPlayer, setFallCap: v => { fallCap = v; }, step, addBox: (a, b, c, d, e, f) => fixedBox(a, b, c, d, e, f), resetChairs,
         pickChair, grab, release, shove, jump, findRail, railSteer, barrierBetween, placePlayer, setVy, railSnap, slideMove, groundAt: (x, z, fromY) => groundY(x, fromY, z), setRailMode: v => { railMode = !!v; }, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
         get grounded() { return grounded; },

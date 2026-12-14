@@ -4,6 +4,7 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { RoomLogic, PVP } from './room-logic.js';
 if (process.env.PVP_GAME_MS) PVP.gameMs = Number(process.env.PVP_GAME_MS);      // (only for trying the arena quickly)
+if (process.env.PVP_ITEM_MS) { PVP.items.firstMs = 1500; PVP.items.everyMs = [Number(process.env.PVP_ITEM_MS), Number(process.env.PVP_ITEM_MS)]; }
 if (process.env.PVP_BREAK_MS) PVP.breakMs = Number(process.env.PVP_BREAK_MS);
 
 const PORT = Number(process.env.PORT || 8787);

@@ -192,6 +192,19 @@ function startAerial() {
     aerial = { x: cx, y: cy + 34, z: cz + 15 };
     player.yaw = 0; player.pitch = -1.15;
 }
+function pvpEatHead() {                                  // eat the dropped head that is right here (the server checks it, and gives back half a heart)
+    if (!PVP || !pvp || !deadHeads || pvpDead || !mp || pvp.hearts >= 4) return false;
+    const n = deadHeads.nearest({ x: player.pos.x, y: player.pos.y - 1.0, z: player.pos.z }, 2.2);
+    if (!n) return false;
+    mp.sendEat(n.hid); return true;
+}
+function pvpEatCheck(dt) {                               // (shows the hint; on a phone there is no key, so walking up to a head eats it)
+    if (!PVP || !pvp) return;
+    eatCool = Math.max(0, eatCool - dt);
+    const near = deadHeads && !pvpDead && pvp.hearts < 4 ? deadHeads.nearest({ x: player.pos.x, y: player.pos.y - 1.0, z: player.pos.z }, isTouch ? 1.2 : 2.2) : null;
+    pvp.hint(near && !isTouch ? 'Press E to eat this head (+\u00bd heart)' : null);
+    if (near && isTouch && eatCool <= 0) { eatCool = 0.8; pvpEatHead(); }
+}
 function pvpHref(on) {                                    // the museum's address with the arena switched on or off (anything else in the address stays)
     const q = new URLSearchParams(location.search); q.delete('pvp'); q.delete('enter');
     if (on) q.set('pvp', '1');
@@ -854,7 +867,7 @@ loader.load(
 );
 
 let phys = null;
-let pvpDead = false, pvp = null, pvpBtn = null, deadHeads = null;
+let pvpDead = false, pvp = null, pvpBtn = null, deadHeads = null, pvpItems = null, pvpPowers = {}, eatCool = 0;      // (pvpPowers: what I am carrying: tr triple shot, um umbrella, bm bomb ms left)
 let fish = null, toss = null, wall = null, weather = null, ties = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
@@ -954,7 +967,7 @@ async function onLoaded(gltf) {
             if (IS_MUSEUM && !PVP) {                            // the fish game: shoot the sketched bullseye on the tower (not in the arena)
                 try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, loader, phys, fireworks: (p, c) => { try { toss?.firework(p, -1, c); } catch {} }, bullseye: MUSEUM.bullseye, isRaining: () => !!weather?.drizzling, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
             }
-            toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
+            toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, isTriple: () => !!pvpPowers.tr, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
         // the red PvP button on the landing at the top of the lower stairs, and (in the arena) the hearts, clock and scores
         if (IS_MUSEUM) {
@@ -970,8 +983,11 @@ async function onLoaded(gltf) {
                     const lbWall = window.__lbWall = createLeaderboardWall({ THREE, scene, root });          // the wins leaderboard hangs where the photo wall is
                     const { createPvp } = await import('./pvp.js');
                     const heads = deadHeads = (await import('./deadheads.js')).createDeadHeads({ THREE, scene, phys, mp });
-                    pvp = createPvp({ mp, onBoard: b => lbWall.set(b), onRound: () => heads.clear(),
-                        onKill: m => { if (m.fall) return; const at = m.id === mp.myId ? player.pos : mp.avatarPos(m.id); if (at) heads.spawn(m.id, at); }, respawnMe: respawnInArena, setDead: d => { pvpDead = d; if (d) { toss?.cancel(); keys.clear(); slide = null; startAerial(); } else aerial = null; }, toast });
+                    const { createPvpItems } = await import('./pvpitems.js');
+                    pvpItems = createPvpItems({ THREE, scene, camera, player, mp, fireworks: (p, c) => toss?.firework(p, -1, c) });
+                    pvp = createPvp({ mp, onBoard: b => lbWall.set(b), onRound: () => heads.clear(), items: pvpItems, onEaten: m => heads.removeHid(m.hid),
+                        onPowers: p => { pvpPowers = p; phys?.setFallCap?.(p.um ? 2.4 : null); },
+                        onKill: m => { if (m.fall) return; const at = m.id === mp.myId ? player.pos : mp.avatarPos(m.id); if (at) heads.spawn(m.id, at, m.hid ?? null); }, respawnMe: respawnInArena, setDead: d => { pvpDead = d; if (d) { toss?.cancel(); keys.clear(); slide = null; startAerial(); } else aerial = null; }, toast });
                 } catch (e) { console.warn('PvP unavailable:', e); }
             }
         }
@@ -1029,7 +1045,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1194,6 +1210,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
     if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen && !pvpDead) { toss.throwBall(); return; }
     if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
+    if (e.code === 'KeyE' && !e.repeat && PVP && entered && !modalOpen && pvpEatHead()) return;
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && tryStartSlide()) return;      // (on a rail, Shift slides instead of kneeling)
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) startSkid();
@@ -2097,7 +2114,7 @@ function step(dt) {
         phys?.setRailMode?.(!!slide || !!(drift.x || drift.z));      // on a rail (or in the hop off it) the invisible barrier lets you through
         if (!slide && (f || s)) {
             tmp.set(s, f); if (tmp.length() > 1) tmp.normalize();
-            const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED * (PVP ? 1.6 : 1)) * kneel) * (PVP ? (phys?.vertical && !phys.grounded ? 1.9 : 1.45) : 1);      // (the arena: faster on foot, and faster still in the air so jumps carry farther)
+            const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED * (PVP ? 1.6 : 1)) * kneel) * (PVP ? (phys?.vertical && !phys.grounded ? 1.9 : 1.45) * (pvpPowers.um ? 0.68 : 1) * (pvpPowers.bm ? 2.3 : 1) : 1);      // (the arena: faster on foot, and faster still in the air so jumps carry farther)
             fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
             right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
             dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
@@ -2159,7 +2176,7 @@ function frame() {
     syncCamera();
     camera.getWorldDirection(aim);
     mp?.update(dt);
-    pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update(); deadHeads?.update();
+    pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update(); deadHeads?.update(); pvpItems?.update(dt, entered && !pvpDead && !modalOpen); pvpEatCheck(dt);
     toss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }
     weather?.update(dt);
     ties?.update(dt);
