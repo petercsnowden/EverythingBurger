@@ -136,7 +136,7 @@ export async function createPhysics({
 
     const FOOT = HALF + RADIUS;                    // capsule centre -> sole of the foot
     const player = { x: playerStart.x, z: playerStart.z, y: (playerStart.y ?? floorTop) + FOOT + 0.02 };   // y = capsule centre
-    let vy = 0, grounded = false;
+    let vy = 0, grounded = false, sinceGround = 1, jumpGrace = 0;
     // Returns where the visitor's feet are: { x, y, z } (y only changes in the museum).
     function movePlayer(dx, dz, dt = 1 / 60) {
         let dy = 0;
@@ -146,7 +146,7 @@ export async function createPhysics({
         if (dt > 0 && (dx || dz)) for (let i = 0, n = cc.numComputedCollisions(); i < n; i++) {
             const body = cc.computedCollision(i)?.collider?.parent();
             const pb = body && pushables.get(body.handle);
-            if (pb) { let vx = dx / dt, vz = dz / dt; const sp = Math.hypot(vx, vz); if (sp > 3.2) { vx *= 3.2 / sp; vz *= 3.2 / sp; } pb.setLinvel({ x: vx, y: pb.linvel().y + 0.4, z: vz }, true); continue; }       // a fallen fish: walk into it and it gets pushed along
+            if (pb) { let vx = dx / dt, vz = dz / dt; const sp = Math.hypot(vx, vz); if (sp > 3.2) { vx *= 3.2 / sp; vz *= 3.2 / sp; } pb.setLinvel({ x: vx, y: pb.linvel().y + (snowBodies.has(body.handle) ? 0 : 0.4), z: vz }, true); continue; }       // a fallen fish: walk into it and it gets pushed along
             const ch = body && itemByHandle.get(body.handle);
             if (!ch || ch.small) continue;
             let vx = dx / dt, vz = dz / dt;
@@ -159,13 +159,15 @@ export async function createPhysics({
         if (vertical) {
             player.y += m.y;
             grounded = cc.computedGrounded();
-            if (grounded || m.y > dy + 1e-4) vy = 0;
+            if (grounded) sinceGround = 0; else sinceGround += dt;
+            if (jumpGrace > 0) { jumpGrace -= dt; if (vy > 0 && m.y < dy - 0.03) vy = 0; }                        // (just jumped: stepping up a stair must not cancel it; only a bumped head does)
+            else if (grounded || m.y > dy + 1e-4) vy = 0;
             if (player.y - FOOT < respawnBelow) { teleportPlayer(playerStart.x, playerStart.z, playerStart.y ?? floorTop); }
         }
         playerBody.setNextKinematicTranslation({ x: player.x, y: vertical ? player.y : playerBody.translation().y, z: player.z });
         return { x: player.x, y: player.y - FOOT, z: player.z };
     }
-    function jump(speed = 5) { if (vertical && grounded) { vy = speed; grounded = false; return true; } return false; }       // (museum only: the bedroom's floor is flat, 3d.js hops the camera there)
+    function jump(speed = 5) { if (vertical && jumpGrace <= 0 && (grounded || sinceGround < 0.25)) { vy = speed; grounded = false; sinceGround = 1; jumpGrace = 0.14; return true; } return false; }       // (a quarter second after leaving the ground still counts, and stairs are fine)       // (museum only: the bedroom's floor is flat, 3d.js hops the camera there)
     function teleportPlayer(x, z, feetY) {
         player.x = x; player.z = z;
         if (feetY !== undefined) player.y = feetY + FOOT + 0.02;
@@ -516,7 +518,7 @@ export async function createPhysics({
     }
     /* A fish that has run out of time falls to the floor as a small tumbling body (it hits the furniture and the walls, not the visitor). */
     const G_FISH = 0x0042FFFF;   // fish that have fallen: they bump into everything, the visitor (who can push them), the mountain and thrown balls
-    const pushables = new Map();
+    const pushables = new Map(), snowBodies = new Set();
     function addFishBody(pos, vel, halfLen, halfRad, quat) {
         const body = world.createRigidBody(
             RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w }).setLinvel(vel.x, vel.y, vel.z).setAngvel({ x: (Math.random() - 0.5) * 6, y: (Math.random() - 0.5) * 3, z: (Math.random() - 0.5) * 6 }).setCcdEnabled(true).setLinearDamping(0.15).setAngularDamping(0.6),
@@ -532,7 +534,7 @@ export async function createPhysics({
         const dist = hit.timeOfImpact ?? hit.toi ?? 0;
         return { dist, normal: hit.normal ? { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z } : null };
     }
-    function removeBody(body) { pushables.delete(body.handle); try { world.removeRigidBody(body); } catch { /* already gone */ } }
+    function removeBody(body) { pushables.delete(body.handle); snowBodies.delete(body.handle); try { world.removeRigidBody(body); } catch { /* already gone */ } }
     /* Sweep a short line (one frame of an arrow's flight). Returns { dist, point, item } or null. */
     function castShot(from, dir, maxDist) {
         const hit = world.castRayAndGetNormal(new RAPIER.Ray(from, dir), maxDist, true, undefined, G_SHOT, playerCollider);
@@ -626,18 +628,32 @@ export async function createPhysics({
         }
         return best;
     }
-    function railSteer(x, z, feetY, hx, hz, reach) {                // while sliding: bend gently to stay on the rail; null when the rail ends
-        for (const da of [0, 0.12, -0.12, 0.26, -0.26, 0.42, -0.42]) {
+    function narrowTop(x, z, g) {                                    // is this a narrow top (several of the spots round it fall away)? Corners and bends count too, unlike the straight-rail test
+        let low = 0;
+        for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; if (groundY(x + Math.cos(a) * 0.5, g + 0.6, z + Math.sin(a) * 0.5) < g - 0.4) low++; }
+        return low >= 3;
+    }
+    const STEER_FAN = [0, 0.2, -0.2, 0.4, -0.4, 0.65, -0.65, 0.9, -0.9, 1.2, -1.2, 1.55, -1.55];
+    function railSteer(x, z, feetY, hx, hz, reach) {                // while sliding: follow the rail round bends; null when it really ends
+        for (const da of STEER_FAN) {
             const c = Math.cos(da), s = Math.sin(da), nx = hx * c - hz * s, nz = hx * s + hz * c;
-            if (railProbe(x + nx * reach, z + nz * reach, feetY, nx, nz, 1.4) !== null) return { hx: nx, hz: nz };
+            const g = groundY(x + nx * reach, feetY + 1.0, z + nz * reach);
+            if (g === -Infinity || Math.abs(g - feetY) > 1.4) continue;
+            const gm = groundY(x + nx * reach * 0.5, feetY + 1.0, z + nz * reach * 0.5); if (gm === -Infinity || Math.abs(gm - feetY) > 1.4) continue;
+            if (narrowTop(x + nx * reach, z + nz * reach, g)) return { hx: nx, hz: nz };
+        }
+        for (const da of [0, 0.25, -0.25]) {                         // a small gap in the rail: carry on straight over it
+            const c = Math.cos(da), s = Math.sin(da), nx = hx * c - hz * s, nz = hx * s + hz * c;
+            const g = groundY(x + nx * reach * 2.6, feetY + 1.2, z + nz * reach * 2.6);
+            if (g !== -Infinity && Math.abs(g - feetY) < 1.6 && narrowTop(x + nx * reach * 2.6, z + nz * reach * 2.6, g)) return { hx: nx, hz: nz };
         }
         return null;
     }
     /* Snowballs: a few snowballs gather into one big ball that can be pushed along (it collides with the visitor like a fallen fish does). */
     function addSnowball(pos, radius) {
-        const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setCcdEnabled(true).setLinearDamping(0.25).setAngularDamping(0.35));
-        const collider = world.createCollider(RAPIER.ColliderDesc.ball(radius).setMass(snowMass(radius)).setRestitution(0.08).setFriction(1.0).setCollisionGroups(G_FISH), body);
-        pushables.set(body.handle, body);
+        const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setCcdEnabled(true).setLinearDamping(0.45).setAngularDamping(0.5));
+        const collider = world.createCollider(RAPIER.ColliderDesc.ball(radius).setMass(snowMass(radius)).setRestitution(0).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min).setFriction(1.0).setCollisionGroups(G_FISH), body);
+        pushables.set(body.handle, body); snowBodies.add(body.handle);
         return { body, collider };
     }
     const snowMass = r => 90 * r * r * r * 4.19;
@@ -660,5 +676,6 @@ export async function createPhysics({
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
         pickChair, grab, release, shove, jump, findRail, railSteer, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
+        get grounded() { return grounded; },
     };
 }

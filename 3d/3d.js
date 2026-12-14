@@ -1225,6 +1225,7 @@ function look(dx, dy) {
 /* ------------------------------------------------------------------ sliding down a rail (press Shift while standing on one) */
 const SLIDE_SPEED = 7;
 let slide = null;
+const drift = { x: 0, z: 0, t: 0 };                      // the push you carry through the air after the hop off a rail
 function tryStartSlide() {
     if (!phys?.vertical || slide) return false;
     camera.getWorldDirection(aim);
@@ -1866,7 +1867,10 @@ function step(dt) {
             else {
                 slide.speed = Math.min(SLIDE_SPEED, slide.speed + 10 * dt);
                 const h = phys.railSteer(player.pos.x, player.pos.z, player.pos.y - EYE_ABOVE_FEET, slide.hx, slide.hz, Math.max(0.7, slide.speed * dt * 3));
-                if (!h) slide = null; else { slide.hx = h.hx; slide.hz = h.hz; dx = h.hx * slide.speed * dt; dz = h.hz * slide.speed * dt; }
+                if (!h) {                                 // the end of the rail: a little hop off it, carrying on the way you were going
+                    if (phys.jump(4.6)) { drift.x = slide.hx * slide.speed * 0.8; drift.z = slide.hz * slide.speed * 0.8; drift.t = 0; }
+                    slide = null;
+                } else { slide.hx = h.hx; slide.hz = h.hz; dx = h.hx * slide.speed * dt; dz = h.hz * slide.speed * dt; }
             }
         }
         if (!slide && (f || s)) {
@@ -1876,6 +1880,11 @@ function step(dt) {
             right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
             dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
             dz = (fwd.z * tmp.y + right.z * tmp.x) * speed * dt;
+        }
+        if (drift.x || drift.z) {                       // carried on through the air until you land
+            drift.t += dt; dx += drift.x * dt; dz += drift.z * dt;
+            const k = Math.exp(-0.9 * dt); drift.x *= k; drift.z *= k;
+            if ((drift.t > 0.25 && phys?.grounded) || Math.abs(drift.x) + Math.abs(drift.z) < 0.05) drift.x = drift.z = 0;
         }
         if (knock.x || knock.z) {                       // being hit pushes you a little way, then fades
             dx += knock.x * dt; dz += knock.z * dt;

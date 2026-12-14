@@ -746,7 +746,39 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         if (bigs.length > 3) removeBig(0);
     }
     function removeBig(i) { const b = bigs[i]; scene.remove(b.mesh); phys.removeBody(b.s.body); bigs.splice(i, 1); }
+    /* At full size a snowball bursts into snowflakes that fly out, then flutter down and melt away. */
+    const flakeTex = (() => {
+        const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+        g.translate(32, 32); g.strokeStyle = '#fff'; g.lineCap = 'round'; g.lineWidth = 3.2;
+        for (let k = 0; k < 6; k++) { g.save(); g.rotate(k * Math.PI / 3); g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -26); g.moveTo(0, -15); g.lineTo(-8, -23); g.moveTo(0, -15); g.lineTo(8, -23); g.stroke(); g.restore(); }
+        const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; return tx;
+    })();
+    const flakeBursts = [];
+    function snowBurst(at, R) {
+        const n = 90, pos = new Float32Array(n * 3), vel = [], geo = new THREE.BufferGeometry();
+        for (let i = 0; i < n; i++) {
+            const d = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5).normalize(), r = R * Math.cbrt(Math.random());
+            pos.set([at.x + d.x * r, at.y + d.y * r, at.z + d.z * r], i * 3); vel.push(d.multiplyScalar(2.5 + Math.random() * 5.5));
+        }
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const mat = new THREE.PointsMaterial({ map: flakeTex, size: 0.2, sizeAttenuation: true, transparent: true, depthWrite: false, toneMapped: false, alphaTest: 0.02 });
+        const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; scene.add(pts);
+        flakeBursts.push({ pts, geo, mat, vel, age: 0, ph: Math.random() * 6 });
+    }
+    function updateFlakes(dt) {
+        for (let b = flakeBursts.length - 1; b >= 0; b--) {
+            const f = flakeBursts[b]; f.age += dt; const P = f.geo.attributes.position, drag = Math.exp(-2.2 * dt);
+            for (let i = 0; i < f.vel.length; i++) {
+                const v = f.vel[i]; v.x *= drag; v.z *= drag; v.y = v.y * drag - 0.35 * dt;          // flung out, then they just drift down
+                P.setXYZ(i, P.getX(i) + (v.x + Math.sin(f.age * 3 + i + f.ph) * 0.35) * dt, P.getY(i) + v.y * dt, P.getZ(i) + (v.z + Math.cos(f.age * 2.6 + i) * 0.35) * dt);
+            }
+            P.needsUpdate = true; f.mat.opacity = Math.max(0, Math.min(1, (3.2 - f.age) / 1.4));
+            if (f.age > 3.2) { scene.remove(f.pts); f.geo.dispose(); f.mat.dispose(); flakeBursts.splice(b, 1); }
+        }
+    }
+
     function updateSnow(dt) {
+        updateFlakes(dt);
         for (let i = bigs.length - 1; i >= 0; i--) {                                         // each big one: follow its body, eat any snowball it touches
             const g = bigs[i], t = g.s.body.translation(), r = g.s.body.rotation();
             g.mesh.position.set(t.x, t.y, t.z); g.mesh.quaternion.set(r.x, r.y, r.z, r.w);
@@ -755,6 +787,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 const b = balls[j]; if (!b.snow) continue;
                 const p = b.body.translation(); if (Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z) > g.R + BALL_R + 0.06) continue;
                 removeBall(j); g.R = Math.min(SNOW_RMAX, g.R + SNOW_GROW); phys.resizeSnowball(g.s, g.R); g.mesh.scale.setScalar(g.R);
+                if (g.R >= SNOW_RMAX - 1e-6) { snowBurst({ x: t.x, y: t.y, z: t.z }, g.R); removeBig(i); break; }                // full size: it bursts into snowflakes
             }
         }
         snowT += dt; if (snowT < 0.25) return; snowT = 0;                                    // four resting snowballs close together make a big one
