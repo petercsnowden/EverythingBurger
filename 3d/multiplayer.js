@@ -18,10 +18,10 @@ export const MULTIPLAYER = {
          offset     metres, [right, up, forward] from the eye position
        Files that are missing are skipped. If none can be loaded, the built-in box camera is used. */
     heads: [
-            { model: 'models/heads/polaroid.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] },
-            { model: 'models/heads/buddyltoy.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] },
-            { model: 'models/heads/snappyshots.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] },
-            { model: 'models/heads/viewmaster.glb', scale: 0.1, rotationY: 90, offset: [0.812, -0.027, -0.07] }
+            { name: 'Polaroid', model: 'models/heads/polaroid.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] },
+            { name: 'Buddy L', model: 'models/heads/buddyltoy.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] },
+            { name: 'Snappy Shots', model: 'models/heads/snappyshots.glb', scale: 0.11, rotationY: 90, offset: [-0.006, -0.037, 0.039] },
+            { name: 'View-Master', model: 'models/heads/viewmaster.glb', scale: 0.1, rotationY: 90, offset: [0.812, -0.027, -0.07] }
     ],
     tag: { height: 0.34, width: 0.8 },         // the name tag: how far above the head, and how wide it is (metres)
     sendHz: 15,                                // how often your position is sent
@@ -176,18 +176,18 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         a.group.visible = !a.hp.dead;                            // an eliminated player is gone until they come back
     }
 
-    function addAvatar(id, name, pose, tie = -1) {
+    function addAvatar(id, name, pose, tie = -1, headIdx = -1) {
         if (avatars.has(id)) return avatars.get(id);
         const group = new THREE.Group();
         const head = new THREE.Group();
-        head.add(headFor(id));
+        head.add(headFor(id, headIdx));
         if (pvpMode) head.scale.setScalar(PVP_HEAD_SCALE);
         group.add(head);
         const tag = makeTag(name || `Guest ${id}`);
         tag.position.y = MULTIPLAYER.tag.height + 0.12 + HEAD_LIFT;
         group.add(tag);
         scene.add(group);
-        const a = { id, group, head, tag, name, tie, tieNode: null, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }, fresh: true };
+        const a = { id, group, head, headIdx, tag, name, tie, tieNode: null, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }, fresh: true };
         avatars.set(id, a);
         applyTie(a);
         if (pose) setPose(a, pose.p, pose.y, pose.pt);
@@ -239,6 +239,14 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         try { sessionStorage.setItem('eb_tie', String(myTie)); } catch { /* fine */ }
         if (connected) send({ t: 'tie', i: myTie });
     }
+    let myHead = -1;                                                               // the camera head picked at the mirror goes with you between the room and the museum, like the tie (-1: the one you were given)
+    try { const v = parseInt(sessionStorage.getItem('eb_head'), 10); if (v >= 0 && v < 20) myHead = v; } catch { /* fine */ }
+    function setMyHead(i) {
+        myHead = i >= 0 ? i : -1;
+        try { sessionStorage.setItem('eb_head', String(myHead)); } catch { /* fine */ }
+        if (connected) send({ t: 'head', i: myHead });
+    }
+    const myHeadIndex = () => myHead >= 0 && myHead < headSpecs.length ? myHead : (headSpecs.length ? headIndexFor(myId ?? 0) : -1);
     function setTieFactory(f) { tieFactory = f; for (const a of avatars.values()) applyTie(a); }
     function removeAvatar(id) {
         const a = avatars.get(id);
@@ -261,13 +269,15 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
 
     // Load the head models listed in MULTIPLAYER.heads. headTemplates[k] is the loaded model k, or null while it's loading / if it's missing.
-    const headSpecs = (MULTIPLAYER.heads || []).map(h => ({ model: typeof h === 'string' ? h : h.model, scale: h.scale ?? 1, rotationY: h.rotationY ?? 0, offset: h.offset ?? [0, 0, 0] }));
+    const headSpecs = (MULTIPLAYER.heads || []).map(h => ({ name: h.name ?? '', model: typeof h === 'string' ? h : h.model, scale: h.scale ?? 1, rotationY: h.rotationY ?? 0, offset: h.offset ?? [0, 0, 0] }));
     const headTemplates = headSpecs.map(() => null);
     // The same visitor id always maps to the same head, on every browser (a scrambled number, so neighbours don't get neighbouring heads).
+    let headLoaded = null;
+    const headNo = a => a.headIdx >= 0 && a.headIdx < headSpecs.length ? a.headIdx : headIndexFor(a.id);
     const headIndexFor = id => headSpecs.length ? mix(id) % headSpecs.length : -1;
     const mix = n => { n = Math.imul(n ^ (n >>> 16), 0x85ebca6b); n = Math.imul(n ^ (n >>> 13), 0xc2b2ae35); return (n ^ (n >>> 16)) >>> 0; };   // scrambles a number (murmur3 finaliser)
-    function headFor(id) {
-        const t = headTemplates[headIndexFor(id)];
+    function headFor(id, idx = -1) {
+        const t = headTemplates[idx >= 0 && idx < headSpecs.length ? idx : headIndexFor(id)];
         if (t) return t.clone(true);
         const cam = buildCamera();
         focusAid?.(cam);                       // heads get the photo-focus line like everything else
@@ -286,7 +296,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             focusAid?.(wrap);                      // heads get the photo-focus line like everything else
             headTemplates[k] = wrap;
             console.log(`multiplayer: head model loaded: ${spec.model}`);
-            for (const a of avatars.values()) if (headIndexFor(a.id) === k) { a.head.clear(); a.head.add(headFor(a.id)); }   // swap anyone already here who uses it
+            for (const a of avatars.values()) if (headNo(a) === k) { a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); }
+            headLoaded?.(k);   // swap anyone already here who uses it
         } catch (e) { console.warn(`multiplayer: head model could not be loaded: ${spec.model}`, e); }
     });
 
@@ -421,8 +432,9 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
                 connected = true; myId = m.id; joinedAt = performance.now();
                 if (nameAsk) { nameAsk.box.remove(); nameAsk = null; }
                 lastWall = m.wall || []; wallHandler?.set(lastWall);
-                for (const p of m.players) addAvatar(p.id, p.name, p.pose, p.tie ?? -1);
+                for (const p of m.players) addAvatar(p.id, p.name, p.pose, p.tie ?? -1, p.head ?? -1);
                 if (myTie >= 0) send({ t: 'tie', i: myTie });
+                if (myHead >= 0) send({ t: 'head', i: myHead });
                 for (const r of m.rests) applyRest(r[0], r.slice(1));
                 for (const o of m.owned) if (o.id !== myId) follow(o.i, o.tf);
                 updatePill();
@@ -442,6 +454,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'join': addAvatar(m.id, m.name); break;
             case 'leave': removeAvatar(m.id); break;
             case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
+            case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); } break; }
             case 'tie': { const a = avatars.get(m.id); if (a) { a.tie = Number.isInteger(m.i) ? m.i : -1; applyTie(a); } break; }
             case 'pose': { const a = avatars.get(m.id); if (a) setPose(a, m.p, m.y, m.pt); break; }
             case 'own': {                                          // someone else is driving this object
@@ -690,7 +703,10 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     function setTagsVisible(on) { for (const a of avatars.values()) a.tag.visible = on; }
 
     return {
-        start, update, setTagsVisible, setMyTie, setTieFactory,
+        start, update, setTagsVisible, setMyTie, setTieFactory, setMyHead,
+        get headCount() { return headSpecs.length; }, headName: i => headSpecs[i]?.name || `Camera ${i + 1}`,
+        headModel: (i, id = 0) => headFor(id, i), get myHeadIndex() { return myHeadIndex(); }, onHeadLoaded: f => { headLoaded = f; },
+        tieModel: i => (tieFactory && i >= 0 ? tieFactory(i) : null),
         get myTie() { return myTie; },
         get avatarTies() { return [...avatars.values()].map(a => ({ id: a.id, tie: a.tie, hasNode: !!a.tieNode, rot: a.tieNode ? [a.tieNode.rotation.x, a.tieNode.rotation.z] : null, top: a.tieNode ? a.tieNode.getWorldPosition(new THREE.Vector3()).toArray() : null, head: a.group.position.toArray() })); },
         get connected() { return connected; },

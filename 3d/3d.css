@@ -597,66 +597,108 @@ body.wall-zoom-on #cross, body.wall-zoom-on #prompt, body.wall-zoom-on #hud, bod
 
 
 /* =====================================================================
-   The tie rack: a "Browse the ties" chip when you stand at the rack, and the lightbox it opens
+   The tie rack: a "Browse the ties" chip when you stand at the rack,
+and the lightbox it opens
    ===================================================================== */
-#tie-prompt {
+#tie-prompt,
+The tie rack: a "Browse the ties" chip when you stand at the rack,
+and the lightbox it opens
+   ===================================================================== */
+#mirror-prompt {
     position: fixed; left: 50%; bottom: calc(112px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 13; display: none;
     padding: 7px 17px 6px; cursor: pointer; white-space: nowrap; font-size: 15px;
     background: var(--cream); border: var(--ink-line); border-radius: var(--wob-pill); box-shadow: 3px 4px 0 var(--ink);
 }
-#tie-prompt.on { display: block; }
-#tie-prompt b { font-family: var(--display); font-weight: 400; color: var(--orange); letter-spacing: .03em; font-size: 1.12em; }
-#tie-prompt:hover { background: #fff; transform: translateX(-50%) rotate(-1deg); }
-body.photo-on #tie-prompt, body.album-on #tie-prompt { display: none !important; }
+#tie-prompt.on,
+#mirror-prompt.on { display: block; }
+#tie-prompt b,
+#mirror-prompt b { font-family: var(--display); font-weight: 400; color: var(--orange); letter-spacing: .03em; font-size: 1.12em; }
+#tie-prompt:hover,
+#mirror-prompt:hover { background: #fff; transform: translateX(-50%) rotate(-1deg); }
+body.photo-on #tie-prompt,
+body.album-on #tie-prompt,
+body.photo-on #mirror-prompt,
+body.album-on #mirror-prompt { display: none !important; }
 
-#tie-lb {
+#tie-lb,
+#head-lb {
     position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; padding: 14px; overflow-y: auto;
     background: rgba(13, 13, 13, .9); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); color: var(--ink);
 }
-#tie-lb.on { display: flex; }
-#tie-lb .tie-card {
+#tie-lb.on,
+#head-lb.on { display: flex; }
+#tie-lb .tie-card,
+#head-lb .tie-card {
     position: relative; isolation: isolate; margin: auto; width: min(540px, 100%); padding: 22px 26px 18px; text-align: center;
     animation: tie-in .3s cubic-bezier(.2, .9, .3, 1) both;
 }
 @keyframes tie-in { from { opacity: 0; transform: translateY(14px) rotate(-.6deg); } to { opacity: 1; transform: none; } }
-#tie-lb .tie-card::before {                       /* the paper, drawn wobbly behind the text (same trick as every other card here) */
+#tie-lb .tie-card::before,
+#head-lb .tie-card::before {                       /* the paper, drawn wobbly behind the text (same trick as every other card here) */
     content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
     background: var(--paper); border: var(--ink-line); border-radius: var(--wob-card); box-shadow: 6px 7px 0 var(--orange); filter: url(#rough);
 }
-#tie-lb h2 { margin: 0; font: 400 clamp(34px, 8vw, 46px)/.95 var(--display); }
-#tie-lb h2 span { color: var(--orange); }
-#tie-lb .lb-lede { margin: 6px 0 2px; font-size: 14.5px; opacity: .72; }
-#tie-lb button { font-family: var(--body); color: var(--ink); cursor: pointer; border: var(--ink-line); border-radius: var(--wob-pill); box-shadow: 3px 4px 0 var(--ink); background: var(--cream); transition: transform .12s ease, background .12s ease; }
-#tie-lb button:hover { background: #fff; transform: translate(-1px, -1px) rotate(-1deg); }
-#tie-lb button:active { transform: translate(2px, 3px); box-shadow: 1px 1px 0 var(--ink); }
-#tie-lb .lb-x { position: absolute; top: 14px; right: 16px; width: 38px; height: 38px; padding: 0 0 3px; font-size: 20px; line-height: 1; border-radius: 50% 46% 52% 48%; }
-#tie-lb .lb-x:hover { background: var(--orange); }
-#tie-lb .lb-stage { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 12px 0 4px; }
-#tie-lb canvas {
+#tie-lb h2,
+#head-lb h2 { margin: 0; font: 400 clamp(34px, 8vw, 46px)/.95 var(--display); }
+#tie-lb h2 span,
+#head-lb h2 span { color: var(--orange); }
+#tie-lb .lb-lede,
+#head-lb .lb-lede { margin: 6px 0 2px; font-size: 14.5px; opacity: .72; }
+#tie-lb button,
+#head-lb button { font-family: var(--body); color: var(--ink); cursor: pointer; border: var(--ink-line); border-radius: var(--wob-pill); box-shadow: 3px 4px 0 var(--ink); background: var(--cream); transition: transform .12s ease, background .12s ease; }
+#tie-lb button:hover,
+#head-lb button:hover { background: #fff; transform: translate(-1px, -1px) rotate(-1deg); }
+#tie-lb button:active,
+#head-lb button:active { transform: translate(2px, 3px); box-shadow: 1px 1px 0 var(--ink); }
+#tie-lb .lb-x,
+#head-lb .lb-x { position: absolute; top: 14px; right: 16px; width: 38px; height: 38px; padding: 0 0 3px; font-size: 20px; line-height: 1; border-radius: 50% 46% 52% 48%; }
+#tie-lb .lb-x:hover,
+#head-lb .lb-x:hover { background: var(--orange); }
+#tie-lb .lb-stage,
+#head-lb .lb-stage { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 12px 0 4px; }
+#tie-lb canvas,
+#head-lb canvas {
     width: min(290px, 56vw); height: min(380px, 40vh); touch-action: none; cursor: grab;
     background: radial-gradient(ellipse at 50% 40%, #fffaf0 0%, #fff0c4 62%, #ffe49f 100%);
     border: var(--ink-line); border-radius: var(--wob-card); box-shadow: 4px 5px 0 var(--blue);
 }
-#tie-lb .lb-arrow { flex: none; width: 46px; height: 46px; padding: 0 0 5px; font-size: 32px; line-height: 1; border-radius: 50% 46% 52% 48%; }
-#tie-lb .lb-arrow:hover { background: var(--blue); transform: rotate(-4deg) scale(1.06); }
-#tie-lb .lb-name { margin-top: 8px; }
-#tie-lb .lb-name span { display: block; font: 400 28px/1.05 var(--display); letter-spacing: .02em; }
-#tie-lb .lb-name small { display: block; margin-top: 3px; font-size: 13.5px; opacity: .7; min-height: 1.3em; }
-#tie-lb .lb-thumbs { display: flex; gap: 7px; justify-content: center; flex-wrap: wrap; margin: 10px 0 14px; }
-#tie-lb .lb-thumbs button { position: relative; width: 44px; height: 58px; padding: 0; overflow: hidden; border-radius: 12px 8px 12px 9px / 9px 12px 8px 12px; background: #fffaf0; box-shadow: 2px 3px 0 var(--ink); }
-#tie-lb .lb-thumbs button.sel { background: var(--cream); outline: 3px solid var(--orange); outline-offset: 1px; transform: translateY(-3px) rotate(-2deg); }
-#tie-lb .lb-thumbs button.on-me::after {
+#tie-lb .lb-arrow,
+#head-lb .lb-arrow { flex: none; width: 46px; height: 46px; padding: 0 0 5px; font-size: 32px; line-height: 1; border-radius: 50% 46% 52% 48%; }
+#tie-lb .lb-arrow:hover,
+#head-lb .lb-arrow:hover { background: var(--blue); transform: rotate(-4deg) scale(1.06); }
+#tie-lb .lb-name,
+#head-lb .lb-name { margin-top: 8px; }
+#tie-lb .lb-name span,
+#head-lb .lb-name span { display: block; font: 400 28px/1.05 var(--display); letter-spacing: .02em; }
+#tie-lb .lb-name small,
+#head-lb .lb-name small { display: block; margin-top: 3px; font-size: 13.5px; opacity: .7; min-height: 1.3em; }
+#tie-lb .lb-thumbs,
+#head-lb .lb-thumbs { display: flex; gap: 7px; justify-content: center; flex-wrap: wrap; margin: 10px 0 14px; }
+#tie-lb .lb-thumbs button,
+#head-lb .lb-thumbs button { position: relative; width: 44px; height: 58px; padding: 0; overflow: hidden; border-radius: 12px 8px 12px 9px / 9px 12px 8px 12px; background: #fffaf0; box-shadow: 2px 3px 0 var(--ink); }
+#tie-lb .lb-thumbs button.sel,
+#head-lb .lb-thumbs button.sel { background: var(--cream); outline: 3px solid var(--orange); outline-offset: 1px; transform: translateY(-3px) rotate(-2deg); }
+#tie-lb .lb-thumbs button.on-me::after,
+#head-lb .lb-thumbs button.on-me::after {
     content: "\2713"; position: absolute; right: 2px; bottom: 1px; width: 16px; height: 16px; border-radius: 50%; background: var(--orange); border: 1.5px solid var(--ink);
     font: 700 11px/13px var(--body); color: #fff; text-align: center;
 }
-#tie-lb .lb-thumbs img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
-#tie-lb .lb-actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-#tie-lb .lb-actions button { padding: 9px 20px 8px; font-size: 16px; }
-#tie-lb .lb-equip { background: var(--orange); border-radius: var(--wob); box-shadow: 4px 5px 0 var(--ink); font-weight: 700; min-width: 9.5em; }
-#tie-lb .lb-equip:hover { background: var(--orange); }
-#tie-lb .lb-equip.off { background: var(--blue); }
-#tie-lb .lb-hint { margin-top: 12px; font-size: 12.5px; opacity: .65; }
-#tie-lb kbd { margin: 0 2px; padding: 0 5px; font: 700 11.5px var(--body); }
+#tie-lb .lb-thumbs img,
+#head-lb .lb-thumbs img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+#tie-lb .lb-actions,
+#head-lb .lb-actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+#tie-lb .lb-actions button,
+#head-lb .lb-actions button { padding: 9px 20px 8px; font-size: 16px; }
+#tie-lb .lb-equip,
+#head-lb .lb-equip { background: var(--orange); border-radius: var(--wob); box-shadow: 4px 5px 0 var(--ink); font-weight: 700; min-width: 9.5em; }
+#tie-lb .lb-equip:hover,
+#head-lb .lb-equip:hover { background: var(--orange); }
+#tie-lb .lb-equip.off,
+#head-lb .lb-equip.off { background: var(--blue); }
+#tie-lb .lb-hint,
+#head-lb .lb-hint { margin-top: 12px; font-size: 12.5px; opacity: .65; }
+#tie-lb kbd,
+#head-lb kbd { margin: 0 2px; padding: 0 5px; font: 700 11.5px var(--body); }
 @media (max-height: 640px) { #tie-lb .tie-card { padding: 14px 20px 14px; } #tie-lb .lb-lede { display: none; } #tie-lb canvas { height: 34vh; } }
 
 
@@ -751,20 +793,41 @@ body.lefty #t-coach .c-right { right: auto; left: max(24px, env(safe-area-inset-
 body.touch #enter { min-height: 52px; }
 
 /* tie rack on a touch screen: bigger targets, and side by side in landscape */
-body.touch #tie-prompt { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 96px); padding: 12px 22px 11px; font-size: 17px; min-height: 48px; }
-body.touch #tie-lb .lb-arrow, body.touch #tie-lb .lb-x { width: 52px; height: 52px; }
-body.touch #tie-lb .lb-thumbs button { width: 48px; height: 62px; }
-body.touch #tie-lb .lb-actions button { min-height: 50px; }
+body.touch #tie-prompt,
+body.touch #mirror-prompt { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 96px); padding: 12px 22px 11px; font-size: 17px; min-height: 48px; }
+body.touch #tie-lb .lb-arrow,
+body.touch #tie-lb .lb-x,
+body.touch #head-lb .lb-arrow,
+body.touch #head-lb .lb-x { width: 52px; height: 52px; }
+body.touch #tie-lb .lb-thumbs button,
+body.touch #head-lb .lb-thumbs button { width: 48px; height: 62px; }
+body.touch #tie-lb .lb-actions button,
+body.touch #head-lb .lb-actions button { min-height: 50px; }
 @media (max-height: 520px) and (orientation: landscape) {
-    #tie-lb { padding: 8px; align-items: flex-start; }
-    #tie-lb .tie-card { width: min(780px, 100%); display: grid; grid-template-columns: auto 1fr; column-gap: 18px; text-align: left; padding: 12px 20px 12px; }
-    #tie-lb h2 { grid-column: 2; font-size: 30px; margin-top: 2px; padding-right: 50px; }
-    #tie-lb .lb-lede { display: none; }
-    #tie-lb .lb-stage { grid-column: 1; grid-row: 1 / span 5; margin: 0; }
-    #tie-lb canvas { width: min(230px, 32vw); height: min(300px, calc(100vh - 40px)); }
-    #tie-lb .lb-name, #tie-lb .lb-thumbs, #tie-lb .lb-actions, #tie-lb .lb-hint { grid-column: 2; justify-content: flex-start; text-align: left; }
-    #tie-lb .lb-thumbs { margin: 8px 0 10px; }
-    #tie-lb .lb-hint { margin-top: 6px; }
+#tie-lb,
+#head-lb { padding: 8px; align-items: flex-start; }
+#tie-lb .tie-card,
+#head-lb .tie-card { width: min(780px, 100%); display: grid; grid-template-columns: auto 1fr; column-gap: 18px; text-align: left; padding: 12px 20px 12px; }
+#tie-lb h2,
+#head-lb h2 { grid-column: 2; font-size: 30px; margin-top: 2px; padding-right: 50px; }
+#tie-lb .lb-lede,
+#head-lb .lb-lede { display: none; }
+#tie-lb .lb-stage,
+#head-lb .lb-stage { grid-column: 1; grid-row: 1 / span 5; margin: 0; }
+#tie-lb canvas,
+#head-lb canvas { width: min(230px, 32vw); height: min(300px, calc(100vh - 40px)); }
+#tie-lb .lb-name,
+#tie-lb .lb-thumbs,
+#tie-lb .lb-actions,
+#tie-lb .lb-hint,
+#head-lb .lb-name,
+#head-lb .lb-thumbs,
+#head-lb .lb-actions,
+#head-lb .lb-hint { grid-column: 2; justify-content: flex-start; text-align: left; }
+#tie-lb .lb-thumbs,
+#head-lb .lb-thumbs { margin: 8px 0 10px; }
+#tie-lb .lb-hint,
+#head-lb .lb-hint { margin-top: 6px; }
 }
 
 /* keyboard / switch / screen-reader users: always show where focus is */
@@ -779,41 +842,73 @@ button:focus-visible, a:focus-visible, input:focus-visible, .tbtn:focus-visible 
 body.touch .door-btn::after, body.touch .door-btn kbd { display: none !important; }
 body.touch .door-btn { bottom: max(14px, env(safe-area-inset-bottom)); min-height: 52px; padding-left: 22px; padding-right: 22px; }
 @media (max-height: 520px) and (orientation: landscape) {
-    #tie-lb .tie-card { padding: 10px 18px; }
-    #tie-lb h2 { font-size: 26px; }
-    #tie-lb .lb-name { margin-top: 2px; }
-    #tie-lb .lb-name span { font-size: 22px; }
-    #tie-lb .lb-name small { font-size: 12.5px; }
-    #tie-lb .lb-thumbs { gap: 5px; flex-wrap: wrap; margin: 6px 0 8px; }
-    body.touch #tie-lb .lb-thumbs button, #tie-lb .lb-thumbs button { width: 40px; height: 50px; flex: none; }
-    #tie-lb .lb-actions { gap: 8px; }
-    #tie-lb .lb-actions button { padding: 8px 14px 7px; font-size: 15px; min-width: 0; }
-    #tie-lb .lb-hint { display: none; }
-    #tie-lb canvas { height: min(290px, calc(100vh - 28px)); }
+#tie-lb .tie-card,
+#head-lb .tie-card { padding: 10px 18px; }
+#tie-lb h2,
+#head-lb h2 { font-size: 26px; }
+#tie-lb .lb-name,
+#head-lb .lb-name { margin-top: 2px; }
+#tie-lb .lb-name span,
+#head-lb .lb-name span { font-size: 22px; }
+#tie-lb .lb-name small,
+#head-lb .lb-name small { font-size: 12.5px; }
+#tie-lb .lb-thumbs,
+#head-lb .lb-thumbs { gap: 5px; flex-wrap: wrap; margin: 6px 0 8px; }
+body.touch #tie-lb .lb-thumbs button,
+#tie-lb .lb-thumbs button,
+body.touch #head-lb .lb-thumbs button,
+#head-lb .lb-thumbs button { width: 40px; height: 50px; flex: none; }
+#tie-lb .lb-actions,
+#head-lb .lb-actions { gap: 8px; }
+#tie-lb .lb-actions button,
+#head-lb .lb-actions button { padding: 8px 14px 7px; font-size: 15px; min-width: 0; }
+#tie-lb .lb-hint,
+#head-lb .lb-hint { display: none; }
+#tie-lb canvas,
+#head-lb canvas { height: min(290px, calc(100vh - 28px)); }
 }
 
 /* ---- tie lightbox, second pass: no frame round the big tie (it hangs from a drawn line), dots instead of thumbnails, just an X to close ---- */
-#tie-lb .lb-cv { position: relative; width: min(290px, 56vw); height: min(380px, 40vh); flex: none; }
-#tie-lb canvas { position: relative; z-index: 1; width: 100%; height: 100%; background: none; border: 0; border-radius: 0; box-shadow: none; }
-#tie-lb .lb-line { position: absolute; z-index: 0; left: -14%; width: 128%; top: calc(10.2% - 8px); height: 16px; pointer-events: none; overflow: visible; }
-#tie-lb .lb-thumbs { gap: 8px; margin: 12px 0 14px; }
-#tie-lb .lb-thumbs button, body.touch #tie-lb .lb-thumbs button {
+#tie-lb .lb-cv,
+#head-lb .lb-cv { position: relative; width: min(290px, 56vw); height: min(380px, 40vh); flex: none; }
+#tie-lb canvas,
+#head-lb canvas { position: relative; z-index: 1; width: 100%; height: 100%; background: none; border: 0; border-radius: 0; box-shadow: none; }
+#tie-lb .lb-line,
+#head-lb .lb-line { position: absolute; z-index: 0; left: -14%; width: 128%; top: calc(10.2% - 8px); height: 16px; pointer-events: none; overflow: visible; }
+#tie-lb .lb-thumbs,
+#head-lb .lb-thumbs { gap: 8px; margin: 12px 0 14px; }
+#tie-lb .lb-thumbs button,
+body.touch #tie-lb .lb-thumbs button,
+#head-lb .lb-thumbs button,
+body.touch #head-lb .lb-thumbs button {
     width: 46px; height: 46px; padding: 0; overflow: visible; border: 0; border-radius: 50%; background: none; box-shadow: none; opacity: .92;
     transition: transform .14s ease;
 }
-#tie-lb .lb-thumbs button:hover { background: none; transform: translateY(-2px) rotate(-5deg) scale(1.06); }
-#tie-lb .lb-thumbs button:active { transform: scale(.94); box-shadow: none; }
-#tie-lb .lb-thumbs svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-#tie-lb .lb-thumbs button.sel { background: none; outline: 0; opacity: 1; transform: translateY(-3px) rotate(-6deg) scale(1.16); }
-#tie-lb .lb-thumbs button.sel svg { filter: drop-shadow(2px 3px 0 var(--orange)); }
-#tie-lb .lb-thumbs button.on-me::after { right: -3px; bottom: -3px; }
-#tie-lb .lb-name { margin-top: 10px; }
+#tie-lb .lb-thumbs button:hover,
+#head-lb .lb-thumbs button:hover { background: none; transform: translateY(-2px) rotate(-5deg) scale(1.06); }
+#tie-lb .lb-thumbs button:active,
+#head-lb .lb-thumbs button:active { transform: scale(.94); box-shadow: none; }
+#tie-lb .lb-thumbs svg,
+#head-lb .lb-thumbs svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+#tie-lb .lb-thumbs button.sel,
+#head-lb .lb-thumbs button.sel { background: none; outline: 0; opacity: 1; transform: translateY(-3px) rotate(-6deg) scale(1.16); }
+#tie-lb .lb-thumbs button.sel svg,
+#head-lb .lb-thumbs button.sel svg { filter: drop-shadow(2px 3px 0 var(--orange)); }
+#tie-lb .lb-thumbs button.on-me::after,
+#head-lb .lb-thumbs button.on-me::after { right: -3px; bottom: -3px; }
+#tie-lb .lb-name,
+#head-lb .lb-name { margin-top: 10px; }
 .sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 body.touch #album-wall { display: none !important; }       /* phones and tablets can look at the wall's photos, not hang their own */
 @media (max-height: 520px) and (orientation: landscape) {
-    #tie-lb .lb-cv { width: min(230px, 32vw); height: min(290px, calc(100vh - 28px)); }
-    #tie-lb .lb-thumbs button, body.touch #tie-lb .lb-thumbs button { width: 40px; height: 40px; }
-    #tie-lb .lb-thumbs { gap: 7px; }
+#tie-lb .lb-cv,
+#head-lb .lb-cv { width: min(230px, 32vw); height: min(290px, calc(100vh - 28px)); }
+#tie-lb .lb-thumbs button,
+body.touch #tie-lb .lb-thumbs button,
+#head-lb .lb-thumbs button,
+body.touch #head-lb .lb-thumbs button { width: 40px; height: 40px; }
+#tie-lb .lb-thumbs,
+#head-lb .lb-thumbs { gap: 7px; }
 }
 
 /* the photo-quality button now lives in the Camera panel: let it be as wide as its text */

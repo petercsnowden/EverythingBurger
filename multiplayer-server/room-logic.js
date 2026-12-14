@@ -117,6 +117,12 @@ export class RoomLogic {
                 this.#broadcast({ t: 'name', id: conn.id, name: me.name }, conn.id);
                 break;
             }
+            case 'head': {                                        // which camera head this visitor picked at the mirror (-1: the one they were given)
+                const i = Number.isInteger(m.i) && m.i >= -1 && m.i < 64 ? m.i : -1;
+                me.head = i;
+                this.#broadcast({ t: 'head', id: conn.id, i }, conn.id);
+                break;
+            }
             case 'tie': {                                         // which tie (if any) this visitor is wearing
                 const i = Number.isInteger(m.i) && m.i >= -1 && m.i < 64 ? m.i : -1;
                 me.tie = i;
@@ -211,7 +217,7 @@ export class RoomLogic {
         if (this.#nameTaken(wanted, conn.id)) { conn.send(JSON.stringify({ t: 'taken', name: wanted })); return; }      // somebody here already has it: the page asks for another and says hello again
         me.name = wanted;
         const players = [];
-        for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose, tie: p.tie ?? -1 });
+        for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose, tie: p.tie ?? -1, head: p.head ?? -1 });
         const owned = [];
         for (const [i, o] of this.owners) owned.push({ i, id: o.id, tf: o.tf });
         conn.send(JSON.stringify({ t: 'welcome', id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
