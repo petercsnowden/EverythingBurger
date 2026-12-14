@@ -35,30 +35,8 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
     group.add(glass);
     group.updateMatrixWorld(true);
 
-    /* you, as the mirror sees you: your camera head (and tie) where your eyes are, drawn only in the reflection */
-    const me = new THREE.Group(); me.visible = false; scene.add(me);
-    const meHead = new THREE.Group(); me.add(meHead);
-    let meTie = null, shownHead = -2, shownTie = -2, dirty = true;
-    mp?.onHeadLoaded?.(() => { dirty = true; });
-    const TIE_ANCHOR = new THREE.Vector3(0, -0.095, 0.01);
-    function rebuildMe() {
-        const h = mp?.myHeadIndex ?? -1, t = mp?.myTie ?? -1;
-        if (!dirty && h === shownHead && t === shownTie) return;
-        dirty = false; shownHead = h; shownTie = t;
-        meHead.clear(); meHead.add(mp.headModel(h, mp.myId ?? 0));
-        if (meTie) { me.remove(meTie); meTie = null; }
-        const tie = t >= 0 ? mp.tieModel(t) : null;
-        if (tie) { meTie = new THREE.Group(); meTie.add(tie); me.add(meTie); meTie.userData.face = tie; }
-    }
-    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
-    let photoSelf = false;                                                  // (in a photo your head is drawn too, a little behind the lens so it never gets in the way)
+    const S = mp.self;                                   // (you, as the mirror sees you: your camera head and tie, drawn only in the reflection and in photos)
     const _fw = new THREE.Vector3();
-    function placeMe() {
-        me.position.copy(camera.position);
-        if (photoSelf) { camera.getWorldDirection(_fw); me.position.addScaledVector(_fw, -0.3); }
-        euler.set(player.pitch, player.yaw, 0); meHead.quaternion.setFromEuler(euler);
-        if (meTie) { meTie.position.copy(TIE_ANCHOR).applyQuaternion(meHead.quaternion); meTie.userData.face.rotation.y = player.yaw; }
-    }
 
     /* ---- the reflection itself (the same maths three.js's own Reflector uses) ---- */
     const vcam = new THREE.PerspectiveCamera();
@@ -94,11 +72,12 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
         pm.elements[2] = clip.x; pm.elements[6] = clip.y; pm.elements[10] = clip.z + 1 - 0.003; pm.elements[14] = clip.w;
         const prevRT = rdr.getRenderTarget(), prevShadow = rdr.shadowMap.autoUpdate, prevXr = rdr.xr.enabled;
         glass.visible = false; rdr.xr.enabled = false; rdr.shadowMap.autoUpdate = false;
-        rebuildMe(); placeMe(); me.visible = true;
+        if (!S.photoVisible) { S.sync(); S.place(camera.position, player.yaw, player.pitch); }
+        S.group.visible = true;
         rdr.setRenderTarget(rt); rdr.state.buffers.depth.setMask(true);
         if (rdr.autoClear === false) rdr.clear();
         rdr.render(scn, vcam);
-        me.visible = photoSelf;
+        S.group.visible = S.photoVisible;
         rdr.xr.enabled = prevXr; rdr.shadowMap.autoUpdate = prevShadow; rdr.setRenderTarget(prevRT);
         const vp = cam.viewport; if (vp !== undefined) rdr.state.viewport(vp);
         glass.visible = true;
@@ -236,9 +215,10 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
         },
         setPhotoMode(on) {
             glass.material = on ? photoGlass : liveGlass;
-            photoSelf = on;
-            if (on) { rebuildMe(); placeMe(); me.updateMatrixWorld(true); }
-            me.visible = on;
+            if (!on) {                                           // the ray tracer drives the graphics card its own way: after a photo, start the reflection afresh
+                try { renderer.resetState(); } catch { /* fine */ }
+                rt.dispose(); liveGlass.needsUpdate = true; S.markDirty();
+            }
         },
         get open() { return boxOpen; }, get near() { return near; }, openBox, closeBox,
     };

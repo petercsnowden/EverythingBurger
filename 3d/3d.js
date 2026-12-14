@@ -178,6 +178,16 @@ function pickArenaSpawn() {                              // somewhere a few metr
     }
     return { x: sp.x + (Math.random() - 0.5) * 2.4, z: sp.z - Math.random() * 1.2, y: sp.y + 3 };
 }
+function onOperatorForce(m) {                            // the operator moved me (they held me, put me somewhere, or let go)
+    if (operator?.active || PVP) return;
+    const was = !!heldByOp;
+    if (m.p) { player.pos.set(m.p[0], m.p[1], m.p[2]); phys?.teleportPlayer(m.p[0], m.p[2], m.p[1] - EYE_ABOVE_FEET); }
+    if (m.hold) { if (!was) { keys.clear(); slide = null; toast('You were picked up!', 1500); } heldByOp = { until: performance.now() + 1800 }; }
+    else {
+        heldByOp = null;
+        if (m.v) { drift.x = m.v[0]; drift.z = m.v[2]; drift.t = 0; phys?.setVy?.(m.v[1]); }
+    }
+}
 function respawnInArena() {                              // back in: new round, or three seconds after being eliminated
     const at = pickArenaSpawn();
     phys?.teleportPlayer(at.x, at.z, at.y);
@@ -883,6 +893,7 @@ let pvpDead = false, pvp = null, pvpBtn = null, deadHeads = null, pvpItems = nul
 let fish = null, toss = null, wall = null, weather = null, ties = null, mirror = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
+let operator = null, heldByOp = null;   // operator mode (operator.js); and when the operator has picked ME up: { until, vx.. }
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
 
 async function onLoaded(gltf) {
@@ -969,6 +980,11 @@ async function onLoaded(gltf) {
         try {
             const { createMultiplayer } = await import('./multiplayer.js');
             mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch, focusAid: installFocusAid });
+            if (!PVP) try {                                         // operator mode (press 8): fly around and move other visitors (needs the server key)
+                const { createOperator } = await import('./operator.js');
+                operator = createOperator({ THREE, camera, player, mp, keys, toast, onEnter: () => { keys.clear(); slide = null; }, onExit: () => { keys.clear(); phys?.setVy?.(0); } });
+                mp.setOpHandler?.(m => { if (m.t === 'opforce') onOperatorForce(m); else operator.handle(m); });
+            } catch (e) { console.warn('Operator mode unavailable:', e); }
         } catch (e) { console.warn('Multiplayer unavailable:', e); }
         // tossables (Q = ball, hold left click = bow)
         try {
@@ -1067,7 +1083,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1234,7 +1250,8 @@ addEventListener('keydown', e => {
     if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
     if (e.code === 'KeyE' && !e.repeat && PVP && entered && !modalOpen && pvpEatHead()) return;
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
-    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && !(PVP && pvpPowers.um) && tryStartSlide()) return;      // (in the arena, Shift with an umbrella holds it out, it does not slide)      // (on a rail, Shift slides instead of kneeling)
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && !(PVP && pvpPowers.um) && tryStartSlide()) return;      // (in the arena, Shift with an umbrella holds it out, it does not slide)
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && !pvpPowers.um) startSkid();      // (on a rail, Shift slides instead of kneeling)
     if (e.code === 'Digit9' && !e.repeat && entered && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { jumpOn = !jumpOn; toast(jumpOn ? 'Jumping on (Space)' : 'Jumping off', 1500); return; }
     if (e.code === 'Space' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
@@ -1242,7 +1259,7 @@ addEventListener('keydown', e => {
         if (!held && jumpOn && !modalOpen && !camPanelOpen) doJump();                  // (with jumping on, Space jumps unless there is a block to pick up)
     } else if (e.code === 'Space' && !e.repeat && entered && jumpOn && !modalOpen && !camPanelOpen) doJump();
     keys.add(e.code);
-    if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+    if (e.code.startsWith('Arrow') || e.code === 'Space' || (e.code === 'Tab' && entered)) e.preventDefault();
 });
 addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'BracketLeft') focusHoldEnd(-1, FOCUS.step); if (e.code === 'BracketRight') focusHoldEnd(1, FOCUS.step); if (e.code === 'Space') phys?.release(); });
 addEventListener('blur', () => { keys.clear(); phys?.release(); toss?.cancel(); });
@@ -1374,7 +1391,7 @@ const skid = { x: 0, z: 0, at: -9 };                      // the Shift slide in 
 const isGuarding = () => PVP && !!pvpPowers.um && !pvpDead && (keys.has('ShiftLeft') || keys.has('ShiftRight'));      // the umbrella held out in front
 function startSkid() {
     const now = performance.now();
-    if (!PVP || !entered || pvpDead || slide || !phys?.grounded || now - skid.at < 900) return;
+    if (!PVP || !entered || pvpDead || pvpPowers.um || slide || !phys?.grounded || now - skid.at < 900) return;
     let f = 0, s = 0;
     if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1; if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) s += 1; if (keys.has('KeyA') || keys.has('ArrowLeft')) s -= 1;
@@ -1496,7 +1513,7 @@ function updateJump(dt) {
 /* ------------------------------------------------------------------ kneel (hold Shift) */
 let kneel = 0;                                   // 0 = standing, 1 = fully kneeling
 function updateKneel(dt) {
-    const want = !PVP && (entered || isTouch) && (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 1 : 0;
+    const want = !(PVP && pvpPowers.um) && (entered || isTouch) && (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 1 : 0;
     kneel += (want - kneel) * (1 - Math.exp(-9 * dt));
     if (Math.abs(want - kneel) < 0.001) kneel = want;
 }
@@ -1615,6 +1632,7 @@ const nextFrames = n => new Promise(r => { const f = () => (--n <= 0 ? r() : req
 const setPhotoText = t => { const el = $('photo-text'); if (el.textContent !== t) el.textContent = t; };
 
 $('photo-btn').addEventListener('click', e => { takePhoto(); e.currentTarget.blur(); });
+$('photo-back').addEventListener('pointerdown', () => { if (photo.state !== 'idle') exitPhoto(); });      // (on the press, not the release: nothing should make cancelling wait)
 $('photo-back').addEventListener('click', e => { exitPhoto(); e.currentTarget.blur(); });
 $('photo-finish').addEventListener('click', e => { photo.stop = true; e.currentTarget.blur(); });
 $('photo-save').addEventListener('click', e => { savePhoto(); e.currentTarget.blur(); });
@@ -1663,6 +1681,7 @@ async function snapPhoto() {
 async function takePhoto() {
     if (PVP) return;                                          // (no photos in the arena)
     photo.tie = ties?.worn ?? -1;
+    photo.selfie = !isTouch && keys.has('Tab');                       // (Tab held while you take it: a selfie)
     if (isTouch) return snapPhoto();
     if (photo.state !== 'idle' || albumOpen || !photosSupported || $('hud').classList.contains('hidden')) return;
     mp?.sendFlash?.();                       // other players see the alert marks around you; you don't
@@ -1705,6 +1724,15 @@ async function takePhoto() {
         // Freeze the room exactly as it is right now and hand it to the path tracer.
         syncCamera();
         camera.updateMatrixWorld(true);
+        const headAt = camera.position.clone();
+        mp?.self?.photoShow(true, headAt, player.yaw, player.pitch, photo.selfie ? 0 : 0.3);        // your own camera head goes in the picture (a selfie, or the mirror's reflection)
+        if (photo.selfie) {                                                  // a selfie: the camera swings round to look back at you from arm's length
+            const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+            let d = 0.95; const hit = phys?.castSurface?.({ x: headAt.x, y: headAt.y, z: headAt.z }, { x: fwd.x, y: 0, z: fwd.z }, d + 0.25); if (hit) d = Math.max(0.4, hit.dist - 0.25);
+            camera.position.copy(headAt).addScaledVector(fwd, d);
+            camera.rotation.set(0, player.yaw + Math.PI, 0);
+            camera.updateMatrixWorld(true);
+        }
         scene.updateMatrixWorld(true);
         museumSky(true);
         toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
@@ -1753,8 +1781,9 @@ function developStep(now) {
     if (t.isCompiling) { setPhotoText('Compiling the ray tracer… (first photo only)'); photo.startedAt = now; return; }
 
     // Use the GPU's headroom: do more tiles per frame while frames are short, fewer when they stretch.
-    if (frameMs < PHOTO_FRAME_MS) photo.batch = Math.min(photo.batch + Math.max(1, Math.ceil(photo.batch * 0.25)), 96);
-    else if (frameMs > PHOTO_FRAME_MS * 2) photo.batch = Math.max(1, Math.floor(photo.batch * 0.7));
+    // (a short queue on purpose: whatever is queued on the graphics card has to drain before Cancel or Finish can take effect, so never queue much)
+    if (frameMs < PHOTO_FRAME_MS) photo.batch = Math.min(photo.batch + 1, 8);
+    else if (frameMs > PHOTO_FRAME_MS * 1.5) photo.batch = Math.max(1, Math.floor(photo.batch * 0.5));
 
     for (let i = 0; i < photo.batch; i++) {
         t.renderSample();
@@ -1943,7 +1972,7 @@ function exitPhoto(relock = true) {
     softenSun(false);
     museumSky(false);
     toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); fish?.setPhotoMode(false); mirror?.setPhotoMode(false);
-    mp?.setTagsVisible(true);
+    mp?.setTagsVisible(true); mp?.self?.photoShow(false);
     weather?.setVisible(true);
     renderer.toneMappingExposure = 1;
     photo.state = 'idle';
@@ -2229,8 +2258,16 @@ function frame() {
     if (albumOpen) return;                       // the album is open: the room waits
 
     const dt = Math.min(clock.getDelta(), 0.1);
-    step(dt);
-    updateJump(dt);
+    if (operator?.active) {                      // flying: no walking, no gravity
+        operator.update(dt);
+        if (phys) { phys.teleportPlayer(player.pos.x, player.pos.z, player.pos.y - EYE_ABOVE_FEET); phys.setVy?.(0); }
+    } else if (heldByOp) {                       // the operator is holding me: I go where they put me
+        if (performance.now() > heldByOp.until) heldByOp = null;
+        else if (phys) phys.teleportPlayer(player.pos.x, player.pos.z, player.pos.y - EYE_ABOVE_FEET);
+    } else {
+        step(dt);
+        updateJump(dt);
+    }
     if (phys?.grounded) wallUsed.clear();
     updateZoom(dt);
     updateFocusAid(dt);

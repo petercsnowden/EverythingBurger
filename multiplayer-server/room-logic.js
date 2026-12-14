@@ -47,7 +47,8 @@ export const PVP_SPOTS = [[-42, 5.68, -9], [-56, 5.68, -5], [-50, 5.68, -9], [-5
 
 export class RoomLogic {
     /* options.onRestsChanged(restsObject): called (rarely) when the remembered object positions change, so the host can save them. */
-    constructor({ rests = {}, photos = [], board = [], onRestsChanged = null, onPhotos = null, onBoard = null, now = () => Date.now() } = {}) {
+    constructor({ rests = {}, photos = [], board = [], onRestsChanged = null, onPhotos = null, onBoard = null, now = () => Date.now(), operatorKey = null } = {}) {
+        this.operatorKey = operatorKey ? String(operatorKey) : null;          // (the secret that lets a visitor use operator mode; none set means nobody can)
         this.players = new Map();          // id -> { conn, name, pose, tokens, last }
         this.owners = new Map();           // object index -> { id, last, tf }
         this.rests = new Map(Object.entries(rests).map(([k, v]) => [Number(k), v]));
@@ -71,7 +72,7 @@ export class RoomLogic {
 
     connect(conn) {
         conn.id = this.nextId++;
-        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now(), seen: this.now(), hearts: PVP.hearts, kills: 0, deaths: 0, deadUntil: 0, lastLoss: 0, dmg: new Map(), triple: false, umbrella: false, bombUntil: 0 });
+        this.players.set(conn.id, { conn, name: null, pose: null, op: false, tokens: LIMITS.burst, last: this.now(), seen: this.now(), hearts: PVP.hearts, kills: 0, deaths: 0, deadUntil: 0, lastLoss: 0, dmg: new Map(), triple: false, umbrella: false, bombUntil: 0 });
         if (this.pvpOn && !this.pvp) this.#pvpStart();
         return conn.id;
     }
@@ -144,6 +145,28 @@ export class RoomLogic {
             case 'pvpeat': return this.#pvpEat(conn, m);
             case 'hit': return this.#hit(conn, m);
             case 'flash': return this.#broadcast({ t: 'flash', id: conn.id }, conn.id);      // "I took a photo": everyone else sees a flash
+            case 'opauth': {                                      // "I am the operator": only with the secret key set on the server
+                const ok = !!this.operatorKey && typeof m.key === 'string' && m.key.length < 200 && m.key === this.operatorKey;
+                me.op = ok;
+                conn.send(JSON.stringify({ t: ok ? 'opok' : 'opno', set: !!this.operatorKey }));
+                break;
+            }
+            case 'opmove': {                                      // the operator picks somebody up / puts them somewhere / lets them go
+                if (!me.op || this.pvpOn) return;
+                const target = Number.isInteger(m.id) ? this.players.get(m.id) : null; if (!target || !target.name || target === me) return;
+                const out = { t: 'opforce', hold: !!m.hold };
+                if (vec(m.p, 3, 1e4)) out.p = m.p.map(x => Math.round(x * 100) / 100);
+                if (vec(m.v, 3, 60)) out.v = m.v.map(x => Math.round(x * 100) / 100);
+                try { target.conn.send(JSON.stringify(out)); } catch { /* gone */ }
+                break;
+            }
+            case 'opsay': {                                       // the operator says something to everyone
+                if (!me.op || this.pvpOn || typeof m.text !== 'string') return;
+                const text = m.text.replace(/\s+/g, ' ').trim().slice(0, 140); if (!text) return;
+                this.#broadcast({ t: 'opsay', text });
+                try { conn.send(JSON.stringify({ t: 'opsay', text })); } catch { /* gone */ }
+                break;
+            }
             case 'react': {                                                                    // a little face over your head: 0 happy, 1 angry, 2 laughing
                 const k = m.k, t = this.now();
                 if (!Number.isInteger(k) || k < 0 || k > 2 || t - (me.reactAt ?? -1e9) < 400) return;

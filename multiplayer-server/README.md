@@ -44,3 +44,10 @@ Then open the pages with `?mp=ws://localhost:8787` added to the address (in two 
 - Photos, the album and camera settings never leave your browser.
 - The PvP arena is the museum room called `pvp` (the red button on the landing takes you there with `museum.html?pvp`).
   It runs 3-minute rounds with a 20-second break, 4 hearts each, 3 seconds to come back, and keeps a leaderboard of the top 20 round-winners (saved on Cloudflare).
+
+## Operator mode (optional)
+Press **8** on the bedroom or museum page to fly around and pick other visitors up. It only works for someone who knows a secret key that you set on the server, so nobody else can do it.
+1. In the `3d/multiplayer-server` folder run `npx wrangler secret put OPERATOR_KEY` and type a key (any word or phrase you like).
+2. Press 8 on the page, enter that key when asked (the page remembers it for the tab), and you are the operator.
+3. To try it locally: `OPERATOR_KEY=hello npm run local`.
+Without the secret, operator mode is simply off.

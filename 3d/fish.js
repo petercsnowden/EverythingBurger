@@ -162,9 +162,30 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
 
     function startRound(id, seed, leftMs, claimed = [], pre = [], local = false) {
         endLive();
-        round = { local, id, seed, start: now() - (DUR * 1000 - leftMs), claimed: new Set(claimed), live: new Map(), specs: new Map(), over: false };
+        round = { strike: strikeFor(seed), local, id, seed, start: now() - (DUR * 1000 - leftMs), claimed: new Set(claimed), live: new Map(), specs: new Map(), over: false };
         scores.clear(); for (const s of pre) scores.set(s.id, { name: s.name, score: s.score });
         refreshTag();
+    }
+    /* ---------- lightning: some rounds, one fish (never more) is struck. It is the same fish at the same moment for everyone, worked out from the round's seed. ---------- */
+    const strikeFor = seed => {
+        const r = mulberry((seed ^ 0x51ed270b) >>> 0);
+        if (r() > 0.7) return null;                                                   // (most rounds have one; some have none)
+        const i = 8 + Math.floor(r() * 50), s = spec(seed, i, floorY);
+        return { i, time: s.spawn + 4 + r() * 8, done: false };
+    };
+    const flashEl = document.createElement('div'); flashEl.id = 'fish-flash'; flashEl.style.cssText = 'position:fixed;inset:0;z-index:30;pointer-events:none;background:#eaf2ff;opacity:0;transition:opacity .35s ease-out';
+    document.body.appendChild(flashEl);
+    const bolts = [];
+    function zap(f) {                                                              // the strike: a jagged bolt from the sky, a white flash, and the fish goes black and falls
+        const top = new THREE.Vector3(f.pos.x + (Math.random() - 0.5) * 6, f.pos.y + 45, f.pos.z + (Math.random() - 0.5) * 6), pts = [];
+        const N = 14; for (let k = 0; k <= N; k++) { const u = k / N, p = top.clone().lerp(f.pos, u); if (k > 0 && k < N) p.add(new THREE.Vector3((Math.random() - 0.5) * 3.2, 0, (Math.random() - 0.5) * 3.2)); pts.push(p); }
+        const geo = new THREE.BufferGeometry().setFromPoints(pts), mat = new THREE.LineBasicMaterial({ color: 0xeaf4ff, transparent: true, toneMapped: false, fog: false, depthWrite: false });
+        const line = new THREE.Line(geo, mat); line.frustumCulled = false; line.raycast = () => {}; fishRoot.add(line); bolts.push({ line, mat, geo, age: 0 });
+        flashEl.style.transition = 'none'; flashEl.style.opacity = '0.55'; void flashEl.offsetWidth; flashEl.style.transition = 'opacity .45s ease-out'; flashEl.style.opacity = '0';
+        explode(f.pos, f.s.size * 0.6, 0xfff2b0);
+        for (const m of f.mats) { m.color.setRGB(0.035, 0.03, 0.03); m.emissive.setRGB(0, 0, 0); m.emissiveMap = null; m.map = null; m.needsUpdate = true; }          // charred
+        f.vel.set(0, 0, 0);
+        dropFish(f); round.live.delete(f.s.i);
     }
     function killFish(f) { f.mesh.parent?.remove(f.mesh); for (const m of f.mats) m.dispose(); }
     function endLive() { if (!round) return; for (const f of round.live.values()) killFish(f); round.live.clear(); }
@@ -327,6 +348,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
     function update(dt) {
         if (photoHide) return;
         updateCorpses(dt);
+        for (let b = bolts.length - 1; b >= 0; b--) { const x = bolts[b]; x.age += dt; x.mat.opacity = x.age < 0.12 ? 1 : Math.max(0, 1 - (x.age - 0.12) / 0.25) * (Math.random() < 0.5 ? 1 : 0.5); if (x.age > 0.4) { fishRoot.remove(x.line); x.geo.dispose(); x.mat.dispose(); bolts.splice(b, 1); } }
         for (let b = bursts.length - 1; b >= 0; b--) {
             const x = bursts[b]; x.age += dt;
             for (const sh of x.shards) { sh.v.y -= 9 * dt; sh.m.position.addScaledVector(sh.v, dt); sh.m.rotation.x += sh.spin.x * dt; sh.m.rotation.y += sh.spin.y * dt; }
@@ -348,6 +370,11 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
             if (t < s.spawn || s.spawn > DUR) break;
             if (t > s.spawn + s.life || round.claimed.has(i) || round.live.has(i) || round.over && t > DUR || !models[s.type]) continue;
             spawnLive(s);
+        }
+        if (round.strike && !round.strike.done && t >= round.strike.time && !round.over) {
+            round.strike.done = true;
+            const f = round.live.get(round.strike.i);
+            if (f && !f.gone && !f.dying) { pathAt(f, t, f.pos); zap(f); }                // (if it was shot before its moment came, nothing is struck: that is the "fewer")
         }
         for (const [i, f] of [...round.live]) {
             const s = f.s, u = t - s.spawn;

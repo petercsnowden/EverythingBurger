@@ -247,6 +247,35 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         if (connected) send({ t: 'head', i: myHead });
     }
     const myHeadIndex = () => myHead >= 0 && myHead < headSpecs.length ? myHead : (headSpecs.length ? headIndexFor(myId ?? 0) : -1);
+    /* you, as other people see you: your camera head (and tie) at your eyes. Hidden normally (you are looking out of it);
+       it is shown to the mirror's reflection and in photos (a selfie turns the camera round to face it). */
+    const selfG = new THREE.Group(), selfHead = new THREE.Group(), selfEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    let selfTie = null, selfShownHead = -2, selfShownTie = -2, selfDirty = true, selfPhotoVisible = false;
+    selfG.visible = false; selfG.add(selfHead); scene.add(selfG);
+    function selfSync() {
+        const h = myHeadIndex(), t = myTie;
+        if (!selfDirty && h === selfShownHead && t === selfShownTie) return;
+        selfDirty = false; selfShownHead = h; selfShownTie = t;
+        selfHead.clear(); selfHead.add(headFor(myId ?? 0, h));
+        if (selfTie) { selfG.remove(selfTie); selfTie = null; }
+        const tie = t >= 0 && tieFactory ? tieFactory(t) : null;
+        if (tie) { selfTie = new THREE.Group(); selfTie.add(tie); selfTie.userData.face = tie; selfG.add(selfTie); }
+    }
+    function selfPlace(pos, yaw, pitch, back = 0) {
+        selfG.position.copy(pos);
+        if (back) { selfEuler.set(pitch, yaw, 0); selfG.position.add(new THREE.Vector3(0, 0, -1).applyEuler(selfEuler).multiplyScalar(-back)); }
+        selfEuler.set(pitch, yaw, 0); selfHead.quaternion.setFromEuler(selfEuler);
+        if (selfTie) { selfTie.position.copy(TIE_ANCHOR).applyQuaternion(selfHead.quaternion); selfTie.userData.face.rotation.y = yaw; }
+    }
+    const self = {
+        group: selfG, sync: selfSync, place: selfPlace, markDirty() { selfDirty = true; },
+        get photoVisible() { return selfPhotoVisible; },
+        photoShow(on, pos, yaw, pitch, back = 0) {             // for a photo: your head drawn where it is (a little behind the lens in an ordinary photo, so it never gets in the way)
+            selfPhotoVisible = on;
+            if (on) { selfSync(); selfPlace(pos, yaw, pitch, back); selfG.updateMatrixWorld(true); }
+            selfG.visible = on;
+        },
+    };
     function setTieFactory(f) { tieFactory = f; for (const a of avatars.values()) applyTie(a); }
     function removeAvatar(id) {
         const a = avatars.get(id);
@@ -297,7 +326,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             headTemplates[k] = wrap;
             console.log(`multiplayer: head model loaded: ${spec.model}`);
             for (const a of avatars.values()) if (headNo(a) === k) { a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); }
-            headLoaded?.(k);   // swap anyone already here who uses it
+            headLoaded?.(k); selfDirty = true;   // swap anyone already here who uses it
         } catch (e) { console.warn(`multiplayer: head model could not be loaded: ${spec.model}`, e); }
     });
 
@@ -454,6 +483,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'join': addAvatar(m.id, m.name); break;
             case 'leave': removeAvatar(m.id); break;
             case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
+            case 'opok': case 'opno': case 'opforce': case 'opsay': opHandler?.(m); break;
             case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); } break; }
             case 'tie': { const a = avatars.get(m.id); if (a) { a.tie = Number.isInteger(m.i) ? m.i : -1; applyTie(a); } break; }
             case 'pose': { const a = avatars.get(m.id); if (a) { setPose(a, m.p, m.y, m.pt); a.guard = !!m.g; } break; }
@@ -611,6 +641,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         clearTimeout(img._t); img._t = setTimeout(() => { img.style.opacity = '0'; }, 1800);
     }
 
+    let opHandler = null, hidden = false;                       // operator mode: what the server tells me, and whether I am invisible to others
     let guard = false;                                        // holding the umbrella out in front of me (the arena)
     function update(dt) {
         updateFlashes(dt); updateReactions(dt);
@@ -647,7 +678,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             const msg = [round(camera.position.x), round(camera.position.y), round(camera.position.z), round(player.yaw, 100), round(player.pitch, 100), guard ? 1 : 0].join(',');
             if (msg !== lastPose || heartbeat > 1) {
                 lastPose = msg; heartbeat = 0;
-                send({ t: 'pose', p: [round(camera.position.x), round(camera.position.y), round(camera.position.z)], y: round(player.yaw, 100), pt: round(player.pitch, 100), ...(guard ? { g: 1 } : {}) });
+                send({ t: 'pose', p: [round(camera.position.x), hidden ? -9000 : round(camera.position.y), round(camera.position.z)], y: round(player.yaw, 100), pt: round(player.pitch, 100), ...(guard ? { g: 1 } : {}) });
             }
         }
 
@@ -716,7 +747,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
 
     return {
-        start, update, setTagsVisible, labelSnapshot, setMyTie, setTieFactory, setMyHead,
+        start, update, setTagsVisible, labelSnapshot, self, setMyTie, setTieFactory, setMyHead,
         get headCount() { return headSpecs.length; }, headName: i => headSpecs[i]?.name || `Camera ${i + 1}`,
         headModel: (i, id = 0) => headFor(id, i), get myHeadIndex() { return myHeadIndex(); }, onHeadLoaded: f => { headLoaded = f; },
         tieModel: i => (tieFactory && i >= 0 ? tieFactory(i) : null),
@@ -749,6 +780,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         others() { return [...avatars.values()].filter(a => !a.hp?.dead).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, setPvpHandler(h) { pvpHandler = h; },
         nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },
         setGuard(on) { guard = !!on; },
+        setOpHandler(f) { opHandler = f; }, setHidden(on) { hidden = !!on; lastPose = ''; },
+        opAuth(key) { send({ t: 'opauth', key }); }, opMove(id, o) { send({ t: 'opmove', id, ...o }); }, opSay(text) { send({ t: 'opsay', text }); },
         avatarAim(id) { const a = avatars.get(id); return a ? { yaw: a.yaw, pitch: a.pitch, g: !!a.guard } : null; },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };

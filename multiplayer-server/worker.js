@@ -36,7 +36,7 @@ export class Room {
             const photos = [...(await state.storage.list({ prefix: 'photo:' })).values()];
             const board = (await state.storage.get('board')) || [];
             this.logic = new RoomLogic({
-                rests, photos, board,
+                rests, photos, board, operatorKey: env.OPERATOR_KEY,
                 onBoard: b => state.storage.put('board', b).catch(() => {}),
                 onRestsChanged: r => this.#save(r),
                 onPhotos: (added, dropped) => {                 // each photo is stored on its own (one value per picture)

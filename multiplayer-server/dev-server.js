@@ -12,7 +12,7 @@ const PORT = Number(process.env.PORT || 8787);
 const rooms = new Map();
 const roomFor = (world, code) => {
     const key = `${world}:${code || 'public'}`;
-    if (!rooms.has(key)) { const r = new RoomLogic(); if (code === 'pvp' || code.startsWith('pvp-')) r.enablePvp(); rooms.set(key, r); }
+    if (!rooms.has(key)) { const r = new RoomLogic({ operatorKey: process.env.OPERATOR_KEY }); if (code === 'pvp' || code.startsWith('pvp-')) r.enablePvp(); rooms.set(key, r); }
     return rooms.get(key);
 };
 // photos from the wall are plain pictures over HTTP, the same address shape the Cloudflare version uses
