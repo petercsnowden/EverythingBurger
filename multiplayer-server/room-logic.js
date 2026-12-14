@@ -31,10 +31,12 @@ export function cleanName(raw, fallback) {
 }
 
 export const FISH = { durMs: 120000, gap: 1.45 };
+// The PvP arena (a room whose code is "pvp"): 3-minute rounds, a 20-second break between them, 4 hearts each, back after 3 seconds.
+export const PVP = { gameMs: 180000, breakMs: 20000, respawnMs: 3000, hearts: 4, hitGapMs: 250, boardShown: 20, boardKept: 200 };
 
 export class RoomLogic {
     /* options.onRestsChanged(restsObject): called (rarely) when the remembered object positions change, so the host can save them. */
-    constructor({ rests = {}, photos = [], onRestsChanged = null, onPhotos = null, now = () => Date.now() } = {}) {
+    constructor({ rests = {}, photos = [], board = [], onRestsChanged = null, onPhotos = null, onBoard = null, now = () => Date.now() } = {}) {
         this.players = new Map();          // id -> { conn, name, pose, tokens, last }
         this.owners = new Map();           // object index -> { id, last, tf }
         this.rests = new Map(Object.entries(rests).map(([k, v]) => [Number(k), v]));
@@ -45,13 +47,19 @@ export class RoomLogic {
         this.nextId = 1;
         this.fish = null;                  // the fish round that is on: { id, seed, start, claimed:Set, scores:Map(id -> {name, score}) }
         this.fishId = 0; this.fishFreeAt = 0;
+        this.pvpOn = false;                // is this the PvP arena?
+        this.pvp = null;                   // the round that is on: { phase: 'game' | 'break', until, round }
+        this.pvpRound = 0;
+        this.board = board.map(e => ({ name: String(e.name), wins: Number(e.wins) || 0 }));      // the leaderboard: { name, wins }, best first
+        this.onBoard = onBoard;
     }
 
     get size() { return this.players.size; }
 
     connect(conn) {
         conn.id = this.nextId++;
-        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now(), seen: this.now() });
+        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now(), seen: this.now(), hearts: PVP.hearts, kills: 0, deaths: 0, deadUntil: 0, lastLoss: 0 });
+        if (this.pvpOn && !this.pvp) this.#pvpStart();
         return conn.id;
     }
 
@@ -66,6 +74,7 @@ export class RoomLogic {
         }
         if (dropped.length) this.#changed();
         if (me.name) this.#broadcast({ t: 'leave', id: conn.id }, conn.id);
+        if (this.pvpOn) { if (this.players.size === 0) this.pvp = null; else this.#pvpSend(); }
         if (dropped.length) this.#broadcast({ t: 'rest', list: dropped }, conn.id);
     }
 
@@ -74,6 +83,7 @@ export class RoomLogic {
         if (!me) return;
         const t = this.now();
         me.seen = t;
+        if (this.pvpOn) this.pvpTick();
         if (t - (this.lastSweep ?? 0) > 5000) { this.lastSweep = t; this.#sweep(t); }
         me.tokens = Math.min(LIMITS.burst, me.tokens + (t - me.last) / 1000 * LIMITS.perSecond);
         me.last = t;
@@ -185,6 +195,7 @@ export class RoomLogic {
         conn.send(JSON.stringify({ t: 'welcome', id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
         this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
         if (this.fish) conn.send(JSON.stringify(this.#fishMsg(this.fish, this.fishMsLeft())));      // joined while a fish round is on
+        if (this.pvpOn && this.pvp) { conn.send(JSON.stringify({ t: 'pvp', op: 'board', board: this.topBoard() })); this.#pvpSend(); }      // (everyone gets the state, so the newcomer's hearts show at once)
     }
 
     wall() { return [...this.photos.values()].map(p => ({ id: p.id, name: p.name, slot: p.slot, ts: p.ts })); }
@@ -222,6 +233,79 @@ export class RoomLogic {
     #hit(conn, m) {
         if (!vec(m.p, 3, 1e4) || !['ball', 'arrow'].includes(m.k)) return;
         this.#broadcast({ t: 'hit', id: conn.id, k: m.k, p: m.p }, conn.id);
+        if (this.pvpOn && this.pvp?.phase === 'game') this.#pvpHit(conn, m);
+    }
+
+    /* ------------------------------------------------------------ the PvP arena */
+    enablePvp() { this.pvpOn = true; if (!this.pvp && this.players.size) this.#pvpStart(); }
+    pvpMsLeft() {                                                         // time until something happens (a round ends, somebody comes back)
+        if (!this.pvpOn || !this.pvp) return null;
+        let t = this.pvp.until;
+        for (const p of this.players.values()) if (p.deadUntil && p.deadUntil < t) t = p.deadUntil;
+        return Math.max(0, t - this.now());
+    }
+    topBoard() { return this.board.slice(0, PVP.boardShown); }
+    #pvpScores() {
+        return [...this.players.entries()].filter(([, p]) => p.name).map(([id, p]) => ({ id, name: p.name, kills: p.kills, deaths: p.deaths })).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    }
+    #pvpState() {
+        const t = this.now();
+        return { t: 'pvp', op: 'state', phase: this.pvp.phase, round: this.pvp.round, left: Math.max(0, this.pvp.until - t),
+            players: [...this.players.entries()].filter(([, p]) => p.name).map(([id, p]) => ({ id, h: p.hearts, k: p.kills, d: p.deaths, dead: p.deadUntil ? Math.max(1, p.deadUntil - t) : 0 })) };
+    }
+    #pvpSend(to) {
+        if (!this.pvp) return;
+        const text = JSON.stringify(this.#pvpState());
+        if (to) { try { to.send(text); } catch { /* gone */ } } else for (const p of this.players.values()) if (p.name) { try { p.conn.send(text); } catch { /* gone */ } }
+    }
+    #pvpStart() {
+        this.pvp = { phase: 'game', until: this.now() + PVP.gameMs, round: ++this.pvpRound };
+        for (const p of this.players.values()) { p.hearts = PVP.hearts; p.kills = 0; p.deaths = 0; p.deadUntil = 0; }
+        this.#broadcast({ t: 'pvp', op: 'start', round: this.pvp.round, left: PVP.gameMs });
+        this.#pvpSend();
+    }
+    #pvpEnd() {
+        const scores = this.#pvpScores();
+        const best = scores.length ? scores[0].kills : 0;
+        const winners = best > 0 ? scores.filter(s => s.kills === best) : [];
+        for (const w of winners) {
+            const e = this.board.find(b => b.name === w.name);
+            if (e) e.wins++; else this.board.push({ name: w.name, wins: 1 });
+        }
+        if (winners.length) {
+            this.board.sort((a, b) => b.wins - a.wins);                       // (a stable sort: whoever got there first stays ahead on a tie)
+            this.board.length = Math.min(this.board.length, PVP.boardKept);
+            this.onBoard?.(this.board);
+        }
+        for (const p of this.players.values()) p.deadUntil = 0;
+        this.pvp = { phase: 'break', until: this.now() + PVP.breakMs, round: this.pvp.round };
+        this.#broadcast({ t: 'pvp', op: 'end', round: this.pvp.round, left: PVP.breakMs, winners: winners.map(w => w.name), best, scores, board: this.topBoard() });
+        this.#pvpSend();
+    }
+    pvpTick() {                                                           // (the host calls this often: ends rounds, brings people back)
+        if (!this.pvpOn || !this.pvp) return;
+        const t = this.now();
+        let changed = false;
+        for (const [id, p] of this.players) if (p.deadUntil && t >= p.deadUntil) {
+            p.deadUntil = 0; p.hearts = PVP.hearts; changed = true;
+            this.#broadcast({ t: 'pvp', op: 'respawn', id });
+        }
+        if (t >= this.pvp.until) { if (this.pvp.phase === 'game') this.#pvpEnd(); else this.#pvpStart(); return; }
+        if (changed) this.#pvpSend();
+    }
+    #pvpHit(conn, m) {                                                    // the player who was hit says who threw it
+        const me = this.players.get(conn.id), t = this.now();
+        if (!me || me.deadUntil || t - me.lastLoss < PVP.hitGapMs) return;
+        const by = Number.isInteger(m.by) ? m.by : -1;
+        const hitter = by !== conn.id ? this.players.get(by) : null;
+        if (!hitter || !hitter.name) return;                              // only a hit from another player counts
+        me.lastLoss = t;
+        me.hearts = Math.max(0, me.hearts - 1);
+        if (me.hearts === 0) {
+            me.deadUntil = t + PVP.respawnMs; me.deaths++; hitter.kills++;
+            this.#broadcast({ t: 'pvp', op: 'kill', by, id: conn.id, byName: hitter.name, name: me.name });
+        }
+        this.#pvpSend();
     }
 
     // A player starts moving an object (grabs it, shoves it, or knocks it with something they moved).

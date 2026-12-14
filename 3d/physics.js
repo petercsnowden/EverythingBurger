@@ -726,7 +726,7 @@ export async function createPhysics({
         return out;
     }
     return {
-        RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
+        RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, addBox: (a, b, c, d, e, f) => fixedBox(a, b, c, d, e, f), resetChairs,
         pickChair, grab, release, shove, jump, findRail, railSteer, barrierBetween, placePlayer, setVy, railSnap, slideMove, groundAt: (x, z, fromY) => groundY(x, fromY, z), setRailMode: v => { railMode = !!v; }, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
         get grounded() { return grounded; },

@@ -22,7 +22,7 @@ export const TOSS = {
     fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null, isDead = null }) {
     const _fa = new THREE.Vector3(), _fb = new THREE.Vector3();
     const safeFish = fn => { try { return fn(); } catch (e) { console.warn('fish game:', e); return false; } };      // (the fish game can never stop the arrows)
     const BALL_R = 0.09, EGG_TIE = 3;                 // (the egg tie is number 3 on the rack)
@@ -706,13 +706,13 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         return _sd.copy(a).addScaledVector(_sv, t).distanceTo(p);
     }
     const _top = new THREE.Vector3(), _bot = new THREE.Vector3(), _pt = new THREE.Vector3();
-    function hitMe(kind, at, vx, vz, power = 1) {
-        if (hitCool > 0) return false;
+    function hitMe(kind, at, vx, vz, power = 1, by) {
+        if (hitCool > 0 || isDead?.()) return false;
         hitCool = TOSS.hitCooldown;
         const l = Math.hypot(vx, vz) || 1;
         knockPlayer(vx / l * TOSS.knock * power, vz / l * TOSS.knock * power);
         redFlash();
-        mp?.sendHit(kind, at);
+        mp?.sendHit(kind, at, by);
         return true;
     }
     function bodyAxis() {                                    // my body as a line from head to waist
@@ -724,6 +724,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         remote(m) {
             const pos = new THREE.Vector3(...m.p), vel = new THREE.Vector3(...m.v);
             if (m.k === 'ball') spawnBall(pos, vel, false, mp.tieOf?.(m.id) === EGG_TIE); else spawnArrow(pos, vel, false, mp.tieOf?.(m.id) ?? -1);
+            const list = m.k === 'ball' ? balls : arrows; if (list.length) list[list.length - 1].owner = m.id;          // (who threw it: the arena counts hits against them)
         },
         hit(m) { mp.flashAt?.(new THREE.Vector3(m.p[0], m.p[1] + 0.3, m.p[2]), 1, 0xe02b2b); },          // somebody got hit: a red version of the photo flash around the spot
     });
@@ -838,7 +839,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             if (!b.mine && hitCool <= 0) {
                 const lv = b.body.linvel();
                 if (Math.hypot(lv.x, lv.y, lv.z) > 3 && distToSegment(_sp.set(t.x, t.y, t.z), _top, _bot) < TOSS.hitRadius) {
-                    hitMe('ball', [t.x, t.y, t.z], lv.x, lv.z, Math.min(3.6, 1.6 + Math.hypot(lv.x, lv.y, lv.z) * 0.11));      // a ball shoves harder the faster it comes
+                    hitMe('ball', [t.x, t.y, t.z], lv.x, lv.z, Math.min(3.6, 1.6 + Math.hypot(lv.x, lv.y, lv.z) * 0.11), b.owner);      // a ball shoves harder the faster it comes
                     if (b.egg) crackEgg(_ec.set(t.x, t.y, t.z), _en.set(-lv.x, 0.3, -lv.z).normalize());
                     removeBall(i);
                 }
@@ -856,7 +857,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             if (!a.mine && hitCool <= 0) {                      // does it pass through me?
                 _pt.copy(a.p).addScaledVector(_d, Math.min(step, hit ? hit.dist : step));
                 if (distToSegment(_pt, _top, _bot) < TOSS.hitRadius) {
-                    hitMe('arrow', [_pt.x, _pt.y, _pt.z], a.v.x, a.v.z);
+                    hitMe('arrow', [_pt.x, _pt.y, _pt.z], a.v.x, a.v.z, 1, a.owner);
                     disposeArrow(a.mesh); arrows.splice(i, 1);
                     continue;
                 }

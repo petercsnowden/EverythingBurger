@@ -34,8 +34,10 @@ export class Room {
         this.ready = state.blockConcurrencyWhile(async () => {
             const rests = (await state.storage.get('rests')) || {};
             const photos = [...(await state.storage.list({ prefix: 'photo:' })).values()];
+            const board = (await state.storage.get('board')) || [];
             this.logic = new RoomLogic({
-                rests, photos,
+                rests, photos, board,
+                onBoard: b => state.storage.put('board', b).catch(() => {}),
                 onRestsChanged: r => this.#save(r),
                 onPhotos: (added, dropped) => {                 // each photo is stored on its own (one value per picture)
                     state.storage.put(`photo:${added.id}`, added).catch(() => {});
@@ -52,8 +54,8 @@ export class Room {
 
     #nextAlarm() {                                        // every 20 s, or sooner when a fish round is about to end
         if (this.logic.size <= 0) return;
-        const left = this.logic.fishMsLeft();
-        const wait = left == null ? 20000 : Math.min(20000, left + 100);
+        const left = this.logic.fishMsLeft(), pv = this.logic.pvpMsLeft();
+        const wait = Math.min(left == null ? 20000 : Math.min(20000, left + 100), pv == null ? 20000 : pv + 100);
         return this.state.storage.setAlarm(Date.now() + wait).catch(() => {});
     }
 
@@ -61,6 +63,7 @@ export class Room {
         await this.ready;
         this.logic.sweepIdle();
         this.logic.fishTick();
+        this.logic.pvpTick();
         this.#nextAlarm();
     }
 
@@ -74,6 +77,8 @@ export class Room {
             const bytes = Uint8Array.from(atob(p.data.slice(23)), c => c.charCodeAt(0));
             return new Response(bytes, { headers: { ...cors, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable' } });
         }
+        const room = (new URL(request.url).searchParams.get('room') || '').toLowerCase();
+        if (room === 'pvp' || room.startsWith('pvp-')) this.logic.enablePvp();            // the PvP arena is the room called "pvp"
         const pair = new WebSocketPair();
         const [client, server] = Object.values(pair);
         server.accept();
@@ -81,9 +86,9 @@ export class Room {
         this.logic.connect(conn);
         this.state.storage.setAlarm(Date.now() + 20000).catch(() => {});          // start checking for silent connections
         server.addEventListener('message', e => {
-            const had = this.logic.fishMsLeft() != null;
+            const had = this.logic.fishMsLeft() != null, hadPvp = this.logic.pvpMsLeft() != null;
             this.logic.message(conn, typeof e.data === 'string' ? e.data : '');
-            if (!had && this.logic.fishMsLeft() != null) this.#nextAlarm();                // a round just started: wake up when it ends
+            if ((!had && this.logic.fishMsLeft() != null) || (!hadPvp && this.logic.pvpMsLeft() != null)) this.#nextAlarm();                // a round just started: wake up when it ends
         });
         const gone = () => this.logic.disconnect(conn);
         server.addEventListener('close', gone);

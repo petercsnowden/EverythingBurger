@@ -39,11 +39,13 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const params = new URLSearchParams(location.search);
     const base = (params.get('mp') || MULTIPLAYER.url || '').replace(/\/+$/, '');
     if (!base) return null;
-    const code = (params.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+    const pvpMode = params.has('pvp');                                   // the PvP arena is a copy of the museum in its own room, called "pvp"
+    const code0 = (params.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+    const code = pvpMode ? (code0 ? `pvp-${code0}`.slice(0, 24) : 'pvp') : code0;
     const wsUrl = `${base}/ws/${world}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
     const httpBase = base.replace(/^ws/, 'http');                       // the same server answers plain web requests (photo wall pictures)
     const photoUrl = id => `${httpBase}/photo/${world}/${id}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
-    let wallHandler = null, lastWall = null, tossHandler = null;      // the photo wall and the tossables plug in here
+    let wallHandler = null, lastWall = null, tossHandler = null, pvpHandler = null, lastPvp = [];      // the photo wall and the tossables plug in here
 
     const phys = getPhys();
     const items = phys?.chairs || [];
@@ -134,6 +136,42 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         return sp;
     }
 
+    /* hearts over a player's head (the PvP arena): four hearts, red for each one left */
+    const heartTex = [];
+    function heartsTexture(n) {
+        if (heartTex[n]) return heartTex[n];
+        const W = 256, H = 64, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+        const c = cv.getContext('2d');
+        for (let i = 0; i < 4; i++) {
+            const x = 32 + i * 64, y = 34, s = 22;
+            c.beginPath(); c.moveTo(x, y + s * 0.85);
+            c.bezierCurveTo(x - s * 1.5, y - s * 0.2, x - s * 0.7, y - s * 1.2, x, y - s * 0.4);
+            c.bezierCurveTo(x + s * 0.7, y - s * 1.2, x + s * 1.5, y - s * 0.2, x, y + s * 0.85);
+            c.closePath();
+            c.fillStyle = i < n ? '#e02b2b' : 'rgba(40,20,20,.55)'; c.fill();
+            c.lineWidth = 6; c.lineJoin = 'round'; c.strokeStyle = '#000'; c.stroke();
+        }
+        const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+        return (heartTex[n] = tex);
+    }
+    function setHearts(id, n, dead) {
+        const a = avatars.get(id); if (!a) return;
+        a.hp = { n, dead };
+        applyHearts(a);
+    }
+    function applyHearts(a) {
+        if (!a.hp) return;
+        if (!a.hearts) {
+            const m = new THREE.SpriteMaterial({ map: heartsTexture(a.hp.n), transparent: true, toneMapped: false, depthTest: false, depthWrite: false });
+            a.hearts = new THREE.Sprite(m);
+            a.hearts.scale.set(0.5, 0.125, 1); a.hearts.renderOrder = 999; a.hearts.raycast = () => {};
+            a.hearts.position.y = MULTIPLAYER.tag.height + 0.12 + 0.19;
+            a.group.add(a.hearts);
+        }
+        a.hearts.material.map = heartsTexture(a.hp.n); a.hearts.material.needsUpdate = true;
+        a.group.visible = !a.hp.dead;                            // an eliminated player is gone until they come back
+    }
+
     function addAvatar(id, name, pose, tie = -1) {
         if (avatars.has(id)) return avatars.get(id);
         const group = new THREE.Group();
@@ -148,6 +186,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         avatars.set(id, a);
         applyTie(a);
         if (pose) setPose(a, pose.p, pose.y, pose.pt);
+        applyHearts(a);
         updatePill();
         return a;
     }
@@ -365,6 +404,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'flash': flashAvatar(m.id); break;
             case 'react': showReaction(m.id, m.k); break;
             case 'fish': fishHandler?.(m); break;
+            case 'pvp': pvpHandler?.(m); break;
             case 'full': pill.textContent = 'This room is full'; pill.className = 'off'; started = false; break;
             case 'join': addAvatar(m.id, m.name); break;
             case 'leave': removeAvatar(m.id); break;
@@ -639,7 +679,9 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         react,
         faceUrl(k) { faceUrls[k] ??= faceCanvas(k).toDataURL(); return faceUrls[k]; },
         flashAt,
-        sendHit(k, p) { send({ t: 'hit', k, p: p.map(x => round(x)) }); },
+        sendHit(k, p, by) { send({ t: 'hit', k, p: p.map(x => round(x)), ...(Number.isInteger(by) ? { by } : {}) }); },
+        pvpMode, setHearts, setPvpHandler(h) { pvpHandler = h; },
+        nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };
 }

@@ -2,13 +2,15 @@
        npm install   (once)      npm run local      then add ?mp=ws://localhost:8787 to the page address */
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
-import { RoomLogic } from './room-logic.js';
+import { RoomLogic, PVP } from './room-logic.js';
+if (process.env.PVP_GAME_MS) PVP.gameMs = Number(process.env.PVP_GAME_MS);      // (only for trying the arena quickly)
+if (process.env.PVP_BREAK_MS) PVP.breakMs = Number(process.env.PVP_BREAK_MS);
 
 const PORT = Number(process.env.PORT || 8787);
 const rooms = new Map();
 const roomFor = (world, code) => {
     const key = `${world}:${code || 'public'}`;
-    if (!rooms.has(key)) rooms.set(key, new RoomLogic());
+    if (!rooms.has(key)) { const r = new RoomLogic(); if (code === 'pvp' || code.startsWith('pvp-')) r.enablePvp(); rooms.set(key, r); }
     return rooms.get(key);
 };
 // photos from the wall are plain pictures over HTTP, the same address shape the Cloudflare version uses
@@ -20,7 +22,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': '*' });
     res.end(Buffer.from(p.data.slice(23), 'base64'));
 });
-setInterval(() => { for (const r of rooms.values()) r.fishTick(); }, 500);
+setInterval(() => { for (const r of rooms.values()) { r.fishTick(); r.pvpTick(); } }, 500);
 const wss = new WebSocketServer({ server });
 server.listen(PORT);
 wss.on('connection', (ws, req) => {

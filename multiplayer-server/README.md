@@ -42,3 +42,5 @@ Then open the pages with `?mp=ws://localhost:8787` added to the address (in two 
 - The server limits each room to 16 people, trims names to 20 characters, and ignores anyone sending too many messages.
 - Where objects were last left is remembered while the room exists and is saved on Cloudflare, so latecomers see it.
 - Photos, the album and camera settings never leave your browser.
+- The PvP arena is the museum room called `pvp` (the red button on the landing takes you there with `museum.html?pvp`).
+  It runs 3-minute rounds with a 20-second break, 4 hearts each, 3 seconds to come back, and keeps a leaderboard of the top 20 round-winners (saved on Cloudflare).

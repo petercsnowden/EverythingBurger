@@ -26,6 +26,7 @@ const MUSEUM = {
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
     door: { x: -56, z: 7.08, y: 5.69, range: 2.6 },   // the "My bedroom" door: walk up to it (within this many metres) and look at it to go back
     fallLimit: 32,             // fall this far below the start and you are put back (it used to be 12, which caught people standing on the lower floors)
+    pvpButton: { x: -50.85, y: 1.1, z: 5.4, scale: 0.25, yaw: 0 },     // the red PvP button: on the landing at the top edge of the stairs that go down another level
     respawn: { x: -56, y: 17, z: -3.4, yaw: 0 },     // where you reappear: in the air just south of the west gable tower, facing its roof; run forward and you drop onto the lower edge of the roof (stand still and you land on the platform)
 };
 const ROOM_DOOR = { x: 2.72, z: 2.0, range: 1.5 };   // the bedroom door (centre of its frame in the +z wall)
@@ -116,6 +117,7 @@ const SHADOWS = true;            // sun shadows in the live view (the photo alwa
 const $ = id => document.getElementById(id);
 const canvas = $('stage');
 const params = new URLSearchParams(location.search);
+const PVP = IS_MUSEUM && params.has('pvp');            // the PvP arena: a copy of the museum in its own room, with hearts and rounds
 const isTouch = params.has('touch') || matchMedia('(pointer: coarse)').matches;      // (?touch pretends to be a phone, for testing on a computer)
 if (isTouch) document.body.classList.add('touch');
 // Touch settings the player can change (the "More" menu): left-handed layout and how fast the right thumb turns the view.
@@ -158,6 +160,18 @@ function fatal(msg) {
 // The screen starts black and fades in; leaving through the door fades back to black before the next page loads.
 requestAnimationFrame(() => $('fade')?.classList.remove('on'));
 let doorTo = null, doorNear = false;      // doorNear: standing at the door and looking at it (the Leave button only shows then)
+function respawnInArena() {                              // back to the start (new round, or three seconds after being eliminated)
+    const sp = MUSEUM.spawn, x = sp.x + (Math.random() - 0.5) * 2.4, z = sp.z - Math.random() * 1.2;
+    phys?.teleportPlayer(x, z, sp.y);
+    player.pos.set(x, sp.y + EYE_ABOVE_FEET, z); player.yaw = sp.yaw; player.pitch = 0;
+    slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0;
+}
+function pvpHref(on) {                                    // the museum's address with the arena switched on or off (anything else in the address stays)
+    const q = new URLSearchParams(location.search); q.delete('pvp'); q.delete('enter');
+    if (on) q.set('pvp', '1');
+    const t = q.toString().replace(/pvp=1/, 'pvp');
+    return 'museum.html' + (t ? '?' + t : '');
+}
 function leaveTo(href) {
     phys?.release();
     if (document.pointerLockElement) document.exitPointerLock();
@@ -167,7 +181,7 @@ function leaveTo(href) {
 {
     const btn = $('leave-btn');
     if (btn) {
-        const to = IS_MUSEUM ? { label: '\u2190 Back to the room', href: '3d.html' } : { label: 'Leave through the door \u2192', href: 'museum.html' };
+        const to = PVP ? { label: '\u2190 Back to the museum', href: pvpHref(false) } : IS_MUSEUM ? { label: '\u2190 Back to the room', href: '3d.html' } : { label: 'Leave through the door \u2192', href: 'museum.html' };
         btn.textContent = to.label;
         doorTo = to;
         btn.addEventListener('click', e => { leaveTo(to.href); e.currentTarget.blur(); });
@@ -778,6 +792,7 @@ loader.load(
 );
 
 let phys = null;
+let pvpDead = false, pvp = null, pvpBtn = null;
 let fish = null, toss = null, wall = null, weather = null, ties = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
@@ -876,8 +891,25 @@ async function onLoaded(gltf) {
             if (IS_MUSEUM) {                                    // the fish game: shoot the sketched bullseye on the tower
                 try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, loader, phys, fireworks: (p, c) => { try { toss?.firework(p, -1, c); } catch {} }, bullseye: MUSEUM.bullseye, isRaining: () => !!weather?.drizzling, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
             }
-            toss = createToss({ THREE, scene, camera, player, phys, mp, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
+            toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
+        // the red PvP button on the landing at the top of the lower stairs, and (in the arena) the hearts, clock and scores
+        if (IS_MUSEUM) {
+            try {
+                const { createPvpButton } = await import('./button.js');
+                pvpBtn = await createPvpButton({ THREE, scene, camera, loader, phys, spot: MUSEUM.pvpButton,
+                    label: PVP ? 'Back to the museum' : 'PvP arena', hint: PVP ? 'Click to leave the arena' : 'Click to enter the PvP arena',
+                    onPress: () => leaveTo(pvpHref(!PVP)) });
+            } catch (e) { console.warn('PvP button unavailable:', e); }
+            if (PVP && mp) {
+                try {
+                    const { createLeaderboardWall } = await import('./leaderboardwall.js');
+                    const lbWall = window.__lbWall = createLeaderboardWall({ THREE, scene, root });          // the wins leaderboard hangs where the photo wall is
+                    const { createPvp } = await import('./pvp.js');
+                    pvp = createPvp({ mp, onBoard: b => lbWall.set(b), respawnMe: respawnInArena, setDead: d => { pvpDead = d; if (d) { toss?.cancel(); keys.clear(); slide = null; } }, toast });
+                } catch (e) { console.warn('PvP unavailable:', e); }
+            }
+        }
         // the tie rack (museum only)
         if (IS_MUSEUM) {
             try {
@@ -919,7 +951,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Flashlights unavailable:', e); }
         }
         // the photo wall (museum only, and only with multiplayer, since the pictures live on the server)
-        if (IS_MUSEUM && mp) {
+        if (IS_MUSEUM && mp && !PVP) {                   // (in the arena the leaderboard hangs there instead)
             try {
                 const { createPhotoWall } = await import('./photowall.js');
                 wall = createPhotoWall({ THREE, scene, camera, renderer, root, mp, onZoomChange: open => { if (open) { try { document.exitPointerLock(); } catch { /* fine */ } pointerLocked = false; } else relockOnClick = true; document.body.classList.toggle('wall-zoom-on', open); } });
@@ -932,7 +964,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -957,7 +989,7 @@ async function onLoaded(gltf) {
         } catch (e) { console.warn('touch controls unavailable', e); }
         // the welcome card talks about fingers, not keys, and says what the buttons do
         const lede = document.querySelector('#intro .lede');
-        if (lede) lede.textContent = IS_MUSEUM ? 'Wander the museum, stack blocks, shoot arrows, and try on a tie.' : 'Look around the room, push things about, and take snapshots.';
+        if (lede) lede.textContent = PVP ? 'PvP arena: knock out other players with balls and arrows. Four hearts, three-minute rounds.' : IS_MUSEUM ? 'Wander the museum, stack blocks, shoot arrows, and try on a tie.' : 'Look around the room, push things about, and take snapshots.';
         const note = document.querySelector('#intro .touch-note');
         if (note) note.innerHTML = `<ul class="touch-help">
             <li><b>Left thumb</b> drag to walk</li>
@@ -1095,7 +1127,7 @@ addEventListener('keydown', e => {
     if (e.code === 'BracketLeft') { if (!e.repeat) focusHoldStart(-1); e.preventDefault(); return; }
     if (e.code === 'BracketRight') { if (!e.repeat) focusHoldStart(1); e.preventDefault(); return; }
     if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
-    if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen) { toss.throwBall(); return; }
+    if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen && !pvpDead) { toss.throwBall(); return; }
     if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && tryStartSlide()) return;      // (on a rail, Shift slides instead of kneeling)
@@ -1131,6 +1163,7 @@ canvas.addEventListener('pointerdown', e => {
     if (pointerLocked && e.button === 0 && phys) {
         // A quick click shoves / opens the door / looks closer at a wall photo (decided when you let go);
         // holding the button down pulls the bow back instead.
+        if (pvpDead) return;
         if (toss) toss.pressStart(); else tapAction();
         return;
     }
@@ -1193,6 +1226,7 @@ canvas.addEventListener('pointerup', endPointer);
 // What a quick click (or tap) does: shove a block / look closer at a wall photo / (mouse only) open the door.
 function tapAction(x, y) {
     if (!phys || (!pointerLocked && !isTouch)) return;
+    if (pvpBtn && !pvpDead && pvpBtn.pick(pointerLocked ? undefined : x, pointerLocked ? undefined : y)) { pvpBtn.press(); return; }
     camera.getWorldDirection(aim);
     const near = phys.pickChair(camera.position, aim);
     if (pointerLocked && doorNear && doorTo && !near) { leaveTo(doorTo.href); return; }
@@ -1918,7 +1952,8 @@ function step(dt) {
     if (keys.has('KeyD') || keys.has('ArrowRight')) s += 1;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) s -= 1;
     const mv = touchState[moveSide()];
-    if (mv) {
+    if (pvpDead) { f = 0; s = 0; }
+    else if (mv) {
         const r = 44;
         f -= THREE.MathUtils.clamp(mv.dy / r, -1, 1);
         s += THREE.MathUtils.clamp(mv.dx / r, -1, 1);
@@ -2029,6 +2064,7 @@ function frame() {
     syncCamera();
     camera.getWorldDirection(aim);
     mp?.update(dt);
+    pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update();
     toss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }
     weather?.update(dt);
     ties?.update(dt);
