@@ -109,6 +109,7 @@ export class RoomLogic {
         if (!m || typeof m.t !== 'string') return;
 
         if (m.t === 'hello') return this.#hello(conn, me, m);
+        if (m.t === 'spy' && !me.name && !this.pvpOn) { me.spy = true; return; }          // a listener that is not a visitor (the bedroom window watches the museum's fireworks this way): it only ever hears arrows being shot
         if (!me.name) return;                                   // nothing else is accepted before hello
         switch (m.t) {
             case 'name': {
@@ -230,7 +231,7 @@ export class RoomLogic {
 
     #hello(conn, me, m) {
         if (me.name) return;
-        if (this.players.size > LIMITS.maxPlayers) {
+        if ([...this.players.values()].filter(p => !p.spy).length > LIMITS.maxPlayers) {
             conn.send(JSON.stringify({ t: 'full' }));
             setTimeout(() => conn.close(), 50);
             this.players.delete(conn.id);
@@ -284,6 +285,10 @@ export class RoomLogic {
     #toss(conn, m) {
         if (!['ball', 'arrow'].includes(m.k) || !vec(m.p, 3, 1e4) || !vec(m.v, 3, 500)) return;
         this.#broadcast({ t: 'toss', id: conn.id, k: m.k, p: m.p, v: m.v }, conn.id);
+        if (m.k === 'arrow') {
+            const text = JSON.stringify({ t: 'toss', id: -1, k: 'arrow', p: m.p, v: m.v });
+            for (const q of this.players.values()) if (q.spy && !q.name) { try { q.conn.send(text); } catch { /* gone */ } }
+        }
     }
 
     // "I was hit": sent by the player who got hit; goes to the one who threw it (for a little feedback) and everyone else (for a splat).

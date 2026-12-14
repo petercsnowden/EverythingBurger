@@ -893,6 +893,7 @@ let pvpDead = false, pvp = null, pvpBtn = null, deadHeads = null, pvpItems = nul
 let fish = null, toss = null, wall = null, weather = null, ties = null, mirror = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
+let bedroom = null, outside = null;   // the bedroom's things to use (bedroom.js); the view out of its window (outside.js)       // the bedroom's things to use: light, laptop, chairs (bedroom.js)
 let operator = null, heldByOp = null;   // operator mode (operator.js); and when the operator has picked ME up: { until, vx.. }
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
 
@@ -951,6 +952,10 @@ async function onLoaded(gltf) {
     } else {
         const chairNodes = CHAIRS.map(c => ({ node: root.getObjectByName(c.name), mass: c.mass })).filter(c => c.node);
         const propNodes = findProps(root);
+        for (const [name, mass, group] of [['sienna_bus', 0.25], ['manequinn_head', 0.9, 'hats'], ['where\'s_waldo_hat', 0.12, 'hats'], ['cap1', 0.15, 'hats'], ['cap2', 0.15, 'hats']]) {      // the toy car, the mannequin head and its hats come off the bookshelf and become loose objects
+            const o = root.getObjectByName(name); if (!o) continue;
+            root.attach(o); propNodes.push({ node: o, mass, group });
+        }
         buildObstacles(root, new Set([...chairNodes, ...propNodes].map(c => c.node)));
         console.log(`collision boxes: ${obstacles.length}, chairs: ${chairNodes.length}, props: ${propNodes.length}`);
         placeStart();
@@ -986,6 +991,18 @@ async function onLoaded(gltf) {
                 mp.setOpHandler?.(m => { if (m.t === 'opforce') onOperatorForce(m); else operator.handle(m); });
             } catch (e) { console.warn('Operator mode unavailable:', e); }
         } catch (e) { console.warn('Multiplayer unavailable:', e); }
+        if (!IS_MUSEUM) try {                                     // the bedroom: switch the light, use the laptop, sit in the chairs
+            const { createBedroom } = await import('./bedroom.js');
+            bedroom = createBedroom({ THREE, scene, root, camera, player, phys, fanLight, isTouch, toast, eyeOffset: () => EYE_HEIGHT + floorY,
+                canAct: () => entered && !modalOpen && !camPanelOpen && !albumOpen && photo.state === 'idle' && !operator?.active,
+                onSit: on => { keys.clear(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; if (on) kneel = 0; },
+                onModal: open => {
+                    modalOpen = open;
+                    if (open) { keys.clear?.(); toss?.cancel(); if (document.pointerLockElement) document.exitPointerLock(); }
+                    else if (!isTouch) relockOnClick = true;
+                } });
+        } catch (e) { console.warn('Bedroom extras unavailable:', e); }
+        if (!IS_MUSEUM) import('./outside.js').then(({ createOutside }) => createOutside({ THREE, scene, loader, wsBase: mp?.wsBase ?? '', roomCode: mp?.roomCode ?? '' })).then(o => { outside = o; }).catch(e => console.warn('The view outside is unavailable:', e));          // (loads in the background)
         // tossables (Q = ball, hold left click = bow)
         try {
             const { createToss } = await import('./toss.js');
@@ -1083,7 +1100,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1735,7 +1752,7 @@ async function takePhoto() {
         }
         scene.updateMatrixWorld(true);
         museumSky(true);
-        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
+        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true); outside?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
         weather?.setVisible(false);         // (rain and snow are only for the live view)
         photo.labels = photoLabels ? (mp?.labelSnapshot?.() ?? null) : null;      // (name tags and reactions are flat pictures the ray tracer can't draw: they are painted on at the end, if that is switched on)
@@ -1971,7 +1988,7 @@ function exitPhoto(relock = true) {
     photo.cancelDenoise?.();
     softenSun(false);
     museumSky(false);
-    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); fish?.setPhotoMode(false); mirror?.setPhotoMode(false);
+    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); outside?.setPhotoMode(false); fish?.setPhotoMode(false); mirror?.setPhotoMode(false);
     mp?.setTagsVisible(true); mp?.self?.photoShow(false);
     weather?.setVisible(true);
     renderer.toneMappingExposure = 1;
@@ -2264,6 +2281,8 @@ function frame() {
     } else if (heldByOp) {                       // the operator is holding me: I go where they put me
         if (performance.now() > heldByOp.until) heldByOp = null;
         else if (phys) phys.teleportPlayer(player.pos.x, player.pos.z, player.pos.y - EYE_ABOVE_FEET);
+    } else if (bedroom?.sitting) {               // sitting in a chair: it carries me
+        bedroom.update(dt);
     } else {
         step(dt);
         updateJump(dt);
@@ -2275,6 +2294,8 @@ function frame() {
 
     syncCamera();
     camera.getWorldDirection(aim);
+    if (!bedroom?.sitting) bedroom?.update(dt);
+    outside?.update(dt);
     mp?.update(dt);
     pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update(); deadHeads?.update(); mp?.setGuard(isGuarding()); pvpItems?.update(dt, entered && !pvpDead && !modalOpen); pvpEatCheck(dt);
     toss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }

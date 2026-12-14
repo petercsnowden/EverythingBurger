@@ -8,6 +8,7 @@ import RAPIER from './lib/rapier.es.js';
  */
 const G_PLAYER = 0x0001FFFB;   // collides with everything except small props (they'd just get in the way of walking)
 const G_SMALL  = 0x0004FFF6;   // small props: collide with furniture, chairs and each other, but not with the visitor
+const G_HATS   = 0x0200FDF6;   // the mannequin head and its hats: they collide with everything small but not with each other (they start out overlapping, worn)
 const G_CHAIR  = 0x0002FFF7;   // chairs: collide with everything except the visitor-only blockers below
 const G_PLAYER_ONLY = 0x00080001;   // invisible blockers that stop the visitor walking into furniture (nothing else sees them)
 const G_RAY    = 0x0010FFF7;   // pick rays ignore those blockers
@@ -197,6 +198,7 @@ export async function createPhysics({
         playerBody.setNextKinematicTranslation({ x, y: player.y, z });
         return { x, y: feetY, z };
     }
+    function setPlayerSolid(on) { playerCollider.setEnabled(!!on); }          // (sitting on a chair: the visitor's body stops shoving it)
     function setVy(v) { vy = v; grounded = false; sinceGround = 1; jumpGrace = 0.14; }
     function jump(speed = 5) { if (vertical && jumpGrace <= 0 && (grounded || sinceGround < 0.25)) { vy = speed; grounded = false; sinceGround = 1; jumpGrace = 0.14; return true; } return false; }       // (a quarter second after leaving the ground still counts, and stairs are fine)       // (museum only: the bedroom's floor is flat, 3d.js hops the camera there)
     let fallCap = null;                          // (an umbrella: you drift down slower than this speed)
@@ -338,7 +340,7 @@ export async function createPhysics({
         return item;
     }
 
-    function addItem(node, { mass, small, block, jenga, floorY }) {
+    function addItem(node, { mass, small, block, jenga, floorY, group }) {
         if (block) return addBlockBody(node, mass, { jenga, floorY });
         if (!small) {
             const made = addChairBody(node, mass);
@@ -382,7 +384,7 @@ export async function createPhysics({
             desc = RAPIER.ColliderDesc.cuboid(s.x / 2, s.y / 2, s.z / 2);
         }
         desc.setMass(mass);
-        if (small) desc.setFriction(0.45).setRestitution(0.18).setCollisionGroups(G_SMALL);
+        if (small) desc.setFriction(0.45).setRestitution(0.18).setCollisionGroups(group === 'hats' ? G_HATS : G_SMALL);
         else desc.setFriction(0.7).setRestitution(0.05).setCollisionGroups(G_CHAIR);
 
         const bd = RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setCanSleep(true).setCcdEnabled(true);   // (continuous: thin glasses can't slip through a wall)
@@ -400,7 +402,7 @@ export async function createPhysics({
         return item;
     }
     for (const { node, mass = 9 } of chairNodes) addItem(node, { mass, small: false });
-    for (const { node, mass = 0.4 } of propNodes) addItem(node, { mass, small: true });
+    for (const { node, mass = 0.4, group } of propNodes) addItem(node, { mass, small: true, group });
     measureBlockLift(blockNodes);
     for (const { node, mass = 30, jenga, floorY } of blockNodes) addItem(node, { mass, block: true, jenga, floorY });
 
@@ -728,7 +730,7 @@ export async function createPhysics({
     }
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, setFallCap: v => { fallCap = v; }, step, addBox: (a, b, c, d, e, f) => fixedBox(a, b, c, d, e, f), resetChairs,
-        pickChair, grab, release, shove, jump, findRail, railSteer, barrierBetween, placePlayer, setVy, railSnap, slideMove, groundAt: (x, z, fromY) => groundY(x, fromY, z), setRailMode: v => { railMode = !!v; }, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
+        pickChair, grab, release, shove, jump, findRail, railSteer, barrierBetween, placePlayer, setVy, setPlayerSolid, railSnap, slideMove, groundAt: (x, z, fromY) => groundY(x, fromY, z), setRailMode: v => { railMode = !!v; }, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
         get grounded() { return grounded; },
     };
