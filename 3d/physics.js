@@ -23,6 +23,8 @@ export async function createPhysics({
     THREE, chairNodes = [], propNodes = [], blockNodes = [], floorPads = [], solidBoxes = [], statics = [], scenery = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
     floorTop = 0, ceilingY, playerStart,
     vertical = false,            // true: the visitor has gravity and can climb stairs (the museum); false: flat floor (the bedroom)
+    bouncy = null,               // (x, z, feetY) => true where landing should spring you back up (the bed)
+    respawn = null, onRespawn = null,      // where a visitor who fell out of the world comes back (in the air), and what to tidy up when they do
     respawnBelow = -Infinity,    // fell below this height (feet): put the visitor back at the start
 }) {
     await RAPIER.init();
@@ -60,7 +62,7 @@ export async function createPhysics({
     /* ---------- furniture: collision follows the real mesh, so things can rest on a mattress or in a seat ---------- */
     const MAX_TRIMESH_TRIS = 30000;     // anything denser (the mannequin head) just gets a box
     const _v = new THREE.Vector3();
-    let staticTris = 0;
+    let staticTris = 0, barrierHandle = null;
     const tagByHandle = new Map();
     function addStaticNode(node, force = false, groups, tag) {      // force: no triangle limit, and hidden meshes count (the invisible barrier)
         node.updateWorldMatrix(true, true);
@@ -101,6 +103,7 @@ export async function createPhysics({
             if (groups !== undefined) desc.setCollisionGroups(groups);
             const col = world.createCollider(desc);
             if (tag) tagByHandle.set(col.handle, tag);
+            if (tag === 'barrier') barrierHandle = col.handle;
         }
     }
     // The model's floor in some rooms only holds up things that walk on it (its surface is single-sided to loose objects), so
@@ -112,14 +115,14 @@ export async function createPhysics({
     for (const s of scenery) if (s.node) addStaticNode(s.node, true, G_SCENERY, s.tag);
     let escapeBox = null;      // a block outside this (or far below) has got out of the structure
     if (boundary) {
-        addStaticNode(boundary, true, G_BARRIER); console.log('physics: invisible barrier added');
+        addStaticNode(boundary, true, G_BARRIER, 'barrier'); console.log('physics: invisible barrier added');
         boundary.updateWorldMatrix(true, true);
         escapeBox = new THREE.Box3().setFromObject(boundary).expandByScalar(0.4);
     }
     console.log(`physics: ${statics.length} furniture meshes, ${staticTris} triangles, ${Math.round(performance.now() - tStatic)} ms`);
 
     /* ---------- player ---------- */
-    const RADIUS = 0.25, HALF = 0.6;               // capsule: 1.7 m tall
+    const RADIUS = 0.25, HALF = room && vertical ? 0.5 : 0.6;               // capsule: 1.7 m tall (1.5 m in the bedroom, so a hop on the bed still clears the 2.39 m ceiling)
     const playerBody = world.createRigidBody(
         RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(playerStart.x, (playerStart.y ?? floorTop) + HALF + RADIUS + 0.02, playerStart.z),
     );
@@ -136,12 +139,14 @@ export async function createPhysics({
 
     const FOOT = HALF + RADIUS;                    // capsule centre -> sole of the foot
     const player = { x: playerStart.x, z: playerStart.z, y: (playerStart.y ?? floorTop) + FOOT + 0.02 };   // y = capsule centre
+    let railMode = false;       // sliding on a rail: the invisible barrier lets you through
+    const G_PLAYER_RAIL = 0x0001FFDB;
     let vy = 0, grounded = false, sinceGround = 1, jumpGrace = 0;
     // Returns where the visitor's feet are: { x, y, z } (y only changes in the museum).
     function movePlayer(dx, dz, dt = 1 / 60) {
-        let dy = 0;
-        if (vertical && dt > 0) { vy = Math.max(vy - 9.81 * dt, -30); dy = vy * dt; }
-        cc.computeColliderMovement(playerCollider, { x: dx, y: dy, z: dz }, undefined, G_PLAYER);
+        let dy = 0, vyBefore = 0;
+        if (vertical && dt > 0) { vy = Math.max(vy - 9.81 * dt, -30); dy = vy * dt; vyBefore = vy; }
+        cc.computeColliderMovement(playerCollider, { x: dx, y: dy, z: dz }, undefined, railMode ? G_PLAYER_RAIL : G_PLAYER);
         // Shove any chair or block we are leaning on: it moves along with the walker.
         if (dt > 0 && (dx || dz)) for (let i = 0, n = cc.numComputedCollisions(); i < n; i++) {
             const body = cc.computedCollision(i)?.collider?.parent();
@@ -159,14 +164,40 @@ export async function createPhysics({
         if (vertical) {
             player.y += m.y;
             grounded = cc.computedGrounded();
+            if (!grounded && vy <= 0.5 && jumpGrace <= 0) {                    // resting on the edge of a stair tread often reads as 'in the air': look straight down under the feet as well
+                const fy = player.y - FOOT; let best = -Infinity;
+                for (const [ox, oz] of [[0, 0], [0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.2]]) { const g = groundY(player.x + ox, fy + 0.5, player.z + oz); if (g > best) best = g; }
+                if (best !== -Infinity && fy - best < 0.12 && fy - best > -0.3) grounded = true;
+            }
             if (grounded) sinceGround = 0; else sinceGround += dt;
-            if (jumpGrace > 0) { jumpGrace -= dt; if (vy > 0 && m.y < dy - 0.03) vy = 0; }                        // (just jumped: stepping up a stair must not cancel it; only a bumped head does)
+            if (jumpGrace > 0) jumpGrace -= dt;
+            if (vy > 0) { if (m.y < dy - 0.03 && jumpGrace <= 0) vy = 0; }                                          // rising: only a bumped head ends it (stepping up a stair must never cancel a jump)
             else if (grounded || m.y > dy + 1e-4) vy = 0;
-            if (player.y - FOOT < respawnBelow) { teleportPlayer(playerStart.x, playerStart.z, playerStart.y ?? floorTop); }
+            if (grounded && vyBefore < -1.5 && jumpGrace <= 0 && bouncy?.(player.x, player.z, player.y - FOOT)) { vy = Math.min(-vyBefore * 0.75, 6.5); grounded = false; sinceGround = 1; jumpGrace = 0.14; }     // springy landing: the bed throws you back up
+            if (player.y - FOOT < respawnBelow) { const r = respawn ?? playerStart; teleportPlayer(r.x, r.z, r.y ?? floorTop); onRespawn?.(); }
         }
         playerBody.setNextKinematicTranslation({ x: player.x, y: vertical ? player.y : playerBody.translation().y, z: player.z });
         return { x: player.x, y: player.y - FOOT, z: player.z };
     }
+    function railSnap() {                                  // sliding: stay glued to the rail's top, however steeply it drops (the stair rails fall at about 35 degrees)
+        const fy = player.y - FOOT, g = groundY(player.x, fy + 1.0, player.z);
+        if (g === -Infinity || g > fy + 1.0 || g < fy - 1.8) return null;
+        player.y = g + FOOT + 0.02; vy = 0; grounded = true; sinceGround = 0;
+        playerBody.setNextKinematicTranslation({ x: player.x, y: player.y, z: player.z });
+        return g;
+    }
+    function slideMove(dx, dz) {                           // sliding on a rail: glide straight along it, ignoring posts and the invisible wall; the rail's own top carries you up and down
+        player.x += dx; player.z += dz;
+        const g = railSnap();
+        playerBody.setNextKinematicTranslation({ x: player.x, y: player.y, z: player.z });
+        return { x: player.x, y: g !== null ? g : player.y - FOOT, z: player.z, onRail: g !== null };
+    }
+    function placePlayer(x, z, feetY) {                    // put the visitor exactly here (riding a handrail)
+        player.x = x; player.z = z; player.y = feetY + FOOT; vy = 0; grounded = true; sinceGround = 0;
+        playerBody.setNextKinematicTranslation({ x, y: player.y, z });
+        return { x, y: feetY, z };
+    }
+    function setVy(v) { vy = v; grounded = false; sinceGround = 1; jumpGrace = 0.14; }
     function jump(speed = 5) { if (vertical && jumpGrace <= 0 && (grounded || sinceGround < 0.25)) { vy = speed; grounded = false; sinceGround = 1; jumpGrace = 0.14; return true; } return false; }       // (a quarter second after leaving the ground still counts, and stairs are fine)       // (museum only: the bedroom's floor is flat, 3d.js hops the camera there)
     function teleportPlayer(x, z, feetY) {
         player.x = x; player.z = z;
@@ -623,7 +654,7 @@ export async function createPhysics({
             const a = k / 16 * Math.PI * 2, hx = Math.cos(a), hz = Math.sin(a);
             const g0 = railProbe(x, z, feetY, hx, hz, 0.45); if (g0 === null) continue;
             const g1 = railProbe(x + hx * 0.7, z + hz * 0.7, feetY, hx, hz, 1.4); if (g1 === null) continue;       // it has to carry on a little way ahead
-            const score = (g0 - g1) * 2 + (hx * lookX + hz * lookZ) * 0.4;
+            const score = (g0 - g1) * 0.3 + (hx * lookX + hz * lookZ) * 2;       // the way you are facing decides; downhill only breaks ties
             if (score > bestScore) { bestScore = score; best = { hx, hz }; }
         }
         return best;
@@ -631,21 +662,38 @@ export async function createPhysics({
     function narrowTop(x, z, g) {                                    // is this a narrow top (several of the spots round it fall away)? Corners and bends count too, unlike the straight-rail test
         let low = 0;
         for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; if (groundY(x + Math.cos(a) * 0.5, g + 0.6, z + Math.sin(a) * 0.5) < g - 0.4) low++; }
-        return low >= 3;
+        return low >= 5;
     }
-    const STEER_FAN = [0, 0.2, -0.2, 0.4, -0.4, 0.65, -0.65, 0.9, -0.9, 1.2, -1.2, 1.55, -1.55];
-    function railSteer(x, z, feetY, hx, hz, reach) {                // while sliding: follow the rail round bends; null when it really ends
+    const STEER_FAN = [0, 0.2, -0.2, 0.4, -0.4, 0.65, -0.65, 0.9, -0.9, 1.2, -1.2, 1.55, -1.55, 1.9, -1.9, 2.2, -2.2];
+    function railSteer(x, z, feetY, hx, hz, reach, wideOK = false, backX = 0, backZ = 0) {
+        const r = railSteer0(x, z, feetY, hx, hz, reach, wideOK, backX, backZ); if (!r) return r;
+        const gc = groundY(x, feetY + 0.8, z), lx = -r.hz, lz = r.hx;                 // drifted off to one side of a thin rail? lean back onto it
+        const gl = groundY(x + lx * 0.3, feetY + 0.8, z + lz * 0.3), gr = groundY(x - lx * 0.3, feetY + 0.8, z - lz * 0.3);
+        let da = 0; if (gl > gc + 0.15 && gl >= gr) da = 0.4; else if (gr > gc + 0.15) da = -0.4;
+        const c = Math.cos(da), s = Math.sin(da);
+        return { hx: r.hx, hz: r.hz, narrow: r.narrow, mx: r.hx * c - r.hz * s, mz: r.hx * s + r.hz * c };      // (hx, hz) is the way the rail runs; (mx, mz) is how to move this frame, leaning back onto it
+    }
+    function railSteer0(x, z, feetY, hx, hz, reach, wideOK, backX, backZ) {   // while sliding: follow the rail round bends; null when it really ends. wideOK: the rail was narrow a moment ago, so a cross-beam or post (which makes the top look wide) is not an end
+        const ok = (px, pz) => { const g = groundY(px, feetY + 1.0, pz); return g !== -Infinity && Math.abs(g - feetY) <= 1.4 ? g : null; };
         for (const da of STEER_FAN) {
             const c = Math.cos(da), s = Math.sin(da), nx = hx * c - hz * s, nz = hx * s + hz * c;
-            const g = groundY(x + nx * reach, feetY + 1.0, z + nz * reach);
-            if (g === -Infinity || Math.abs(g - feetY) > 1.4) continue;
-            const gm = groundY(x + nx * reach * 0.5, feetY + 1.0, z + nz * reach * 0.5); if (gm === -Infinity || Math.abs(gm - feetY) > 1.4) continue;
-            if (narrowTop(x + nx * reach, z + nz * reach, g)) return { hx: nx, hz: nz };
+            if (nx * backX + nz * backZ > 0.5) continue;                 // never turn back the way we came
+            const g = ok(x + nx * reach, z + nz * reach); if (g === null) continue;
+            if (ok(x + nx * reach * 0.5, z + nz * reach * 0.5) === null) continue;
+            if (narrowTop(x + nx * reach, z + nz * reach, g)) return { hx: nx, hz: nz, narrow: true };
         }
         for (const da of [0, 0.25, -0.25]) {                         // a small gap in the rail: carry on straight over it
             const c = Math.cos(da), s = Math.sin(da), nx = hx * c - hz * s, nz = hx * s + hz * c;
             const g = groundY(x + nx * reach * 2.6, feetY + 1.2, z + nz * reach * 2.6);
-            if (g !== -Infinity && Math.abs(g - feetY) < 1.6 && narrowTop(x + nx * reach * 2.6, z + nz * reach * 2.6, g)) return { hx: nx, hz: nz };
+            if (g !== -Infinity && Math.abs(g - feetY) < 1.6 && narrowTop(x + nx * reach * 2.6, z + nz * reach * 2.6, g)) return { hx: nx, hz: nz, narrow: true };
+        }
+        if (wideOK) {                                                // a beam or post under the rail: keep going where there is still a top at about this height, turning as little as possible
+            for (const da of STEER_FAN) {
+                const c = Math.cos(da), s = Math.sin(da), nx = hx * c - hz * s, nz = hx * s + hz * c;
+                if (nx * backX + nz * backZ > 0.5) continue;
+                if (ok(x + nx * reach, z + nz * reach) === null || ok(x + nx * reach * 0.5, z + nz * reach * 0.5) === null || ok(x + nx * reach * 2, z + nz * reach * 2) === null) continue;
+                return { hx: nx, hz: nz, narrow: false };
+            }
         }
         return null;
     }
@@ -662,6 +710,11 @@ export async function createPhysics({
     function addProp(node, mass = 0.4) { return addItem(node, { mass, small: true }); }
     /* Where could something be set down on a ledge or rail? Drops rays over a grid and keeps the spots where the top is thin (the ground falls away at least
        half a metre on both sides along one direction), such as the tops of low walls and rails. */
+    function barrierBetween(x0, y0, z0, x1, y1, z1) {              // does the straight way from one point to another cross the invisible barrier?
+        const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, L = Math.hypot(dx, dy, dz); if (L < 1e-6 || barrierHandle === null) return false;
+        const h = world.castRay(new RAPIER.Ray({ x: x0, y: y0, z: z0 }, { x: dx / L, y: dy / L, z: dz / L }), L, false, undefined, undefined, undefined, undefined, c => c.handle === barrierHandle);
+        return !!h;
+    }
     function findLedges(minX, maxX, minZ, maxZ, topY, step = 0.4) {
         const rayDown = (x, z) => { const h = world.castRay(new RAPIER.Ray({ x, y: topY, z }, { x: 0, y: -1, z: 0 }), 60, true, undefined, G_FOCUS, playerCollider); return h ? topY - (h.timeOfImpact ?? h.toi ?? 0) : -Infinity; };
         const out = [];
@@ -674,7 +727,7 @@ export async function createPhysics({
     }
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, jump, findRail, railSteer, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
+        pickChair, grab, release, shove, jump, findRail, railSteer, barrierBetween, placePlayer, setVy, railSnap, slideMove, groundAt: (x, z, fromY) => groundY(x, fromY, z), setRailMode: v => { railMode = !!v; }, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
         get grounded() { return grounded; },
     };

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { RAIL_PATHS } from './rails.js';
 
 /* The room is drawn with ordinary real-time rendering. The path tracer is only loaded and run
    when you press "Take photo", so walking around costs nothing extra and the page starts fast. */
@@ -24,11 +25,13 @@ const MUSEUM = {
     jenga: { x: -34.9, z: -9.45, floorY: -4.6, layers: 18, L: 0.66, W: 0.22, H: 0.13, mass: 8 },     // the Jenga tower in the lower gallery's east room (floorY = that room's floor)
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
     door: { x: -56, z: 7.08, y: 5.69, range: 2.6 },   // the "My bedroom" door: walk up to it (within this many metres) and look at it to go back
-    fallLimit: 12,             // fall this far below the start and you are put back at the door
+    fallLimit: 32,             // fall this far below the start and you are put back (it used to be 12, which caught people standing on the lower floors)
+    respawn: { x: -56, y: 17, z: -3.4, yaw: 0 },     // where you reappear: in the air just south of the west gable tower, facing its roof; run forward and you drop onto the lower edge of the roof (stand still and you land on the platform)
 };
 const ROOM_DOOR = { x: 2.72, z: 2.0, range: 1.5 };   // the bedroom door (centre of its frame in the +z wall)
 const EYE_ABOVE_FEET = 1.41;     // eye height over the floor in the museum (the bedroom uses EYE_HEIGHT)
 const MODEL_URL = IS_MUSEUM ? MUSEUM.model : './models/room.glb';
+const BED = { minX: 3.6, maxX: 4.65, minZ: -1.95, maxZ: 0.1 };   // the mattress's footprint (bedroom): landing on it bounces
 const EYE_HEIGHT = 1.6;          // metres above the model's lowest point (see floorY)
 const CHAIRS = [                 // nodes in the .glb that become rigid bodies (mass in kg)
     { name: 'Chair',   mass: 10 },   // wicker armchair by the door
@@ -828,6 +831,7 @@ async function onLoaded(gltf) {
             THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, floorPads: museum.floorPads, solidBoxes: museum.solidBoxes, statics: museum.statics, boundary: museum.boundary,
             scenery: [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
             room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - MUSEUM.fallLimit,
+            respawn: MUSEUM.respawn, onRespawn: () => { player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); },
             playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
         };
     } else {
@@ -839,6 +843,8 @@ async function onLoaded(gltf) {
         physicsArgs = {
             THREE, chairNodes, propNodes, statics: staticNodes, obstacles: solidBoxes, playerBoxes: obstacles.filter(o => !solidBoxes.includes(o) && !NO_PLAYER_BOX.has(o.name)), room: roomBox, floorTop: 0, ceilingY: CEILING_Y,
             playerStart: { x: player.pos.x, z: player.pos.z },
+            vertical: true,                                         // gravity + real jumps in the bedroom too, so you can leap onto the bed
+            bouncy: (x, z, fy) => fy > 0.5 && x > BED.minX && x < BED.maxX && z > BED.minZ && z < BED.maxZ,      // the mattress is springy
         };
     }
     try {
@@ -926,7 +932,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1225,19 +1231,76 @@ function look(dx, dy) {
 /* ------------------------------------------------------------------ sliding down a rail (press Shift while standing on one) */
 const SLIDE_SPEED = 7;
 let slide = null;
-const drift = { x: 0, z: 0, t: 0 };                      // the push you carry through the air after the hop off a rail
+const drift = { x: 0, z: 0, t: 0 };
+let hop = null;                                          // the little flight off the end of a handrail
+let slidePlace = null;                                   // where the handrail puts you this frame                      // the push you carry through the air after the hop off a rail
+function hopDir(hx, hz, outside, x = player.pos.x, z = player.pos.z, fy = player.pos.y - EYE_ABOVE_FEET) {      // which way to hop at the end of a rail: onto solid, wide floor at about this height (never an edge, a drop or the void); back along the rail if there is none
+    let best = null, bs = -9;
+    for (let k = 0; k < 16; k++) {
+        const a = k / 16 * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a), lx = x + dx * 3.0, lz = z + dz * 3.0;
+        const g = phys.groundAt(lx, lz, fy + 3); if (g === -Infinity || g < fy - 1.2 || g > fy + 0.7) continue;       // somewhere to land
+        let missing = 0;                                                       // ...with floor all round it, so it is not the very edge of something
+        for (let q = 0; q < 6; q++) { const qa = q / 6 * Math.PI * 2, gq = phys.groundAt(lx + Math.cos(qa) * 1.0, lz + Math.sin(qa) * 1.0, fy + 3); if (gq === -Infinity || gq < fy - 1.6 || gq > fy + 1.0) missing++; }
+        if (missing > 1) continue;
+        const crosses = phys.barrierBetween(x, fy + 0.8, z, lx, fy + 0.8, lz);
+        if (crosses !== !!outside) continue;                                   // stay on the inside of the barrier
+        const sc = dx * hx + dz * hz + (outside ? 0.3 : 0) - missing * 0.4;
+        if (sc > bs) { bs = sc; best = { x: dx, z: dz }; }
+    }
+    return best || { x: -hx * 0.5, z: -hz * 0.5 };                           // nowhere safe: a small hop back the way you came
+}
+/* The handrail centre-lines (rails.js, taken from the railing model): Shift near one puts you on it, heading the way you are facing. */
+const RAILS = RAIL_PATHS.map(pts => { const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2])); return { pts, cum, len: cum[cum.length - 1] }; });
+const RAIL_REACH = 3.4;                                  // how far from a rail (metres, sideways) Shift still puts you on it
+const RAIL_TUBE = 0.04;                                  // the rail's radius: you stand on top of it
+function railAt(r, s) {                                  // point and direction along a rail at distance s from its start
+    s = Math.max(0, Math.min(r.len, s));
+    let lo = 0, hi = r.cum.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (r.cum[m] <= s) lo = m; else hi = m; }
+    const a = r.pts[lo], b = r.pts[hi], f = (s - r.cum[lo]) / Math.max(1e-6, r.cum[hi] - r.cum[lo]);
+    const L = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+    return { x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f, z: a[2] + (b[2] - a[2]) * f, tx: (b[0] - a[0]) / L, tz: (b[2] - a[2]) / L };
+}
+function startPathSlide() {
+    const px = player.pos.x, pz = player.pos.z, fy = player.pos.y - EYE_ABOVE_FEET;
+    camera.getWorldDirection(aim);
+    let best = null;
+    for (const r of RAILS) for (let i = 0; i < r.pts.length - 1; i++) {
+        const a = r.pts[i], b = r.pts[i + 1], abx = b[0] - a[0], abz = b[2] - a[2], L2 = abx * abx + abz * abz || 1e-6;
+        const u = Math.max(0, Math.min(1, ((px - a[0]) * abx + (pz - a[2]) * abz) / L2)), ry = a[1] + (b[1] - a[1]) * u + RAIL_TUBE;
+        const dh = Math.hypot(px - (a[0] + abx * u), pz - (a[2] + abz * u)), dy = ry - fy;
+        if (dh > RAIL_REACH || dy > 2.6 || dy < -1.4) continue;
+        const cost = dh + Math.abs(dy) * 0.5;
+        if (!best || cost < best.cost) best = { cost, r, s: r.cum[i] + u * (r.cum[i + 1] - r.cum[i]) };
+    }
+    if (!best) return false;
+    const p0 = railAt(best.r, best.s - 0.8), p1 = railAt(best.r, best.s + 0.8);
+    let tx = p1.x - p0.x, tz = p1.z - p0.z; const L = Math.hypot(tx, tz) || 1; tx /= L; tz /= L;
+    const look = Math.hypot(aim.x, aim.z) > 0.2 ? (aim.x * tx + aim.z * tz) / Math.hypot(aim.x, aim.z) : 0;      // the way you face decides; downhill only breaks a tie
+    const dir = Math.abs(look) > 0.12 ? Math.sign(look) : (p1.y <= p0.y ? 1 : -1);
+    slide = { path: best.r, s: best.s, dir, speed: 1.5, outside: false, hx: tx * dir, hz: tz * dir, attach: 1, px: undefined };
+    return true;
+}
 function tryStartSlide() {
     if (!phys?.vertical || slide) return false;
+    if (startPathSlide()) return true;
     camera.getWorldDirection(aim);
     const h = phys.findRail(player.pos.x, player.pos.z, player.pos.y - EYE_ABOVE_FEET, aim.x, aim.z);
     if (!h) return false;
-    slide = { hx: h.hx, hz: h.hz, speed: 1.5 };
+    slide = { hx: h.hx, hz: h.hz, speed: 1.5, wide: 0, outside: false, stuck: 0 };
     return true;
 }
 
 /* ------------------------------------------------------------------ jumping (press 9 to turn it on, then Space) */
 let jumpOn = false, jumpY = 0, jumpV = 0, jumpBase = 0;
+function canLetGo() {                                      // letting go of a rail is fine, unless you are looking towards the invisible wall (or already out through it)
+    if (!slide) return true;
+    if (slide.outside) return false;
+    camera.getWorldDirection(aim);
+    const px = player.pos.x, pz = player.pos.z, fy = player.pos.y - EYE_ABOVE_FEET, L = Math.hypot(aim.x, aim.z) || 1;
+    return !phys.barrierBetween(px, fy + 0.8, pz, px + aim.x / L * 12, fy + 0.8, pz + aim.z / L * 12);
+}
 function doJump() {
+    if (slide && !canLetGo()) return;
     slide = null;
     if (phys?.vertical) { phys.jump(5.2); return; }                    // museum: a real jump through the physics
     if (jumpY > 0 || jumpV !== 0) return;                              // bedroom: the floor is flat, so the eyes just hop
@@ -1863,16 +1926,50 @@ function step(dt) {
     if (entered || isTouch) {
         let dx = 0, dz = 0;
         if (slide) {                                    // sliding down a rail: it carries you until the rail ends (any move key, or Space, lets go)
-            if (f || s || !phys?.vertical || modalOpen) slide = null;
+            if (!phys?.vertical || modalOpen) slide = null;
+            else if ((f || s) && canLetGo()) slide = null;              // (facing the barrier you can't step off mid-ride: that is how people end up off the map)
+            else if (slide.path) {                       // riding a handrail from the model: follow its centre-line to the end
+                slide.speed = Math.min(SLIDE_SPEED, slide.speed + 10 * dt);
+                const px = player.pos.x, pz = player.pos.z;
+                if (slide.attach > 0.02) slide.attach *= Math.exp(-14 * dt); else slide.attach = 0;     // (first a quick glide onto the rail)
+                {
+                    slide.s += slide.dir * slide.speed * dt * (slide.attach > 0 ? 0.3 : 1);
+                    const end = slide.s <= 0 || slide.s >= slide.path.len, r = railAt(slide.path, slide.s);
+                    const k = slide.attach > 0 ? 1 - Math.exp(-18 * dt) : 1;
+                    const nx = px + (r.x - px) * k, nz = pz + (r.z - pz) * k, ny = (player.pos.y - EYE_ABOVE_FEET) + (r.y + RAIL_TUBE - (player.pos.y - EYE_ABOVE_FEET)) * k;
+                    if (slide.px !== undefined && phys.barrierBetween(slide.px, ny + 0.8, slide.pz, nx, ny + 0.8, nz)) slide.outside = !slide.outside;
+                    slide.px = nx; slide.pz = nz; slide.hx = r.tx * slide.dir; slide.hz = r.tz * slide.dir;
+                    slidePlace = { x: nx, y: ny, z: nz };
+                    if (end) {                                 // the end of the rail: a little hop off it (flown by hand for a moment, so nothing near the rail can catch you)
+                        const d = (slide.path === RAILS[0] && slide.s <= 0) ? { x: 0.2, z: 0.98 } : hopDir(slide.hx, slide.hz, slide.outside, nx, nz, ny), sp = slide.speed * 0.5;      // (the west end of the long rail sits by the bridge: always hop back onto the platform, south)
+                        hop = { t: 0, x: nx, y: ny, z: nz, vx: d.x * sp, vz: d.z * sp, vy: 4.6 };
+                        slide = null; slidePlace = null;
+                    }
+                }
+            }
             else {
                 slide.speed = Math.min(SLIDE_SPEED, slide.speed + 10 * dt);
-                const h = phys.railSteer(player.pos.x, player.pos.z, player.pos.y - EYE_ABOVE_FEET, slide.hx, slide.hz, Math.max(0.7, slide.speed * dt * 3));
-                if (!h) {                                 // the end of the rail: a little hop off it, carrying on the way you were going
-                    if (phys.jump(4.6)) { drift.x = slide.hx * slide.speed * 0.8; drift.z = slide.hz * slide.speed * 0.8; drift.t = 0; }
+                const px = player.pos.x, pz = player.pos.z, fy = player.pos.y - EYE_ABOVE_FEET;
+                if (slide.px !== undefined) {                       // what really happened last frame
+                    if (phys.barrierBetween(slide.px, fy + 0.8, slide.pz, px, fy + 0.8, pz)) slide.outside = !slide.outside;      // passed through the barrier (it lets you through while you are on a rail)
+                    slide.stuck = Math.hypot(px - slide.px, pz - slide.pz) < slide.want * 0.15 ? slide.stuck + 1 : 0;                // pushing against something solid
+                }
+                slide.px = px; slide.pz = pz; slide.want = slide.speed * dt;
+                slide.t = (slide.t ?? 0) + dt;
+                const tr = slide.trail ?? (slide.trail = []);
+                if (!tr.length || Math.hypot(px - tr[tr.length - 1][0], pz - tr[tr.length - 1][1]) > 0.4) { tr.push([px, pz]); if (tr.length > 8) tr.shift(); }      // where we have just been (so a bend never turns us round)
+                let bx = 0, bz = 0; if (tr.length >= 4) { bx = tr[0][0] - px; bz = tr[0][1] - pz; const L = Math.hypot(bx, bz) || 1; bx /= L; bz /= L; }
+                const h = slide.t > 20 ? null : phys.railSteer(px, pz, fy, slide.hx, slide.hz, Math.max(0.7, slide.speed * dt * 3), slide.wide < 0.9, bx, bz);
+                if (!h) { // the end of the rail: a little hop off it (back onto the platform if the rail ran out through the barrier)
+                    const d = hopDir(slide.hx, slide.hz, slide.outside);
+                    if (phys.jump(4.6)) { drift.x = d.x * slide.speed * 0.8; drift.z = d.z * slide.speed * 0.8; drift.t = 0; }
                     slide = null;
-                } else { slide.hx = h.hx; slide.hz = h.hz; dx = h.hx * slide.speed * dt; dz = h.hz * slide.speed * dt; }
+                } else {
+                    slide.wide = h.narrow ? 0 : slide.wide + slide.speed * dt; slide.hx = h.hx; slide.hz = h.hz; dx = (h.mx ?? h.hx) * slide.speed * dt; dz = (h.mz ?? h.hz) * slide.speed * dt;
+                }
             }
         }
+        phys?.setRailMode?.(!!slide || !!(drift.x || drift.z));      // on a rail (or in the hop off it) the invisible barrier lets you through
         if (!slide && (f || s)) {
             tmp.set(s, f); if (tmp.length() > 1) tmp.normalize();
             const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED) * kneel);
@@ -1893,9 +1990,17 @@ function step(dt) {
         }
         if (phys) {
             if (dx || dz || phys.vertical) {            // in the museum gravity runs every frame, even when standing still
-                const p = phys.movePlayer(dx, dz, dt);
+                let p;
+                if (hop) {                                      // the hop off the end of a handrail
+                    hop.t += dt; hop.vy -= 9.81 * dt; hop.x += hop.vx * dt; hop.z += hop.vz * dt; hop.y += hop.vy * dt;
+                    p = phys.placePlayer(hop.x, hop.z, hop.y); p.onRail = true;
+                    if (hop.t >= 0.35) { phys.setVy(hop.vy); drift.x = hop.vx; drift.z = hop.vz; drift.t = 0; hop = null; }
+                } else if (slide?.path && slidePlace) { p = phys.placePlayer(slidePlace.x, slidePlace.z, slidePlace.y); p.onRail = true; }
+                else p = slide ? phys.slideMove(dx, dz) : phys.movePlayer(dx, dz, dt);
                 player.pos.x = p.x; player.pos.z = p.z;
-                if (phys.vertical) player.pos.y = p.y + EYE_ABOVE_FEET;
+                let fyNow = p.y;
+                if (p.onRail) fyNow = p.y + 0.02;
+                if (phys.vertical) player.pos.y = fyNow + (IS_MUSEUM ? EYE_ABOVE_FEET : EYE_HEIGHT + floorY);
             }
         } else if (dx || dz) {
             player.pos.x += dx; player.pos.z += dz;

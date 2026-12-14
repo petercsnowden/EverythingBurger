@@ -384,7 +384,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
 
     /* ------------------------------------------------------------ each frame */
     const angleLerp = (a, b, k) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * k; };
-    const euler = new THREE.Euler();
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ');   // yaw first, then pitch about the head's own side axis (the default order twisted the head when looking up/down)
 
     /* someone took a photo: a quick white pop of light at their head */
     const flashes = [];
