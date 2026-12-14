@@ -28,6 +28,8 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
         vertexShader: 'uniform mat4 textureMatrix; varying vec4 vUv; void main() { vUv = textureMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: 'uniform sampler2D tDiffuse; uniform vec3 tint; varying vec4 vUv; void main() { vec4 c = texture2DProj(tDiffuse, vUv); gl_FragColor = vec4(c.rgb * tint, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
     }));
+    const liveGlass = glass.material;                              // (for photos the ray tracer can only read ordinary materials, so the glass becomes real polished metal and it does the reflecting itself)
+    const photoGlass = new THREE.MeshStandardMaterial({ color: 0xf4f8fa, metalness: 1, roughness: 0.02 });
     glass.position.set(0, cy, 0.002);
     glass.name = 'mirror_glass';
     group.add(glass);
@@ -49,8 +51,11 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
         if (tie) { meTie = new THREE.Group(); meTie.add(tie); me.add(meTie); meTie.userData.face = tie; }
     }
     const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    let photoSelf = false;                                                  // (in a photo your head is drawn too, a little behind the lens so it never gets in the way)
+    const _fw = new THREE.Vector3();
     function placeMe() {
         me.position.copy(camera.position);
+        if (photoSelf) { camera.getWorldDirection(_fw); me.position.addScaledVector(_fw, -0.3); }
         euler.set(player.pitch, player.yaw, 0); meHead.quaternion.setFromEuler(euler);
         if (meTie) { meTie.position.copy(TIE_ANCHOR).applyQuaternion(meHead.quaternion); meTie.userData.face.rotation.y = player.yaw; }
     }
@@ -93,7 +98,7 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
         rdr.setRenderTarget(rt); rdr.state.buffers.depth.setMask(true);
         if (rdr.autoClear === false) rdr.clear();
         rdr.render(scn, vcam);
-        me.visible = false;
+        me.visible = photoSelf;
         rdr.xr.enabled = prevXr; rdr.shadowMap.autoUpdate = prevShadow; rdr.setRenderTarget(prevRT);
         const vp = cam.viewport; if (vp !== undefined) rdr.state.viewport(vp);
         glass.visible = true;
@@ -228,6 +233,12 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
             const n = !boxOpen && count() > 0 && lookingAtMirror();
             if (n !== near) { near = n; prompt.classList.toggle('on', near); }
             if (boxOpen && prompt.classList.contains('on')) prompt.classList.remove('on');
+        },
+        setPhotoMode(on) {
+            glass.material = on ? photoGlass : liveGlass;
+            photoSelf = on;
+            if (on) { rebuildMe(); placeMe(); me.updateMatrixWorld(true); }
+            me.visible = on;
         },
         get open() { return boxOpen; }, get near() { return near; }, openBox, closeBox,
     };

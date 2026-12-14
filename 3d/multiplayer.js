@@ -456,7 +456,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
             case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); } break; }
             case 'tie': { const a = avatars.get(m.id); if (a) { a.tie = Number.isInteger(m.i) ? m.i : -1; applyTie(a); } break; }
-            case 'pose': { const a = avatars.get(m.id); if (a) setPose(a, m.p, m.y, m.pt); break; }
+            case 'pose': { const a = avatars.get(m.id); if (a) { setPose(a, m.p, m.y, m.pt); a.guard = !!m.g; } break; }
             case 'own': {                                          // someone else is driving this object
                 if (m.id === myId) break;
                 follow(m.i, m.tf);
@@ -611,6 +611,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         clearTimeout(img._t); img._t = setTimeout(() => { img.style.opacity = '0'; }, 1800);
     }
 
+    let guard = false;                                        // holding the umbrella out in front of me (the arena)
     function update(dt) {
         updateFlashes(dt); updateReactions(dt);
         // other players glide to where they last said they were
@@ -643,10 +644,10 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         poseTimer += dt; heartbeat += dt;
         if (poseTimer >= 1 / MULTIPLAYER.sendHz) {
             poseTimer = 0;
-            const msg = [round(camera.position.x), round(camera.position.y), round(camera.position.z), round(player.yaw, 100), round(player.pitch, 100)].join(',');
+            const msg = [round(camera.position.x), round(camera.position.y), round(camera.position.z), round(player.yaw, 100), round(player.pitch, 100), guard ? 1 : 0].join(',');
             if (msg !== lastPose || heartbeat > 1) {
                 lastPose = msg; heartbeat = 0;
-                send({ t: 'pose', p: [round(camera.position.x), round(camera.position.y), round(camera.position.z)], y: round(player.yaw, 100), pt: round(player.pitch, 100) });
+                send({ t: 'pose', p: [round(camera.position.x), round(camera.position.y), round(camera.position.z)], y: round(player.yaw, 100), pt: round(player.pitch, 100), ...(guard ? { g: 1 } : {}) });
             }
         }
 
@@ -700,10 +701,22 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
     nameInput?.addEventListener('change', () => { saveName(); if (connected) send({ t: 'name', name: myName() }); });
 
-    function setTagsVisible(on) { for (const a of avatars.values()) a.tag.visible = on; }
+    function setTagsVisible(on) { for (const a of avatars.values()) { a.tag.visible = on; if (a.react) a.react.sprite.visible = on; } }
+    /* what hangs over other people's heads right now (name tags and reaction faces), as pictures with a place in the world: a photo can paint them on afterwards */
+    function labelSnapshot() {
+        const out = [], v = new THREE.Vector3();
+        const grab = sprite => {
+            const img = sprite?.material?.map?.image; if (!img || !img.width) return;
+            const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
+            sprite.getWorldPosition(v);
+            out.push({ img: c, p: v.clone(), w: sprite.scale.x, h: sprite.scale.y });
+        };
+        for (const a of avatars.values()) { if (!a.group.visible) continue; grab(a.tag); if (a.react) grab(a.react.sprite); }
+        return out;
+    }
 
     return {
-        start, update, setTagsVisible, setMyTie, setTieFactory, setMyHead,
+        start, update, setTagsVisible, labelSnapshot, setMyTie, setTieFactory, setMyHead,
         get headCount() { return headSpecs.length; }, headName: i => headSpecs[i]?.name || `Camera ${i + 1}`,
         headModel: (i, id = 0) => headFor(id, i), get myHeadIndex() { return myHeadIndex(); }, onHeadLoaded: f => { headLoaded = f; },
         tieModel: i => (tieFactory && i >= 0 ? tieFactory(i) : null),
@@ -735,6 +748,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         pvpMode, setHearts, sendFall() { send({ t: 'pvpfall' }); },
         others() { return [...avatars.values()].filter(a => !a.hp?.dead).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, setPvpHandler(h) { pvpHandler = h; },
         nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },
+        setGuard(on) { guard = !!on; },
+        avatarAim(id) { const a = avatars.get(id); return a ? { yaw: a.yaw, pitch: a.pitch, g: !!a.guard } : null; },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };
 }

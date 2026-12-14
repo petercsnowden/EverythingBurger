@@ -37,13 +37,13 @@ export const PVP = {
     eatHearts: 0.5,                          // eating a dropped head heals this much (hearts are counted in halves)
     items: { firstMs: 8000, everyMs: [16000, 30000], max: 3, lifeMs: 70000, pickRange: 5,
         weights: { triple: 0.35, umbrella: 0.3, bomb: 0.2, airraid: 0.2 } },     // what falls from the sky, and how often each kind
-    raid: { shells: 7, flightMs: 2600, spreadMs: 3800, hearts: 2, radius: 4.5 },     // the air raid orb: this many mortars, each taking 2 hearts from anybody in its blast who is not covered
+    raid: { waves: 4, perWave: 3, waveGapMs: 2800, flightMs: 2600, hearts: 2, radius: 4.5 },     // the air raid orb: this many mortars, each taking 2 hearts from anybody in its blast who is not covered
     caps: { triple: 5, umbrella: 3, bomb: 3, airraid: 2 },           // the most of each kind that can fall in one round
     runoverR: 1.1,                                                 // a sparkling head that runs into somebody (this close) kills them on the spot
     bombMs: 6000, boomRadius: 12, boomHearts: 3,                    // the sparkling orb: 6 seconds, then everybody within this many metres loses 3 hearts
 };
 // Places where things can land (floors that are flat and open, measured from the museum model).
-export const PVP_SPOTS = [[-58, 1.02, -69], [-52, 1.05, 5], [-42, 5.68, -9], [-46, 1.02, -71], [-56, 5.68, -5], [-50, 1.02, -63], [-50, 5.68, -9], [-52, 1.02, -73], [-56, 1.02, -65], [-56, 5.68, 3], [-48, 1.02, -67], [-42, -3.52, 3], [-48, -3.52, -5], [-48, -3.52, 1]];
+export const PVP_SPOTS = [[-42, 5.68, -9], [-56, 5.68, -5], [-50, 5.68, -9], [-56, 5.68, 3], [-42, -3.52, 3], [-48, -3.52, -5], [-48, -3.52, 1], [-56, 5.68, -2], [-52, 5.68, -8], [-48, 5.68, -10], [-44, 5.68, -10], [-48, -3.52, -4], [-46, -3.52, -2], [-44, -3.52, 0], [-44, -3.52, -4], [-42, -3.52, -3], [-36, -0.08, -4], [-32, -0.08, -6]];
 
 export class RoomLogic {
     /* options.onRestsChanged(restsObject): called (rarely) when the remembered object positions change, so the host can save them. */
@@ -133,7 +133,7 @@ export class RoomLogic {
                 if (!vec(m.p, 3, 1e4) || !finite(m.y, 100) || !finite(m.pt, 100)) return;
                 me.pose = { p: m.p, y: m.y, pt: m.pt };
                 if (this.pvp?.phase === 'game') this.#pvpRunover();
-                this.#broadcast({ t: 'pose', id: conn.id, p: m.p, y: m.y, pt: m.pt }, conn.id);
+                this.#broadcast({ t: 'pose', id: conn.id, p: m.p, y: m.y, pt: m.pt, ...(m.g ? { g: 1 } : {}) }, conn.id);
                 break;
             }
             case 'photo': return this.#photo(conn, me, m);
@@ -277,6 +277,7 @@ export class RoomLogic {
         let t = this.pvp.until;
         if (this.pvp.phase === 'game' && this.pvp.nextItemAt && this.pvp.nextItemAt < t) t = this.pvp.nextItemAt;
         for (const p of this.players.values()) if (p.bombUntil && p.bombUntil < t) t = p.bombUntil;
+        for (const r of this.raids.values()) if (r.wavesLeft > 0 && r.nextAt && r.nextAt < t) t = r.nextAt;
         for (const p of this.players.values()) if (p.deadUntil && p.deadUntil < t) t = p.deadUntil;
         return Math.max(0, t - this.now());
     }
@@ -328,6 +329,7 @@ export class RoomLogic {
             for (const [id, p] of this.players) if (p.bombUntil && t >= p.bombUntil && p.name && !p.deadUntil) this.#pvpBoom(id);
             for (const it of [...this.items.values()]) if (t - it.born > PVP.items.lifeMs) { this.items.delete(it.iid); this.#broadcast({ t: 'pvp', op: 'gone', iid: it.iid, by: -1 }); }
             if (this.pvp.nextItemAt && t >= this.pvp.nextItemAt) this.#pvpDrop();
+            for (const [rid, r] of this.raids) if (r.wavesLeft > 0 && r.nextAt && t >= r.nextAt) this.#raidWave(rid);
         }
         for (const [id, p] of this.players) if (p.deadUntil && t >= p.deadUntil) {
             p.deadUntil = 0; p.hearts = PVP.hearts; p.dmg.clear(); changed = true;
@@ -422,20 +424,26 @@ export class RoomLogic {
         }
         if (any) this.#pvpSend();
     }
-    #pvpRaid(conn) {                                                      // a handful of mortars, aimed at the people in the arena and at random places
-        const R = PVP.raid, N = R.shells, F = R.flightMs / 1000, targets = [];
-        for (const p of this.players.values()) if (p.name && !p.deadUntil && p.pose?.p) targets.push([p.pose.p[0] + (Math.random() - 0.5) * 5, p.pose.p[1] - 1.6, p.pose.p[2] + (Math.random() - 0.5) * 5]);
-        while (targets.length < N) targets.push([...PVP_SPOTS[Math.floor(Math.random() * PVP_SPOTS.length)]]);
-        targets.sort(() => Math.random() - 0.5); targets.length = Math.min(targets.length, N);
-        const rd = x => Math.round(x * 10) / 10;
-        const shells = targets.map((T, n) => {
-            const a = Math.random() * 6.283, rad = 28 + Math.random() * 24, O = [T[0] + Math.cos(a) * rad, T[1] + 60 + Math.random() * 12, T[2] + Math.sin(a) * rad];
-            return { n, delay: Math.round(n / targets.length * R.spreadMs + Math.random() * 300), o: O.map(rd), v: [rd((T[0] - O[0]) / F), rd((T[1] - O[1] + 0.5 * 9.81 * F * F) / F), rd((T[2] - O[2]) / F)] };
-        });
-        const rid = ++this.raidSeq;
-        this.raids.set(rid, { until: this.now() + R.spreadMs + R.flightMs + 4000, hit: new Set(), n: shells.length });
+    #pvpRaid(conn) {                                                      // the air raid: mortars come in waves, each wave aimed at where people are by then
+        const R = PVP.raid, rid = ++this.raidSeq, t = this.now();
+        this.raids.set(rid, { until: t + (R.waves - 1) * R.waveGapMs + 1600 + R.flightMs + 4000, hit: new Set(), n: 0, wavesLeft: R.waves, nextAt: t, by: conn.id });
         if (this.raids.size > 12) this.raids.delete(this.raids.keys().next().value);
-        this.#broadcast({ t: 'pvp', op: 'raid', rid, by: conn.id, shells });
+        this.#raidWave(rid);
+    }
+    #raidWave(rid) {
+        const raid = this.raids.get(rid), R = PVP.raid; if (!raid || raid.wavesLeft <= 0) return;
+        raid.wavesLeft--; raid.nextAt = raid.wavesLeft > 0 ? this.now() + R.waveGapMs : 0;
+        const N = R.perWave, F = R.flightMs / 1000, targets = [];
+        for (const p of this.players.values()) if (p.name && !p.deadUntil && p.pose?.p) targets.push([p.pose.p[0] + (Math.random() - 0.5) * 5, p.pose.p[1] - 1.6, p.pose.p[2] + (Math.random() - 0.5) * 5]);
+        targets.sort(() => Math.random() - 0.5); targets.length = Math.min(targets.length, N - 1);      // (always at least one lands somewhere random)
+        while (targets.length < N) targets.push([...PVP_SPOTS[Math.floor(Math.random() * PVP_SPOTS.length)]]);
+        const rd = x => Math.round(x * 10) / 10, first = raid.n;
+        const shells = targets.map((T, k) => {
+            const a = Math.random() * 6.283, rad = 28 + Math.random() * 24, O = [T[0] + Math.cos(a) * rad, T[1] + 60 + Math.random() * 12, T[2] + Math.sin(a) * rad];
+            return { n: first + k, delay: Math.round(k / N * 1600 + Math.random() * 250), o: O.map(rd), v: [rd((T[0] - O[0]) / F), rd((T[1] - O[1] + 0.5 * 9.81 * F * F) / F), rd((T[2] - O[2]) / F)] };
+        });
+        raid.n += shells.length;
+        this.#broadcast({ t: 'pvp', op: 'raid', rid, by: raid.by, first: first === 0, shells });
     }
     #pvpRaidHit(conn, m) {                                                // the player under a mortar says so (cover and umbrellas were checked where they stand); the server keeps count
         const me = this.players.get(conn.id), t = this.now(), raid = this.raids.get(m.rid);

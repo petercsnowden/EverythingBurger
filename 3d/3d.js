@@ -676,6 +676,8 @@ let camPanelAvailable = false, camPanelOpen = false;
 let camPanelOpenedAt = 0;                    // when the panel last opened (so the same Esc press can't also close it)
 let relockOnClick = false;                   // set when Esc closes the panel: the next click on the scene captures the mouse again
 
+let photoLabels = true;                      // paint other people's names and reactions onto photos
+try { photoLabels = localStorage.getItem('everythingBurger.photoLabels') !== '0'; } catch { /* storage unavailable */ }
 function camText() {
     return `Camera: ${apertureName(apertureT)} · ISO ${Math.round(isoValue(isoStops))}`;
 }
@@ -775,7 +777,12 @@ function setupCameraPanel() {
 
     const panel = document.createElement('div');
     panel.id = 'cam-panel'; panel.className = 'hidden';
-    panel.innerHTML = `<h3>Camera</h3><p class="lp-note">Aperture changes the blur. ISO changes how bright (and grainy) your photos come out. Press C or Esc to close.</p>`;
+    panel.innerHTML = '<h3>Camera</h3>';
+    const tg = document.createElement('div'); tg.className = 'lp-btns'; tg.style.margin = '0 0 4px';
+    const tgB = document.createElement('button'); tgB.type = 'button';
+    const tgShow = () => { tgB.textContent = `Names & reactions in photos: ${photoLabels ? 'On' : 'Off'}`; };
+    tgB.addEventListener('click', e => { photoLabels = !photoLabels; try { localStorage.setItem('everythingBurger.photoLabels', photoLabels ? '1' : '0'); } catch { /* storage unavailable */ } tgShow(); e.currentTarget.blur(); });
+    tgShow(); tg.append(tgB); panel.append(tg);
     const rows = [
         ['Aperture', APERTURE_MAX, 0.005, () => apertureT, v => { apertureT = v; }, () => apertureName(apertureT), ['wide open · very blurry', 'pin-sharp']],
         ['ISO (photos)', ISO_STOPS, 0.02, () => isoStops, v => { isoStops = v; }, () => String(Math.round(isoValue(isoStops))), ['darker · clean', 'brighter · grainy']],
@@ -972,7 +979,7 @@ async function onLoaded(gltf) {
             if (IS_MUSEUM && !PVP) {                            // the fish game: shoot the sketched bullseye on the tower (not in the arena)
                 try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, loader, phys, fireworks: (p, c) => { try { toss?.firework(p, -1, c); } catch {} }, bullseye: MUSEUM.bullseye, isRaining: () => !!weather?.drizzling, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
             }
-            toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, isTriple: () => !!pvpPowers.tr, isShielded: () => !!pvpPowers.um, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
+            toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, isTriple: () => !!pvpPowers.tr, shield: () => pvpPowers.um ? { front: isGuarding() } : null, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
         // the red PvP button on the landing at the top of the lower stairs, and (in the arena) the hearts, clock and scores
         if (IS_MUSEUM) {
@@ -989,7 +996,7 @@ async function onLoaded(gltf) {
                     const { createPvp } = await import('./pvp.js');
                     const heads = deadHeads = (await import('./deadheads.js')).createDeadHeads({ THREE, scene, phys, mp });
                     const { createPvpItems } = await import('./pvpitems.js');
-                    pvpItems = createPvpItems({ THREE, scene, camera, player, mp, phys, hasUmbrella: () => !!pvpPowers.um, alive: () => !pvpDead, eyeAboveFeet: EYE_ABOVE_FEET, fireworks: (p, c) => toss?.firework(p, -1, c) });
+                    pvpItems = createPvpItems({ THREE, scene, camera, player, mp, phys, hasUmbrella: () => !!pvpPowers.um, alive: () => !pvpDead, guarding: () => isGuarding(), camera, eyeAboveFeet: EYE_ABOVE_FEET, fireworks: (p, c) => toss?.firework(p, -1, c) }); pvpItems.initSelf();
                     pvp = createPvp({ mp, onBoard: b => lbWall.set(b), onRound: () => heads.clear(), items: pvpItems, onEaten: m => heads.removeHid(m.hid),
                         onPowers: p => { pvpPowers = p; phys?.setFallCap?.(p.um ? 2.4 : null); },
                         onKill: m => { if (m.fall) return; const at = m.id === mp.myId ? player.pos : mp.avatarPos(m.id); if (at) heads.spawn(m.id, at, m.hid ?? null); }, respawnMe: respawnInArena, setDead: d => { pvpDead = d; if (d) { toss?.cancel(); keys.clear(); slide = null; startAerial(); } else aerial = null; }, toast });
@@ -1227,8 +1234,7 @@ addEventListener('keydown', e => {
     if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
     if (e.code === 'KeyE' && !e.repeat && PVP && entered && !modalOpen && pvpEatHead()) return;
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
-    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && tryStartSlide()) return;      // (on a rail, Shift slides instead of kneeling)
-    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) startSkid();
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && !(PVP && pvpPowers.um) && tryStartSlide()) return;      // (in the arena, Shift with an umbrella holds it out, it does not slide)      // (on a rail, Shift slides instead of kneeling)
     if (e.code === 'Digit9' && !e.repeat && entered && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { jumpOn = !jumpOn; toast(jumpOn ? 'Jumping on (Space)' : 'Jumping off', 1500); return; }
     if (e.code === 'Space' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
@@ -1365,6 +1371,7 @@ const SLIDE_SPEED = 7;
 let slide = null;
 const drift = { x: 0, z: 0, t: 0 };
 const skid = { x: 0, z: 0, at: -9 };                      // the Shift slide in the arena (and when it last began)
+const isGuarding = () => PVP && !!pvpPowers.um && !pvpDead && (keys.has('ShiftLeft') || keys.has('ShiftRight'));      // the umbrella held out in front
 function startSkid() {
     const now = performance.now();
     if (!PVP || !entered || pvpDead || slide || !phys?.grounded || now - skid.at < 900) return;
@@ -1446,7 +1453,8 @@ function canLetGo() {                                      // letting go of a ra
     const px = player.pos.x, pz = player.pos.z, fy = player.pos.y - EYE_ABOVE_FEET, L = Math.hypot(aim.x, aim.z) || 1;
     return !phys.barrierBetween(px, fy + 0.8, pz, px + aim.x / L * 12, fy + 0.8, pz + aim.z / L * 12);
 }
-let wallJumps = 0, wallCool = 0;
+const wallUsed = new Set();                                // the walls already kicked off since you last stood on something
+let wallCool = 0;
 function wallJump() {                                      // in the air next to a wall: Space kicks off it (up, and away from it); you can chain a few up a wall
     if (wallCool > performance.now()) return false;
     const fy = player.pos.y - EYE_ABOVE_FEET + 0.9, from = { x: player.pos.x, y: fy, z: player.pos.z };
@@ -1456,11 +1464,12 @@ function wallJump() {                                      // in the air next to
         if (h?.normal && Math.abs(h.normal.y) < 0.4 && (!best || h.dist < best.dist)) best = h;
     }
     if (!best) return false;
-    if (wallJumps >= 6) return false;
     const nl = Math.hypot(best.normal.x, best.normal.z) || 1, nx = best.normal.x / nl, nz = best.normal.z / nl;
-    wallJumps++; wallCool = performance.now() + 260;
+    const key = `${Math.round(nx * 2)}|${Math.round(nz * 2)}|${Math.round((nx * best.point.x + nz * best.point.z) / 0.7)}`;      // (which wall: the way it faces and how far along that way it is)
+    if (wallUsed.has(key)) return false;                      // once per wall: go and find another
+    wallUsed.add(key); wallCool = performance.now() + 200;
     phys.setVy(6.8);
-    drift.x = nx * 7.5; drift.z = nz * 7.5; drift.t = 0;
+    drift.x = nx * 11; drift.z = nz * 11; drift.t = 0;          // (and a firm shove away from it)
     return true;
 }
 function doJump() {
@@ -1487,7 +1496,7 @@ function updateJump(dt) {
 /* ------------------------------------------------------------------ kneel (hold Shift) */
 let kneel = 0;                                   // 0 = standing, 1 = fully kneeling
 function updateKneel(dt) {
-    const want = (entered || isTouch) && (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 1 : 0;
+    const want = !PVP && (entered || isTouch) && (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 1 : 0;
     kneel += (want - kneel) * (1 - Math.exp(-9 * dt));
     if (Math.abs(want - kneel) < 0.001) kneel = want;
 }
@@ -1631,7 +1640,9 @@ async function snapPhoto() {
     if (PVP) return;
     if (photo.state !== 'idle' || albumOpen || modalOpen) return;
     mp?.sendFlash?.();
+    if (!photoLabels) mp?.setTagsVisible(false);                      // (the snapshot shows what is on screen, so hide the names and reactions if they are switched off)
     renderer.render(scene, camera);                                   // a fresh frame, copied straight away
+    if (!photoLabels) mp?.setTagsVisible(true);
     const k = Math.min(1, 1280 / canvas.width);
     const cv = document.createElement('canvas');
     cv.width = Math.round(canvas.width * k); cv.height = Math.round(canvas.height * k);
@@ -1696,10 +1707,12 @@ async function takePhoto() {
         camera.updateMatrixWorld(true);
         scene.updateMatrixWorld(true);
         museumSky(true);
-        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
+        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
         weather?.setVisible(false);         // (rain and snow are only for the live view)
-        mp?.setTagsVisible(false);          // (name tags are flat pictures the ray tracer can't draw; the camera heads do show up in photos)
+        photo.labels = photoLabels ? (mp?.labelSnapshot?.() ?? null) : null;      // (name tags and reactions are flat pictures the ray tracer can't draw: they are painted on at the end, if that is switched on)
+        photo.labelCam = { inv: camera.matrixWorldInverse.clone(), proj: camera.projectionMatrix.clone() };
+        mp?.setTagsVisible(false);
         // Depth of field: hand the tracer a camera with a lens, focused on whatever the crosshair points at.
         let viewCam = camera;
         photo.iso = isoValue(isoStops);
@@ -1757,6 +1770,21 @@ function developStep(now) {
     if (done) finishPhoto();
 }
 
+/* names and reactions on a finished photo: each is a little picture with a spot in the world, so put it where that spot is in the frame */
+function drawPhotoLabels(cv) {
+    if (!photo.labels?.length || !photo.labelCam) return;
+    const ctx = cv.getContext('2d'), { inv, proj } = photo.labelCam, v = new THREE.Vector3();
+    const fpx = proj.elements[0] * cv.width / 2;                       // pixels per metre at one metre away
+    for (const L of photo.labels) {
+        v.copy(L.p).applyMatrix4(inv);
+        if (v.z > -0.2) continue;                                      // behind the lens
+        const d = -v.z, w = L.w * fpx / d, h = w * L.img.height / L.img.width;
+        v.applyMatrix4(proj);
+        const sx = (v.x * 0.5 + 0.5) * cv.width, sy = (0.5 - v.y * 0.5) * cv.height;
+        if (sx + w < 0 || sx - w > cv.width || sy + h < 0 || sy - h > cv.height) continue;
+        ctx.drawImage(L.img, sx - w / 2, sy - h / 2, w, h);
+    }
+}
 async function finishPhoto() {
     const t = tracer;
     t.pausePathTracing = true;
@@ -1775,6 +1803,7 @@ async function finishPhoto() {
     }
     applyHalation(view);
     try { const fx = await import('./photofx.js'); fx.applyTieFilter(view, photo.tie ?? -1); } catch (e) { console.warn('Tie photo look unavailable:', e); }      // the tie you are wearing can add a look (light leak, halftone, star filter, blue gel)
+    drawPhotoLabels(view);
     applyGrain(view, photo.iso);
     photo.state = 'done';
     $('photo-ui').classList.add('done');
@@ -1913,7 +1942,7 @@ function exitPhoto(relock = true) {
     photo.cancelDenoise?.();
     softenSun(false);
     museumSky(false);
-    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); fish?.setPhotoMode(false);
+    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); fish?.setPhotoMode(false); mirror?.setPhotoMode(false);
     mp?.setTagsVisible(true);
     weather?.setVisible(true);
     renderer.toneMappingExposure = 1;
@@ -2202,7 +2231,7 @@ function frame() {
     const dt = Math.min(clock.getDelta(), 0.1);
     step(dt);
     updateJump(dt);
-    if (phys?.grounded) wallJumps = 0;
+    if (phys?.grounded) wallUsed.clear();
     updateZoom(dt);
     updateFocusAid(dt);
     updateKneel(dt);
@@ -2210,7 +2239,7 @@ function frame() {
     syncCamera();
     camera.getWorldDirection(aim);
     mp?.update(dt);
-    pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update(); deadHeads?.update(); pvpItems?.update(dt, entered && !pvpDead && !modalOpen); pvpEatCheck(dt);
+    pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update(); deadHeads?.update(); mp?.setGuard(isGuarding()); pvpItems?.update(dt, entered && !pvpDead && !modalOpen); pvpEatCheck(dt);
     toss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }
     weather?.update(dt);
     ties?.update(dt); mirror?.update();

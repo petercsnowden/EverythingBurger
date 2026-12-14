@@ -7,7 +7,8 @@ const FALL_S = 3.2, DROP_H = 45;
 const KINDS = { triple: 0xff8a1f, bomb: 0xffe9a8, umbrella: 0xe8453c, airraid: 0xff2020 };
 const RAID_R = 4.5, G = 9.81;                  // (the blast of one mortar; it must match PVP.raid.radius in room-logic.js)
 
-export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, fireworks = null, hasUmbrella = () => false, alive = () => true, eyeAboveFeet = 1.6 }) {
+export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, fireworks = null, hasUmbrella = () => false, guarding = () => false, alive = () => true, eyeAboveFeet = 1.6 }) {
+    const _f = new THREE.Vector3(), _y = new THREE.Vector3(0, 1, 0);
     const items = new Map();                     // iid -> { kind, p, t0, obj, sent }
     const fx = new Map();                        // player id -> { umb, spark, t }  (what other people are wearing)
     const waves = [], shells = [];
@@ -50,6 +51,7 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
         g.add(canopy, pole, hook); g.traverse(o => { o.raycast = () => {}; });
         return g;
     }
+    let selfUmb = null;
     function makeItem(kind) {
         const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
         const col = KINDS[kind];
@@ -80,7 +82,7 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
         const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
         mesh.position.copy(at); mesh.raycast = () => {}; scene.add(mesh);
         waves.push({ mesh, t: 0, R: Math.min(m.r || 12, 14) });
-        try { fireworks?.(at, m.small ? [0xff5a2a, 0xffd27a] : [0xff8a1f, 0xffe49f, 0xff5cc8, 0x7be0ff]); if (!m.small) fireworks?.(at.clone().add(new THREE.Vector3(0, 2, 0)), [0xffffff, 0xffd27a]); } catch { /* the picture is optional */ }
+        try { if (!m.small || at.distanceTo(player.pos) > 9) fireworks?.(at, m.small ? [0xff5a2a, 0xffd27a] : [0xff8a1f, 0xffe49f, 0xff5cc8, 0x7be0ff]); if (!m.small) fireworks?.(at.clone().add(new THREE.Vector3(0, 2, 0)), [0xffffff, 0xffd27a]); } catch { /* the picture is optional */ }
     }
 
     function setPowers(players) {                // who is wearing what (called with every state update)
@@ -91,12 +93,44 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
             seen.add(p.id);
             let e = fx.get(p.id); if (!e) fx.set(p.id, e = { umb: null, spark: null, grp });
             if (e.grp !== grp) { e.umb && e.grp.remove(e.umb); e.spark && e.grp.remove(e.spark); e.umb = e.spark = null; e.grp = grp; }
-            if (p.um && !e.umb) { e.umb = makeUmbrella(); e.umb.position.y = 1.2; e.umb.scale.setScalar(1.15); grp.add(e.umb); }
+            if (p.um && !e.umb) { e.umb = makeUmbrella(); e.umb.position.y = 0.2; e.umb.scale.setScalar(1.15); grp.add(e.umb); e.id = p.id; }
             else if (!p.um && e.umb) { grp.remove(e.umb); e.umb = null; }
             if (p.bm && !e.spark) { e.spark = makeSparkle(80, 0.8); e.spark.position.y = 0; grp.add(e.spark); }
             else if (!p.bm && e.spark) { grp.remove(e.spark); e.spark = null; }
         }
         for (const [id, e] of [...fx]) if (!seen.has(id)) { e.umb && e.grp.remove(e.umb); e.spark && e.grp.remove(e.spark); fx.delete(id); }
+    }
+
+    /* glitter: the mortars shed sparks as they fly, and the sparks fall (one pool of points for all of them) */
+    const SP_N = 1400, spPos = new Float32Array(SP_N * 3), spCol = new Float32Array(SP_N * 3), spVel = new Float32Array(SP_N * 3), spLife = new Float32Array(SP_N), spMax = new Float32Array(SP_N);
+    let spNext = 0;
+    const spGeo = new THREE.BufferGeometry(); spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3)); spGeo.setAttribute('color', new THREE.BufferAttribute(spCol, 3));
+    const spPts = new THREE.Points(spGeo, new THREE.PointsMaterial({ size: 0.22, map: glowTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    spPts.frustumCulled = false; spPts.raycast = () => {}; scene.add(spPts);
+    for (let i = 0; i < SP_N; i++) spPos[i * 3 + 1] = -9999;
+    const _c = new THREE.Color();
+    function spark(x, y, z, vx, vy, vz, hue, life) {
+        const i = spNext; spNext = (spNext + 1) % SP_N;
+        spPos[i * 3] = x; spPos[i * 3 + 1] = y; spPos[i * 3 + 2] = z; spVel[i * 3] = vx; spVel[i * 3 + 1] = vy; spVel[i * 3 + 2] = vz;
+        spLife[i] = spMax[i] = life; _c.setHSL(hue, 1, 0.62); spCol[i * 3] = _c.r; spCol[i * 3 + 1] = _c.g; spCol[i * 3 + 2] = _c.b;
+    }
+    function stepSparks(dt) {
+        for (let i = 0; i < SP_N; i++) {
+            if (spLife[i] <= 0) continue;
+            spLife[i] -= dt;
+            if (spLife[i] <= 0) { spPos[i * 3 + 1] = -9999; continue; }
+            spVel[i * 3 + 1] -= 6 * dt;
+            spPos[i * 3] += spVel[i * 3] * dt; spPos[i * 3 + 1] += spVel[i * 3 + 1] * dt; spPos[i * 3 + 2] += spVel[i * 3 + 2] * dt;
+            const f = Math.min(1, spLife[i] / spMax[i] * 1.6), tw = 0.55 + 0.45 * Math.sin(i * 7.3 + performance.now() * 0.03);       // (fades out, and twinkles)
+            _c.setHSL((i * 0.137 + performance.now() * 0.0004) % 1, 1, 0.5 + 0.2 * tw); spCol[i * 3] = _c.r * f; spCol[i * 3 + 1] = _c.g * f; spCol[i * 3 + 2] = _c.b * f;
+        }
+        spGeo.attributes.position.needsUpdate = true; spGeo.attributes.color.needsUpdate = true;
+    }
+    function burst(at, n = 90, speed = 7) {                              // a firework going off
+        for (let k = 0; k < n; k++) {
+            const a = Math.random() * 6.283, b = Math.acos(2 * Math.random() - 1), sp = speed * (0.4 + Math.random() * 0.7);
+            spark(at.x, at.y, at.z, Math.sin(b) * Math.cos(a) * sp, Math.cos(b) * sp + 1.5, Math.sin(b) * Math.sin(a) * sp, Math.random(), 0.9 + Math.random() * 0.9);
+        }
     }
 
     /* The air raid: the server says where each mortar starts, how fast it goes and when; every page flies the same arcs,
@@ -112,7 +146,7 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
             const pts = new THREE.Points(trail, new THREE.PointsMaterial({ size: 0.35, map: glowTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); pts.frustumCulled = false; pts.raycast = () => {};
             const ring = new THREE.Mesh(new THREE.RingGeometry(RAID_R - 0.35, RAID_R, 40), new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
             ring.rotation.x = -Math.PI / 2; ring.position.set(T[0], T[1] + 0.1, T[2]); ring.raycast = () => {};
-            head.visible = pts.visible = false; scene.add(head, pts, ring);
+            head.visible = pts.visible = ring.visible = false; scene.add(head, pts, ring);
             shells.push({ rid: m.rid, n: sh.n, t0: now + sh.delay, o: sh.o, v: sh.v, F, head, trail, pts, ring, hist: [], prev: null, done: false });
         }
     }
@@ -120,7 +154,7 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
         sh.done = true; scene.remove(sh.head, sh.pts, sh.ring);
         sh.head.geometry.dispose(); sh.head.material.dispose(); sh.trail.dispose(); sh.pts.material.dispose(); sh.ring.geometry.dispose(); sh.ring.material.dispose();
         if (!at) return;
-        boom({ p: [at.x, at.y, at.z], r: RAID_R + 1.5, small: true });
+        boom({ p: [at.x, at.y, at.z], r: RAID_R + 1.5, small: true }); burst(at, 120, 8);
         if (!alive() || hasUmbrella()) return;                           // an umbrella keeps the blast off you
         const c = { x: player.pos.x, y: player.pos.y - eyeAboveFeet * 0.55, z: player.pos.z };      // (the middle of your body)
         const dx = c.x - at.x, dy = c.y - at.y, dz = c.z - at.z, d = Math.hypot(dx, dy, dz);
@@ -133,7 +167,8 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
         for (let i = shells.length - 1; i >= 0; i--) {
             const sh = shells[i];
             if (sh.done) { shells.splice(i, 1); continue; }
-            if (now < sh.t0) { sh.ring.material.opacity = 0.25 + 0.2 * Math.sin(now / 90); continue; }
+            if (now < sh.t0) continue;
+            sh.ring.visible = true;                                         // (the red ring on the ground shows where it will come down, from the moment it is fired)
             const t = (now - sh.t0) / 1000;
             const P = { x: sh.o[0] + sh.v[0] * t, y: sh.o[1] + sh.v[1] * t - 0.5 * G * t * t, z: sh.o[2] + sh.v[2] * t };
             sh.ring.material.opacity = 0.45 + 0.3 * Math.sin(now / 50);
@@ -143,6 +178,7 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
                 if (h) { const n = h.normal || { x: 0, y: 1, z: 0 }; endShell(sh, { x: h.point.x + n.x * 0.3, y: h.point.y + n.y * 0.3, z: h.point.z + n.z * 0.3 }); continue; }
             }
             if (t >= sh.F + 0.2) { endShell(sh, P); continue; }           // (missed everything: it goes off at the end of its arc)
+            for (let k = 0; k < 3; k++) spark(P.x + (Math.random() - 0.5) * 0.2, P.y + (Math.random() - 0.5) * 0.2, P.z + (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3 + 1, (Math.random() - 0.5) * 3, Math.random(), 0.9 + Math.random() * 0.8);      // glitter shed all the way down
             sh.prev = P; sh.head.visible = sh.pts.visible = true; sh.head.position.set(P.x, P.y, P.z);
             sh.hist.unshift(P.x, P.y, P.z); if (sh.hist.length > 66) sh.hist.length = 66;
             const arr = sh.trail.attributes.position.array; for (let k = 0; k < 22; k++) { const j = Math.min(k * 3, sh.hist.length - 3); arr[k * 3] = sh.hist[j]; arr[k * 3 + 1] = sh.hist[j + 1]; arr[k * 3 + 2] = sh.hist[j + 2]; }
@@ -153,6 +189,7 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
 
     return {
         raid, clear() { clear(); clearShells(); },
+        initSelf() { if (selfUmb) return; selfUmb = makeUmbrella(); selfUmb.scale.setScalar(1.15); selfUmb.visible = false; scene.add(selfUmb); },
         add, remove, boom, setPowers,
         __land() { for (const it of items.values()) it.t0 = -1e9; },
         __dbg() { return [...items].map(([iid, it]) => ({ iid, kind: it.kind, p: it.p })); },
@@ -169,8 +206,21 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
                     if (Math.hypot(dx, dz) < 1.5 && Math.abs(dy) < 1.8) { it.sent = now; mp.sendPick(iid); }
                 }
             }
-            stepShells(dt);
-            for (const e of fx.values()) { e.spark?.userData.tick(t); if (e.umb) e.umb.rotation.y = t * 0.8; }
+            stepShells(dt); stepSparks(dt);
+            for (const e of fx.values()) {
+                e.spark?.userData.tick(t);
+                if (!e.umb) continue;
+                const aim = mp.avatarAim(e.id);
+                if (aim?.g) {                                                // held out in front of them
+                    const cp = Math.cos(aim.pitch); _f.set(-Math.sin(aim.yaw) * cp, Math.sin(aim.pitch), -Math.cos(aim.yaw) * cp);
+                    e.umb.position.set(_f.x * 0.95, _f.y * 0.95 - 0.25, _f.z * 0.95); e.umb.quaternion.setFromUnitVectors(_y, _f);
+                } else { e.umb.position.set(0, 0.2, 0); e.umb.quaternion.identity(); e.umb.rotateY(t * 0.8); }
+            }
+            if (selfUmb) {                                                   // my own umbrella, when I hold it out
+                const on = guarding();
+                selfUmb.visible = on;
+                if (on) { camera.getWorldDirection(_f); selfUmb.position.set(player.pos.x + _f.x * 0.95, player.pos.y + _f.y * 0.95 - 0.25, player.pos.z + _f.z * 0.95); selfUmb.quaternion.setFromUnitVectors(_y, _f); }
+            }
             for (let i = waves.length - 1; i >= 0; i--) {
                 const w = waves[i]; w.t += dt;
                 const k = w.t / 0.7; if (k >= 1) { scene.remove(w.mesh); w.mesh.geometry.dispose(); w.mesh.material.dispose(); waves.splice(i, 1); continue; }

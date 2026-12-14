@@ -22,7 +22,7 @@ export const TOSS = {
     fireworkRange: 320,      // ...or when it has flown this far (m) from where it was shot        // seconds before you can be hit again
 };
 
-export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null, isDead = null, headHit = null, isTriple = null, isShielded = null }) {
+export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer, eyeAboveFeet = 1.6, overStructure = null, hoop = null, getWeather = null, onFirework = null, fishGame = null, isDead = null, headHit = null, isTriple = null, shield = null }) {
     const _fa = new THREE.Vector3(), _fb = new THREE.Vector3();
     const safeFish = fn => { try { return fn(); } catch (e) { console.warn('fish game:', e); return false; } };      // (the fish game can never stop the arrows)
     const BALL_R = 0.09, EGG_TIE = 3;                 // (the egg tie is number 3 on the rack)
@@ -676,7 +676,27 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     body.photo-on #draw-meter, body.album-on #draw-meter { display: none !important; }`;
     document.head.append(style, meter);
 
-    const _up = new THREE.Vector3(0, 1, 0), _cn = new THREE.Vector3();
+    const _up = new THREE.Vector3(0, 1, 0), _cn = new THREE.Vector3(), _sp2 = new THREE.Vector3(), _fd = new THREE.Vector3(), _xp = new THREE.Vector3();
+    /* The umbrella (arena): held up over your head it stops what comes down on you; held out in front (Shift) it stops what comes at your face.
+       Each is a flat round disc: a shot that crosses the disc is stopped. */
+    function umbrellaBlocks(a, b) {
+        const u = shield?.(); if (!u) return false;
+        const hy = player.pos.y + 0.5;                                          // over your head
+        if ((a.y - hy) * (b.y - hy) <= 0 && a.y !== b.y) {
+            const t = (hy - a.y) / (b.y - a.y), x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+            if (Math.hypot(x - player.pos.x, z - player.pos.z) < 0.9) return true;
+        }
+        if (u.front) {                                                           // out in front, where you are looking
+            camera.getWorldDirection(_fd);
+            _cn.set(player.pos.x + _fd.x * 1.45, player.pos.y + _fd.y * 1.45 - 0.25, player.pos.z + _fd.z * 1.45);
+            const da = (a.x - _cn.x) * _fd.x + (a.y - _cn.y) * _fd.y + (a.z - _cn.z) * _fd.z, db = (b.x - _cn.x) * _fd.x + (b.y - _cn.y) * _fd.y + (b.z - _cn.z) * _fd.z;
+            if (da * db <= 0 && da !== db) {
+                const t = da / (da - db); _xp.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+                if (_xp.distanceTo(_cn) < 0.9) return true;
+            }
+        }
+        return false;
+    }
     let holding = false, holdT = 0, drawing = false, drawT = 0, bowCool = 0;
     function pressStart() { holding = true; holdT = 0; drawing = false; drawT = 0; }
     function cancel() { holding = false; drawing = false; bow.visible = false; meter.classList.add('hidden'); }
@@ -843,7 +863,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             checkScore(b, t);
             if (b.egg && checkEggCrack(b, t, b.body.linvel())) { removeBall(i); continue; }
             if (performance.now() - b.born > (b.snow ? TOSS.snowLife : TOSS.ballLife) * 1000 || t.y < -200) { removeBall(i); continue; }
-            if (!b.mine && isShielded?.() && distToSegment(_cn.set(player.pos.x, player.pos.y + 0.2, player.pos.z), b.prev ?? _sp.set(t.x, t.y, t.z), _sp.set(t.x, t.y, t.z)) < 0.85) { removeBall(i); continue; }      // (my umbrella stops it)
+            if (!b.mine && shield && umbrellaBlocks(b.prev ?? _sp.set(t.x, t.y, t.z), _sp2.set(t.x, t.y, t.z))) { removeBall(i); continue; }      // (my umbrella stops it)
             if (!b.mine && hitCool <= 0) {
                 const lv = b.body.linvel();
                 const near = headHit ? distToSegment(_top, b.prev ?? _sp.set(t.x, t.y, t.z), _sp.set(t.x, t.y, t.z)) < hitR + BALL_R : distToSegment(_sp.set(t.x, t.y, t.z), _top, _bot) < hitR;      // (in the arena the ball's whole path since last frame counts, so a fast one can't skip through a head)
@@ -864,9 +884,9 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             const step = a.v.length() * dt;
             _d.copy(a.v).normalize();
             const hit = phys.castShot(a.p, _d, step + 0.05);
-            if (!a.mine && isShielded?.()) {                    // my umbrella stops it
+            if (!a.mine && shield) {                            // my umbrella stops it
                 _pt.copy(a.p).addScaledVector(_d, Math.min(step, hit ? hit.dist : step));
-                if (distToSegment(_cn.set(player.pos.x, player.pos.y + 0.2, player.pos.z), a.p, _pt) < 0.85) { disposeArrow(a.mesh); arrows.splice(i, 1); continue; }
+                if (umbrellaBlocks(a.p, _pt)) { disposeArrow(a.mesh); arrows.splice(i, 1); continue; }
             }
             if (!a.mine && hitCool <= 0) {                      // does it pass through me?
                 _pt.copy(a.p).addScaledVector(_d, Math.min(step, hit ? hit.dist : step));

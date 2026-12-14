@@ -83,7 +83,7 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
                 if (m.by === mp.myId) { const t = { triple: 'Triple shot! Your arrows fan out until you are eliminated.', umbrella: 'Umbrella! Slower, but you float down gently.', airraid: 'Air raid! Mortars are coming for everyone, you too. Get under cover!', bomb: 'Sparkling bomb! Get close to people: it goes off in 6 seconds.' }[m.kind]; if (t) showBanner(`<small>${t}</small>`, 2800); }
                 break;
             case 'eaten': onEaten?.(m); if (m.by === mp.myId) say('You ate a head: +\u00bd heart'); break;
-            case 'raid': items?.raid(m); showBanner('AIR RAID<small>Take cover, or get under an umbrella</small>', 3200); say(`${mp.nameOf(m.by)} called an air raid`); break;
+            case 'raid': items?.raid(m); if (m.first) { showBanner('AIR RAID<small>Take cover, or get under an umbrella</small>', 3500); say(`${mp.nameOf(m.by)} called an air raid`); } break;
             case 'boom': items?.boom(m); say(`${mp.nameOf(m.id)} blew up!`); break;
             case 'start': items?.clear(); onRound?.(); showBanner('Go!<small>Knock out as many players as you can</small>', 3000); respawnMe(); break;
             case 'kill': {
