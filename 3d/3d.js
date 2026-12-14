@@ -26,7 +26,7 @@ const MUSEUM = {
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
     door: { x: -56, z: 7.08, y: 5.69, range: 2.6 },   // the "My bedroom" door: walk up to it (within this many metres) and look at it to go back
     fallLimit: 32,             // fall this far below the start and you are put back (it used to be 12, which caught people standing on the lower floors)
-    pvpButton: { x: -45.5, y: -3.5, z: -1.0, scale: 0.3, yaw: 0 },     // the red PvP button: in the middle of the lower platform at the bottom of the stairs (y = that floor)
+    pvpButton: { x: -45.5, y: -3.5, z: -1.0, scale: 0.2, yaw: 0 },     // the red PvP button: in the middle of the lower platform at the bottom of the stairs (y = that floor)
     respawn: { x: -56, y: 17, z: -3.4, yaw: 0 },     // where you reappear: in the air just south of the west gable tower, facing its roof; run forward and you drop onto the lower edge of the roof (stand still and you land on the platform)
 };
 const ROOM_DOOR = { x: 2.72, z: 2.0, range: 1.5 };   // the bedroom door (centre of its frame in the +z wall)
@@ -161,11 +161,36 @@ function fatal(msg) {
 // The screen starts black and fades in; leaving through the door fades back to black before the next page loads.
 requestAnimationFrame(() => $('fade')?.classList.remove('on'));
 let doorTo = null, doorNear = false;      // doorNear: standing at the door and looking at it (the Leave button only shows then)
-function respawnInArena() {                              // back to the start (new round, or three seconds after being eliminated)
-    const sp = MUSEUM.spawn, x = sp.x + (Math.random() - 0.5) * 2.4, z = sp.z - Math.random() * 1.2;
-    phys?.teleportPlayer(x, z, sp.y);
-    player.pos.set(x, sp.y + EYE_ABOVE_FEET, z); player.yaw = sp.yaw; player.pitch = 0;
-    slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0;
+function pickArenaSpawn() {                              // somewhere a few metres up, a fair way from the other players (but near them: that's where the fight is)
+    const sp = MUSEUM.spawn, others = mp?.others?.() ?? [];
+    if (phys && others.length) {
+        for (let tries = 0; tries < 60; tries++) {
+            const o = others[Math.floor(Math.random() * others.length)];
+            const ang = Math.random() * Math.PI * 2, d = 9 + Math.random() * 14;
+            const x = o.x + Math.cos(ang) * d, z = o.z + Math.sin(ang) * d;
+            if (others.some(q => Math.hypot(q.x - x, q.z - z) < 7)) continue;                   // not right next to anybody
+            const gy = phys.groundAt(x, z, o.y + 6);
+            if (!Number.isFinite(gy) || Math.abs(gy - (o.y - EYE_ABOVE_FEET)) > 10) continue;     // (no floor there, or a different storey)
+            if (phys.barrierBetween(o.x, o.y, o.z, x, gy + 1, z)) continue;                    // (outside the museum)
+            return { x, z, y: gy + 4 };
+        }
+    }
+    return { x: sp.x + (Math.random() - 0.5) * 2.4, z: sp.z - Math.random() * 1.2, y: sp.y + 3 };
+}
+function respawnInArena() {                              // back in: new round, or three seconds after being eliminated
+    const at = pickArenaSpawn();
+    phys?.teleportPlayer(at.x, at.z, at.y);
+    player.pos.set(at.x, at.y + EYE_ABOVE_FEET, at.z); player.yaw = Math.random() * Math.PI * 2; player.pitch = 0;
+    slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; skid.x = skid.z = 0;
+}
+/* While you are out, the view floats high above the museum, looking down at the fight (you can still turn to look around). */
+let aerial = null;
+function startAerial() {
+    const others = mp?.others?.() ?? [];
+    let cx = -39, cy = 0, cz = -30;                           // (the middle of the museum when nobody else is about)
+    if (others.length) { cx = cy = cz = 0; for (const o of others) { cx += o.x; cy += o.y; cz += o.z; } cx /= others.length; cy /= others.length; cz /= others.length; }
+    aerial = { x: cx, y: cy + 34, z: cz + 15 };
+    player.yaw = 0; player.pitch = -1.15;
 }
 function pvpHref(on) {                                    // the museum's address with the arena switched on or off (anything else in the address stays)
     const q = new URLSearchParams(location.search); q.delete('pvp'); q.delete('enter');
@@ -187,6 +212,13 @@ function leaveTo(href) {
         doorTo = to;
         btn.addEventListener('click', e => { leaveTo(to.href); e.currentTarget.blur(); });
     }
+}
+
+if (PVP) {                                               // the arena's welcome card is just a name box and one button
+    const st = document.createElement('style');
+    st.textContent = '#intro > h1, #intro > .lede, #intro > .keys, #intro > .touch-note { display: none !important; }';
+    document.head.append(st);
+    const eb = $('enter'); if (eb) eb.textContent = 'Enter PvP';
 }
 
 /* ------------------------------------------------------------------ renderer */
@@ -822,7 +854,7 @@ loader.load(
 );
 
 let phys = null;
-let pvpDead = false, pvp = null, pvpBtn = null;
+let pvpDead = false, pvp = null, pvpBtn = null, deadHeads = null;
 let fish = null, toss = null, wall = null, weather = null, ties = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
@@ -873,10 +905,11 @@ async function onLoaded(gltf) {
         const museum = setupMuseum(root);
         placeStart();
         physicsArgs = {
-            THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, floorPads: museum.floorPads, solidBoxes: museum.solidBoxes, statics: museum.statics, boundary: museum.boundary,
+            THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, floorPads: museum.floorPads, solidBoxes: museum.solidBoxes, statics: museum.statics, boundary: PVP ? null : museum.boundary,          // (the arena has no invisible wall: walk off the edge and you fall)
+            outOfBounds: PVP && museum.boundary ? (() => { const bb = new THREE.Box3().setFromObject(museum.boundary).expandByScalar(5); return (x, z) => !(x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z); })() : null,      // (and too far from the museum counts as out)
             scenery: [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
-            room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - MUSEUM.fallLimit,
-            respawn: MUSEUM.respawn, onRespawn: () => { player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); },
+            room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - (PVP ? 22 : MUSEUM.fallLimit),
+            respawn: MUSEUM.respawn, onRespawn: () => { if (PVP && mp) { if (pvp?.playing) mp.sendFall(); else respawnInArena(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); },
             playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
         };
     } else {
@@ -918,7 +951,7 @@ async function onLoaded(gltf) {
             if (IS_MUSEUM && !isTouch) {              // solid clouds that light up when fireworks burst near them (desktop only: phones keep it light)
                 try { const { createClouds } = await import('./clouds.js'); clouds = createClouds({ THREE, scene, camera, floorY: MUSEUM.spawn.y }); } catch (e) { console.warn('Clouds unavailable:', e); }
             }
-            if (IS_MUSEUM) {                                    // the fish game: shoot the sketched bullseye on the tower
+            if (IS_MUSEUM && !PVP) {                            // the fish game: shoot the sketched bullseye on the tower (not in the arena)
                 try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, loader, phys, fireworks: (p, c) => { try { toss?.firework(p, -1, c); } catch {} }, bullseye: MUSEUM.bullseye, isRaining: () => !!weather?.drizzling, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
             }
             toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
@@ -936,7 +969,9 @@ async function onLoaded(gltf) {
                     const { createLeaderboardWall } = await import('./leaderboardwall.js');
                     const lbWall = window.__lbWall = createLeaderboardWall({ THREE, scene, root });          // the wins leaderboard hangs where the photo wall is
                     const { createPvp } = await import('./pvp.js');
-                    pvp = createPvp({ mp, onBoard: b => lbWall.set(b), respawnMe: respawnInArena, setDead: d => { pvpDead = d; if (d) { toss?.cancel(); keys.clear(); slide = null; } }, toast });
+                    const heads = deadHeads = (await import('./deadheads.js')).createDeadHeads({ THREE, scene, phys, mp });
+                    pvp = createPvp({ mp, onBoard: b => lbWall.set(b), onRound: () => heads.clear(),
+                        onKill: m => { if (m.fall) return; const at = m.id === mp.myId ? player.pos : mp.avatarPos(m.id); if (at) heads.spawn(m.id, at); }, respawnMe: respawnInArena, setDead: d => { pvpDead = d; if (d) { toss?.cancel(); keys.clear(); slide = null; startAerial(); } else aerial = null; }, toast });
                 } catch (e) { console.warn('PvP unavailable:', e); }
             }
         }
@@ -968,7 +1003,7 @@ async function onLoaded(gltf) {
         if (IS_MUSEUM) {
             try {
                 const { createWeather } = await import('./weather.js');
-                weather = createWeather({ THREE, scene, camera, phys, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d.cloud; weatherDark = d.dark; weatherNight = d.night; applyLights(); } });
+                weather = createWeather({ THREE, scene, camera, phys, forceNight: PVP ? 1 : null, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d.cloud; weatherDark = d.dark; weatherNight = d.night; applyLights(); } });
                 weather.setSkyOverlay?.((cv, info) => clouds?.paintSky(cv, info));      // photos: the soft clouds are painted into the sky picture
             } catch (e) { console.warn('Weather unavailable:', e); }
         }
@@ -994,7 +1029,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1381,6 +1416,12 @@ function canLetGo() {                                      // letting go of a ra
 }
 function doJump() {
     if (slide && !canLetGo()) return;
+    if (slide && PVP && phys?.vertical) {                      // the arena: leap off a rail from any point, carrying on the way you were sliding
+        const sp = slide.speed || 5, hx = slide.hx || 0, hz = slide.hz || 0;
+        slide = null; hop = null;
+        phys.setVy(6.4); drift.x = hx * sp * 0.9; drift.z = hz * sp * 0.9; drift.t = 0;
+        return;
+    }
     slide = null;
     if (phys?.vertical) { phys.jump(PVP ? 6.4 : 5.2); return; }                    // museum: a real jump through the physics
     if (jumpY > 0 || jumpV !== 0) return;                              // bedroom: the floor is flat, so the eyes just hop
@@ -1401,8 +1442,8 @@ function updateKneel(dt) {
     if (Math.abs(want - kneel) < 0.001) kneel = want;
 }
 function syncCamera() {
-    camera.position.copy(player.pos);
-    camera.position.y -= kneel * KNEEL_DROP;
+    if (pvpDead && aerial) camera.position.set(aerial.x, aerial.y, aerial.z);
+    else { camera.position.copy(player.pos); camera.position.y -= kneel * KNEEL_DROP; }
     camera.rotation.set(player.pitch, player.yaw, 0);
     camera.updateMatrixWorld();
 }
@@ -2118,7 +2159,7 @@ function frame() {
     syncCamera();
     camera.getWorldDirection(aim);
     mp?.update(dt);
-    pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update();
+    pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update(); deadHeads?.update();
     toss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }
     weather?.update(dt);
     ties?.update(dt);

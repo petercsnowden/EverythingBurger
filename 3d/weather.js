@@ -416,7 +416,7 @@ function createMist(THREE, levels) {
 }
 
 
-export function createWeather({ THREE, scene, camera, phys = null, onDim = null, skyDomes = [], getPT = () => null }) {
+export function createWeather({ THREE, scene, camera, phys = null, onDim = null, skyDomes = [], getPT = () => null, forceNight = null }) {
     const group = new THREE.Group();
     group.name = 'weather';
     scene.add(group);
@@ -424,7 +424,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     const mist = createMist(THREE, WEATHER.mistLevels); group.add(mist.group); mist.group.visible = false;
     const stars = createStars(THREE); group.add(stars.points); stars.points.visible = false;
     const params = new URLSearchParams(location.search);
-    const forcedNight = params.get('night') !== null ? Math.min(1, Math.max(0, +params.get('night') || 0)) : null;       // ?night=1 (or 0) to test
+    const forcedNight = forceNight !== null ? forceNight : params.get('night') !== null ? Math.min(1, Math.max(0, +params.get('night') || 0)) : null;       // ?night=1 (or 0) to test
     const nightNow = () => forcedNight !== null ? forcedNight : nightAt(Date.now());
     for (const d of skyDomes) { d.basic.fog = false; d.emissive.fog = false; d.basic.needsUpdate = d.emissive.needsUpdate = true; }     // the far sky is not fogged: it gets its own haze
     let sky = null;                                       // paints cloud onto a copy of the sky picture (made the first time a photo needs it)

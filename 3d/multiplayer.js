@@ -711,7 +711,9 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         faceUrl(k) { faceUrls[k] ??= faceCanvas(k).toDataURL(); return faceUrls[k]; },
         flashAt,
         sendHit(k, p, by) { send({ t: 'hit', k, p: p.map(x => round(x)), ...(Number.isInteger(by) ? { by } : {}) }); },
-        pvpMode, setHearts, setPvpHandler(h) { pvpHandler = h; },
+        headModel(id) { const g = new THREE.Group(); g.add(headFor(id)); g.scale.setScalar(pvpMode ? PVP_HEAD_SCALE : 1); return g; },          // a copy of somebody's head (the arena drops it where they fall)
+        pvpMode, setHearts, sendFall() { send({ t: 'pvpfall' }); },
+        others() { return [...avatars.values()].filter(a => !a.hp?.dead).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, setPvpHandler(h) { pvpHandler = h; },
         nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };

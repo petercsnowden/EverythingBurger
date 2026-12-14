@@ -58,7 +58,7 @@ export class RoomLogic {
 
     connect(conn) {
         conn.id = this.nextId++;
-        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now(), seen: this.now(), hearts: PVP.hearts, kills: 0, deaths: 0, deadUntil: 0, lastLoss: 0 });
+        this.players.set(conn.id, { conn, name: null, pose: null, tokens: LIMITS.burst, last: this.now(), seen: this.now(), hearts: PVP.hearts, kills: 0, deaths: 0, deadUntil: 0, lastLoss: 0, dmg: new Map() });
         if (this.pvpOn && !this.pvp) this.#pvpStart();
         return conn.id;
     }
@@ -118,6 +118,7 @@ export class RoomLogic {
             }
             case 'photo': return this.#photo(conn, me, m);
             case 'toss': return this.#toss(conn, m);
+            case 'pvpfall': return this.#pvpFall(conn);
             case 'hit': return this.#hit(conn, m);
             case 'flash': return this.#broadcast({ t: 'flash', id: conn.id }, conn.id);      // "I took a photo": everyone else sees a flash
             case 'react': {                                                                    // a little face over your head: 0 happy, 1 angry, 2 laughing
@@ -270,7 +271,7 @@ export class RoomLogic {
     }
     #pvpStart() {
         this.pvp = { phase: 'game', until: this.now() + PVP.gameMs, round: ++this.pvpRound };
-        for (const p of this.players.values()) { p.hearts = PVP.hearts; p.kills = 0; p.deaths = 0; p.deadUntil = 0; }
+        for (const p of this.players.values()) { p.hearts = PVP.hearts; p.kills = 0; p.deaths = 0; p.deadUntil = 0; p.dmg.clear(); }
         this.#broadcast({ t: 'pvp', op: 'start', round: this.pvp.round, left: PVP.gameMs });
         this.#pvpSend();
     }
@@ -297,11 +298,26 @@ export class RoomLogic {
         const t = this.now();
         let changed = false;
         for (const [id, p] of this.players) if (p.deadUntil && t >= p.deadUntil) {
-            p.deadUntil = 0; p.hearts = PVP.hearts; changed = true;
+            p.deadUntil = 0; p.hearts = PVP.hearts; p.dmg.clear(); changed = true;
             this.#broadcast({ t: 'pvp', op: 'respawn', id });
         }
         if (t >= this.pvp.until) { if (this.pvp.phase === 'game') this.#pvpEnd(); else this.#pvpStart(); return; }
         if (changed) this.#pvpSend();
+    }
+    #pvpFall(conn) {                                                      // somebody fell off the map and was sent back: that is a death, and the point goes to whoever hurt them most
+        const me = this.players.get(conn.id), t = this.now();
+        if (!me || !this.pvp || this.pvp.phase !== 'game' || me.deadUntil) return;
+        let best = null, bestId = -1;
+        for (const [id, d] of me.dmg) {                                   // (most damage; on a tie, the most recent hit)
+            const who = this.players.get(id);
+            if (!who || !who.name || id === conn.id) continue;
+            if (!best || d.n > best.n || (d.n === best.n && d.last > best.last)) { best = d; bestId = id; }
+        }
+        me.hearts = 0; me.deadUntil = t + PVP.respawnMs; me.deaths++;
+        const hitter = best ? this.players.get(bestId) : null;
+        if (hitter) hitter.kills++;
+        this.#broadcast({ t: 'pvp', op: 'kill', by: hitter ? bestId : -1, id: conn.id, byName: hitter?.name ?? '', name: me.name, fall: true });
+        this.#pvpSend();
     }
     #pvpHit(conn, m) {                                                    // the player who was hit says who threw it
         const me = this.players.get(conn.id), t = this.now();
@@ -311,6 +327,7 @@ export class RoomLogic {
         if (!hitter || !hitter.name) return;                              // only a hit from another player counts
         me.lastLoss = t;
         me.hearts = Math.max(0, me.hearts - 1);
+        const d = me.dmg.get(by) ?? { n: 0, last: 0 }; d.n++; d.last = t; me.dmg.set(by, d);          // (who has hurt me this life, how much, and when last)
         if (me.hearts === 0) {
             me.deadUntil = t + PVP.respawnMs; me.deaths++; hitter.kills++;
             this.#broadcast({ t: 'pvp', op: 'kill', by, id: conn.id, byName: hitter.name, name: me.name });

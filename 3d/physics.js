@@ -20,7 +20,7 @@ const JENGA_GRIP = 0.85, JENGA_HELD = 0.15;   // Jenga blocks grip hard while th
 const G_FOCUS  = 0x0010FFD7;   // autofocus rays: they ignore the player-only blockers and the invisible wall
 
 export async function createPhysics({
-    THREE, chairNodes = [], propNodes = [], blockNodes = [], floorPads = [], solidBoxes = [], statics = [], scenery = [], boundary = null, obstacles = [], playerBoxes = [], room = null,
+    THREE, chairNodes = [], propNodes = [], blockNodes = [], floorPads = [], solidBoxes = [], statics = [], scenery = [], boundary = null, obstacles = [], playerBoxes = [], room = null, outOfBounds = null,
     floorTop = 0, ceilingY, playerStart,
     vertical = false,            // true: the visitor has gravity and can climb stairs (the museum); false: flat floor (the bedroom)
     bouncy = null,               // (x, z, feetY) => true where landing should spring you back up (the bed)
@@ -174,7 +174,7 @@ export async function createPhysics({
             if (vy > 0) { if (m.y < dy - 0.03 && jumpGrace <= 0) vy = 0; }                                          // rising: only a bumped head ends it (stepping up a stair must never cancel a jump)
             else if (grounded || m.y > dy + 1e-4) vy = 0;
             if (grounded && vyBefore < -1.5 && jumpGrace <= 0 && bouncy?.(player.x, player.z, player.y - FOOT)) { vy = Math.min(-vyBefore * 0.75, 6.5); grounded = false; sinceGround = 1; jumpGrace = 0.14; }     // springy landing: the bed throws you back up
-            if (player.y - FOOT < respawnBelow) { const r = respawn ?? playerStart; teleportPlayer(r.x, r.z, r.y ?? floorTop); onRespawn?.(); }
+            if (player.y - FOOT < respawnBelow || outOfBounds?.(player.x, player.z)) { const r = respawn ?? playerStart; teleportPlayer(r.x, r.z, r.y ?? floorTop); onRespawn?.(); }
         }
         playerBody.setNextKinematicTranslation({ x: player.x, y: vertical ? player.y : playerBody.translation().y, z: player.z });
         return { x: player.x, y: player.y - FOOT, z: player.z };
