@@ -604,6 +604,44 @@ export async function createPhysics({
         return false;
     }
 
+    /* ---- rails: is the player standing on a thin top (the ground falls away on both sides), and which way does it run? ---- */
+    function groundY(x, fromY, z) {
+        const h = world.castRay(new RAPIER.Ray({ x, y: fromY, z }, { x: 0, y: -1, z: 0 }), 12, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC, G_SURFACE, playerCollider);
+        return h ? fromY - (h.timeOfImpact ?? h.toi ?? 0) : -Infinity;
+    }
+    function railProbe(x, z, refY, hx, hz, tol) {                  // the height of a rail that runs along (hx, hz) under (x, z), or null
+        const g = groundY(x, refY + 0.6, z); if (g === -Infinity || Math.abs(g - refY) > tol) return null;
+        const px = -hz, pz = hx, d = 0.5;
+        if (groundY(x + px * d, g + 0.6, z + pz * d) > g - 0.4 || groundY(x - px * d, g + 0.6, z - pz * d) > g - 0.4) return null;
+        return g;
+    }
+    function findRail(x, z, feetY, lookX, lookZ) {                  // standing on a rail? returns the way to slide (downhill along the rail; on a level one, the way you are looking), or null
+        let best = null, bestScore = -Infinity;
+        for (let k = 0; k < 16; k++) {
+            const a = k / 16 * Math.PI * 2, hx = Math.cos(a), hz = Math.sin(a);
+            const g0 = railProbe(x, z, feetY, hx, hz, 0.45); if (g0 === null) continue;
+            const g1 = railProbe(x + hx * 0.7, z + hz * 0.7, feetY, hx, hz, 1.4); if (g1 === null) continue;       // it has to carry on a little way ahead
+            const score = (g0 - g1) * 2 + (hx * lookX + hz * lookZ) * 0.4;
+            if (score > bestScore) { bestScore = score; best = { hx, hz }; }
+        }
+        return best;
+    }
+    function railSteer(x, z, feetY, hx, hz, reach) {                // while sliding: bend gently to stay on the rail; null when the rail ends
+        for (const da of [0, 0.12, -0.12, 0.26, -0.26, 0.42, -0.42]) {
+            const c = Math.cos(da), s = Math.sin(da), nx = hx * c - hz * s, nz = hx * s + hz * c;
+            if (railProbe(x + nx * reach, z + nz * reach, feetY, nx, nz, 1.4) !== null) return { hx: nx, hz: nz };
+        }
+        return null;
+    }
+    /* Snowballs: a few snowballs gather into one big ball that can be pushed along (it collides with the visitor like a fallen fish does). */
+    function addSnowball(pos, radius) {
+        const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setCcdEnabled(true).setLinearDamping(0.25).setAngularDamping(0.35));
+        const collider = world.createCollider(RAPIER.ColliderDesc.ball(radius).setMass(snowMass(radius)).setRestitution(0.08).setFriction(1.0).setCollisionGroups(G_FISH), body);
+        pushables.set(body.handle, body);
+        return { body, collider };
+    }
+    const snowMass = r => 90 * r * r * r * 4.19;
+    function resizeSnowball(s, radius) { s.collider.setRadius(radius); s.collider.setMass(snowMass(radius)); }
     /* A grabbable small thing added after the start (the flashlights). */
     function addProp(node, mass = 0.4) { return addItem(node, { mass, small: true }); }
     /* Where could something be set down on a ledge or rail? Drops rays over a grid and keeps the spots where the top is thin (the ground falls away at least
@@ -620,7 +658,7 @@ export async function createPhysics({
     }
     return {
         RAPIER, world, chairs: items, movePlayer, teleportPlayer, step, resetChairs,
-        pickChair, grab, release, shove, jump, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
+        pickChair, grab, release, shove, jump, findRail, railSteer, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
     };
 }

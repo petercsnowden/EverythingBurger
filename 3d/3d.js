@@ -1092,6 +1092,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen) { toss.throwBall(); return; }
     if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && tryStartSlide()) return;      // (on a rail, Shift slides instead of kneeling)
     if (e.code === 'Digit9' && !e.repeat && entered && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { jumpOn = !jumpOn; toast(jumpOn ? 'Jumping on (Space)' : 'Jumping off', 1500); return; }
     if (e.code === 'Space' && !e.repeat && phys && entered) {
         camera.getWorldDirection(aim);
@@ -1221,9 +1222,22 @@ function look(dx, dy) {
     player.pitch = THREE.MathUtils.clamp(player.pitch - dy * LOOK_SPEED / zoom, -1.45, 1.45);
 }
 
+/* ------------------------------------------------------------------ sliding down a rail (press Shift while standing on one) */
+const SLIDE_SPEED = 7;
+let slide = null;
+function tryStartSlide() {
+    if (!phys?.vertical || slide) return false;
+    camera.getWorldDirection(aim);
+    const h = phys.findRail(player.pos.x, player.pos.z, player.pos.y - EYE_ABOVE_FEET, aim.x, aim.z);
+    if (!h) return false;
+    slide = { hx: h.hx, hz: h.hz, speed: 1.5 };
+    return true;
+}
+
 /* ------------------------------------------------------------------ jumping (press 9 to turn it on, then Space) */
 let jumpOn = false, jumpY = 0, jumpV = 0, jumpBase = 0;
 function doJump() {
+    slide = null;
     if (phys?.vertical) { phys.jump(5.2); return; }                    // museum: a real jump through the physics
     if (jumpY > 0 || jumpV !== 0) return;                              // bedroom: the floor is flat, so the eyes just hop
     jumpBase = player.pos.y; jumpV = 4.4;
@@ -1847,7 +1861,15 @@ function step(dt) {
     }
     if (entered || isTouch) {
         let dx = 0, dz = 0;
-        if (f || s) {
+        if (slide) {                                    // sliding down a rail: it carries you until the rail ends (any move key, or Space, lets go)
+            if (f || s || !phys?.vertical || modalOpen) slide = null;
+            else {
+                slide.speed = Math.min(SLIDE_SPEED, slide.speed + 10 * dt);
+                const h = phys.railSteer(player.pos.x, player.pos.z, player.pos.y - EYE_ABOVE_FEET, slide.hx, slide.hz, Math.max(0.7, slide.speed * dt * 3));
+                if (!h) slide = null; else { slide.hx = h.hx; slide.hz = h.hz; dx = h.hx * slide.speed * dt; dz = h.hz * slide.speed * dt; }
+            }
+        }
+        if (!slide && (f || s)) {
             tmp.set(s, f); if (tmp.length() > 1) tmp.normalize();
             const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED) * kneel);
             fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));

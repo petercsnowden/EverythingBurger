@@ -6,6 +6,7 @@ export const TOSS = {
     ballSpeed: 11,           // m/s
     ballCooldown: 0.35,      // seconds between throws
     ballLife: 14,            // a ball disappears after this many seconds
+    snowLife: 50,            // a snowball lasts longer, so a few can be gathered up into a big one
     maxBalls: 12,            // ...or when there are more than this many in the room (oldest goes first)
     tapTime: 0.22,           // holding the mouse button longer than this starts pulling the bow
     drawTime: 0.9,           // seconds of pulling for a full draw
@@ -256,7 +257,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         const mesh = makeBall(egg);
         mesh.position.copy(pos); scene.add(mesh);
         const body = phys.addBall(pos, vel, mine, BALL_R);
-        balls.push({ mesh, body, born: performance.now(), mine, egg, pv: vel.clone() });
+        balls.push({ mesh, body, born: performance.now(), mine, egg, pv: vel.clone(), snow: !egg && getWeather?.()?.kind === 'snow' });
         while (balls.length > TOSS.maxBalls) removeBall(0);
     }
     function removeBall(i) {
@@ -729,7 +730,48 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
 
     /* ------------------------------------------------------------ each frame */
     const _sp = new THREE.Vector3();
+    /* ------------------------------------------------------------ big snowballs
+       Four snowballs lying close together pack into one big snowball. It can be pushed along by walking into it, and every snowball it rolls over sticks to it and makes it a little bigger. */
+    const bigs = [], bigGeo = new THREE.IcosahedronGeometry(1, 3), bigMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+    { const P = bigGeo.attributes.position, v = new THREE.Vector3();                         // (lumpy, not a perfect sphere)
+      for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i); const n = Math.sin(v.x * 7.3 + v.y * 3.1) * Math.sin(v.z * 6.1 - v.x * 2.3) * 0.045; v.multiplyScalar(1 + n); P.setXYZ(i, v.x, v.y, v.z); }
+      bigGeo.computeVertexNormals(); }
+    const SNOW_R0 = 0.36, SNOW_RMAX = 1.1, SNOW_GROW = 0.045;
+    let snowT = 0;
+    function makeBigSnowball(at) {
+        if (!phys.addSnowball) return;
+        const s = phys.addSnowball({ x: at.x, y: at.y + SNOW_R0 - BALL_R, z: at.z }, SNOW_R0);
+        const mesh = new THREE.Mesh(bigGeo, bigMat); mesh.scale.setScalar(SNOW_R0); scene.add(mesh);
+        bigs.push({ mesh, s, R: SNOW_R0, born: performance.now() });
+        if (bigs.length > 3) removeBig(0);
+    }
+    function removeBig(i) { const b = bigs[i]; scene.remove(b.mesh); phys.removeBody(b.s.body); bigs.splice(i, 1); }
+    function updateSnow(dt) {
+        for (let i = bigs.length - 1; i >= 0; i--) {                                         // each big one: follow its body, eat any snowball it touches
+            const g = bigs[i], t = g.s.body.translation(), r = g.s.body.rotation();
+            g.mesh.position.set(t.x, t.y, t.z); g.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+            if (t.y < -200 || performance.now() - g.born > 300000) { removeBig(i); continue; }
+            for (let j = balls.length - 1; j >= 0; j--) {
+                const b = balls[j]; if (!b.snow) continue;
+                const p = b.body.translation(); if (Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z) > g.R + BALL_R + 0.06) continue;
+                removeBall(j); g.R = Math.min(SNOW_RMAX, g.R + SNOW_GROW); phys.resizeSnowball(g.s, g.R); g.mesh.scale.setScalar(g.R);
+            }
+        }
+        snowT += dt; if (snowT < 0.25) return; snowT = 0;                                    // four resting snowballs close together make a big one
+        const rest = balls.filter(b => { if (!b.snow) return false; const l = b.body.linvel(); return l.x * l.x + l.y * l.y + l.z * l.z < 4; });
+        for (const a of rest) {
+            const pa = a.body.translation(), group = rest.filter(b => { const p = b.body.translation(); return Math.hypot(p.x - pa.x, p.y - pa.y, p.z - pa.z) < 0.9; });
+            if (group.length < 4) continue;
+            const four = group.slice(0, 4); let cx = 0, cy = 1e9, cz = 0;
+            for (const b of four) { const p = b.body.translation(); cx += p.x / 4; cz += p.z / 4; cy = Math.min(cy, p.y); }
+            for (const b of four) removeBall(balls.indexOf(b));
+            makeBigSnowball({ x: cx, y: cy, z: cz });
+            return;
+        }
+    }
+
     function update(dt) {
+        updateSnow(dt);
         ballCool = Math.max(0, ballCool - dt); bowCool = Math.max(0, bowCool - dt); hitCool = Math.max(0, hitCool - dt);
 
         if (holding) {
@@ -759,7 +801,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             b.mesh.position.set(t.x, t.y, t.z); b.mesh.quaternion.set(r.x, r.y, r.z, r.w);
             checkScore(b, t);
             if (b.egg && checkEggCrack(b, t, b.body.linvel())) { removeBall(i); continue; }
-            if (performance.now() - b.born > TOSS.ballLife * 1000 || t.y < -200) { removeBall(i); continue; }
+            if (performance.now() - b.born > (b.snow ? TOSS.snowLife : TOSS.ballLife) * 1000 || t.y < -200) { removeBall(i); continue; }
             if (!b.mine && hitCool <= 0) {
                 const lv = b.body.linvel();
                 if (Math.hypot(lv.x, lv.y, lv.z) > 3 && distToSegment(_sp.set(t.x, t.y, t.z), _top, _bot) < TOSS.hitRadius) {
@@ -831,5 +873,5 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         for (const a of arrows) if (!a.stuck) out.push({ x: a.p.x, y: a.p.y, z: a.p.z, vx: a.v.x, vy: a.v.y, vz: a.v.z, r: 0.04 });
         return out;
     }
-    return { update, movers, firework, waterSplash, setPhotoGlow, spawnArrow, spawnBall, crackEgg, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
+    return { update, get snowDebug() { return balls.map(b => [b.snow, +b.body.translation().y.toFixed(2), +Math.hypot(b.body.linvel().x, b.body.linvel().y, b.body.linvel().z).toFixed(2)]); }, get snowballs() { return bigs.map(b => +b.R.toFixed(3)); }, movers, firework, waterSplash, setPhotoGlow, spawnArrow, spawnBall, crackEgg, throwBall, pressStart, pressEnd, cancel, get drawing() { return drawing; }, get holding() { return holding; } };
 }
