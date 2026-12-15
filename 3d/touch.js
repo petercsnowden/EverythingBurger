@@ -64,8 +64,13 @@ export function createTouchUI({ prefs, savePrefs, has, grab, release, throwBall,
     }
 
     /* ---- buttons ---- */
-    snapB.addEventListener('click', () => snap());
-    ball.addEventListener('click', () => { throwBall(); navigator.vibrate?.(10); });
+    /* These fire on the press itself, not on the click: with another thumb already down (walking), iPad and iPhone can drop the click. */
+    const onPress = (btn, fn) => {
+        btn.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && e.button !== 0) return; e.preventDefault(); fn(); });
+        btn.addEventListener('click', e => { if (e.detail === 0) fn(); });                  // (a screen reader or the keyboard: a click with no press before it)
+    };
+    onPress(snapB, () => snap());
+    onPress(ball, () => { throwBall(); navigator.vibrate?.(10); });
 
     let carrying = false;                                                       // held down with a finger (or toggled by a screen reader)
     const down = e => {

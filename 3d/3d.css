@@ -969,3 +969,6 @@ body.photo-on #fish-tag, body.photo-on #fish-banner, body.album-on #fish-tag { d
 
 /* the Jump button is on everywhere now; in the arena it is the biggest one */
 #t-jump { background: var(--orange); }
+
+/* touch buttons: they react to the press at once, never start a page gesture, and work while a thumb is already walking */
+.tbtn, #t-menu button { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }

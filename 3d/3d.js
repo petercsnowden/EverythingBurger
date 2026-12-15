@@ -126,10 +126,12 @@ const $ = id => document.getElementById(id);
 const canvas = $('stage');
 const params = new URLSearchParams(location.search);
 const PVP = IS_MUSEUM && params.has('pvp');            // the PvP arena: a copy of the museum in its own room, with hearts and rounds
-const isTouch = params.has('touch') || matchMedia('(pointer: coarse)').matches;      // (?touch pretends to be a phone, for testing on a computer)
+// An iPad can pass for a Mac, so it is spotted by its touch screen. It always gets the touch controls, even with a keyboard or trackpad attached (Safari on an iPad cannot capture the mouse, and with a trackpad the iPad stops saying it is "coarse"):
+// the keyboard still walks and works the shortcuts, and a trackpad or mouse drags to look.
+const iPadOS = navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);
+const isTouch = params.has('touch') || iPadOS || matchMedia('(pointer: coarse)').matches;      // (?touch pretends to be a phone, for testing on a computer)
 if (isTouch) document.body.classList.add('touch');
 // Phones and tablets (an iPad can pass for a Mac, so it is spotted by its touch screen) get the "lite" models: the same rooms with smaller pictures on the walls, so they fit in the device's graphics memory.
-const iPadOS = navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);
 const LITE = (isTouch || iPadOS || insideLaptop || params.has('lite')) && !params.has('hd');
 let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
 try { ULTRA = LITE && (params.has('ultra') || localStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
@@ -755,6 +757,15 @@ let camPanelAvailable = false, camPanelOpen = false;
 let camPanelOpenedAt = 0;                    // when the panel last opened (so the same Esc press can't also close it)
 let relockOnClick = false;                   // set when Esc closes the panel: the next click on the scene captures the mouse again
 
+/* The selfie's own field of view (degrees): hold Tab and scroll to change it (or use the Camera panel). It is remembered. */
+let selfieFov = 70;
+try { const v = +localStorage.getItem('eb_selfie_fov'); if (v >= 30 && v <= 120) selfieFov = v; } catch { /* fine */ }
+let fovShown = 0, selfieFovSync = null;
+function setSelfieFov(v) {
+    selfieFov = THREE.MathUtils.clamp(Math.round(v), 30, 120);
+    try { localStorage.setItem('eb_selfie_fov', String(selfieFov)); } catch { /* fine */ }
+    selfieFovSync?.(); toast(`Selfie field of view: ${selfieFov}\u00b0`, 1100);
+}
 let photoLabels = true;                      // paint other people's names and reactions onto photos
 try { photoLabels = localStorage.getItem('everythingBurger.photoLabels') !== '0'; } catch { /* storage unavailable */ }
 function camText() {
@@ -881,6 +892,17 @@ function setupCameraPanel() {
         inp.addEventListener('pointerup', () => inp.blur());
         shows.push(show); show();
         panel.append(lab);
+    }
+    {   // the selfie's field of view (also: hold Tab and scroll)
+        const lab = document.createElement('label'), out = document.createElement('output'), inp = document.createElement('input');
+        inp.type = 'range'; inp.min = 30; inp.max = 120; inp.step = 1;
+        const h = document.createElement('span'); h.className = 'lp-hint'; h.innerHTML = '<span>zoomed in</span><span>wide · hold Tab and scroll</span>';
+        lab.append(document.createTextNode('Selfie field of view'), out, inp, h);
+        const show = () => { out.textContent = `${selfieFov}\u00b0`; inp.value = selfieFov; };
+        inp.addEventListener('input', () => { selfieFov = Number(inp.value); show(); });
+        inp.addEventListener('change', () => { try { localStorage.setItem('eb_selfie_fov', String(selfieFov)); } catch { /* fine */ } inp.blur(); });
+        inp.addEventListener('pointerup', () => inp.blur());
+        selfieFovSync = show; show(); panel.append(lab);
     }
     // Focus distance: a slider over every distance from FOCUS.min to FOCUS.max (spaced so near and far feel alike),
     // plus an Auto button. Moving the slider switches to manual focus; the Near / Far buttons move it too.
@@ -1392,6 +1414,7 @@ canvas.addEventListener('mousemove', e => {
 // Drag to look (mouse when not locked). On a touch screen one thumb walks (a floating stick) and the other looks;
 // on the looking side, pressing and holding draws the bow and letting go shoots, a quick tap shoves / opens a photo.
 const touchState = { l: null, r: null };
+let dragInfo = null;
 const moveSide = () => (touchPrefs.lefty ? 'r' : 'l'), lookSide = () => (touchPrefs.lefty ? 'l' : 'r');
 canvas.addEventListener('pointerdown', e => {
     if (photo.state !== 'idle' || albumOpen || modalOpen) return;
@@ -1418,12 +1441,13 @@ canvas.addEventListener('pointerdown', e => {
         const side = e.clientX < innerWidth / 2 ? 'l' : 'r';
         if (touchState[side]) return;
         const bow = side === lookSide() && !!toss && !!phys;
-        touchState[side] = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, lx: e.clientX, ly: e.clientY, bow, moved: false, t0: performance.now() };
+        const target = !!(wall?.pick?.(e.clientX, e.clientY) || (pvpBtn && !pvpDead && pvpBtn.pick(e.clientX, e.clientY)));      // (this touch landed on a wall photo or the PvP button: it is a tap first, a thumb second)
+        const ts = touchState[side] = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, lx: e.clientX, ly: e.clientY, bow, moved: false, t0: performance.now(), target, shown: false };
         if (bow) toss.pressStart();                                                    // (turns into a drawn bow if the thumb stays put)
         touchUI?.dismissCoach();
-        placeStick(side, e.clientX, e.clientY);
+        if (!target) setTimeout(() => { if (touchState[side] === ts && !ts.shown) { ts.shown = true; placeStick(side, ts.x, ts.y); } }, 160);      // (the round stick only appears once a thumb has stayed down or moved: a quick tap never flashes it)
     } else if (!pointerLocked) {
-        dragId = e.pointerId;
+        dragId = e.pointerId; dragInfo = { x: e.clientX, y: e.clientY, t0: performance.now(), moved: false };
         canvas.classList.add('looking');
     }
     canvas.setPointerCapture(e.pointerId);
@@ -1434,6 +1458,7 @@ canvas.addEventListener('pointermove', e => {
             const t = touchState[side];
             if (!t || t.id !== e.pointerId) continue;
             if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 12) t.moved = true;
+            if (t.moved && !t.shown) { t.shown = true; placeStick(side, t.x, t.y); }
             if (side === lookSide()) {
                 if (t.bow && !toss.drawing && Math.hypot(e.clientX - t.x, e.clientY - t.y) > 16) { toss.cancel(); t.bow = false; }     // it was a swipe to look, not a hold
                 const aimSlow = t.bow && toss.drawing ? 0.6 : 1;                                                                        // steadier while aiming
@@ -1444,11 +1469,15 @@ canvas.addEventListener('pointermove', e => {
             moveStick(side, t);
         }
     } else if (dragId === e.pointerId) {
+        if (dragInfo && Math.hypot(e.clientX - dragInfo.x, e.clientY - dragInfo.y) > 6) dragInfo.moved = true;
         look(e.movementX, e.movementY);
     }
 });
 const endPointer = e => {
-    if (dragId === e.pointerId) { dragId = null; canvas.classList.remove('looking'); }
+    if (dragId === e.pointerId) {
+        dragId = null; canvas.classList.remove('looking');
+        if (isTouch && dragInfo && !dragInfo.moved && e.type !== 'pointercancel' && performance.now() - dragInfo.t0 < 400) tapAction(dragInfo.x, dragInfo.y);      // (a click with a trackpad or mouse on a tablet: shove / open the photo under the pointer)
+    }
     for (const side of ['l', 'r']) {
         const t = touchState[side];
         if (t?.id !== e.pointerId) continue;
@@ -1460,7 +1489,7 @@ const endPointer = e => {
                 if (toss.pressEnd()) tapAction(t.x, t.y);                // a quick tap
                 else if (wasDrawing) navigator.vibrate?.(15);            // the arrow left the bow
             }
-        } else if (!t.bow && !t.moved && side === lookSide() && e.type !== 'pointercancel' && performance.now() - t.t0 < 350) tapAction(t.x, t.y);       // (no bow here: a quick tap still shoves / opens a photo)
+        } else if (!t.bow && !t.moved && (side === lookSide() || t.target) && e.type !== 'pointercancel' && performance.now() - t.t0 < 350) tapAction(t.x, t.y);       // (no bow here: a quick tap still shoves / opens a photo)
     }
 };
 canvas.addEventListener('pointerup', endPointer);
@@ -1652,6 +1681,8 @@ function syncCamera() {
         camera.position.copy(eyeAt).addScaledVector(fwd, d);
         camera.rotation.set(0, player.yaw + Math.PI, 0);
     }
+    const fovWant = want ? selfieFov : THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(BASE_FOV) / 2) / zoom));
+    if (Math.abs(camera.fov - fovWant) > 0.01 && photo.state === 'idle') { camera.fov = fovWant; camera.updateProjectionMatrix(); }          // (the selfie has its own field of view)
     if (want !== selfieLive && photo.state === 'idle') {
         selfieLive = want;
         if (!want) mp?.self?.photoShow(false);
@@ -1688,6 +1719,7 @@ canvas.addEventListener('wheel', e => {
     if (photo.state !== 'idle' || albumOpen || modalOpen) return;
     e.preventDefault();
     if (focusManual != null && blurOn()) { nudgeFocus(e.deltaY < 0 ? 1.06 : 1 / 1.06); return; }   // manual focus is set: the wheel moves it (scroll up = farther)
+    if (selfieLive) { setSelfieFov(selfieFov + (e.deltaY < 0 ? -4 : 4)); return; }                          // (holding Tab for a selfie: the wheel changes how wide it is)
     zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12);                                                                   // otherwise the wheel zooms, as before
 }, { passive: false });
 // Scrolling over the Focus buttons always adjusts the focus (handy when the mouse isn't captured).
@@ -1880,7 +1912,7 @@ async function takePhoto() {
         toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true); outside?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
         weather?.setVisible(false);         // (rain and snow are only for the live view)
-        photo.labels = photoLabels ? (mp?.labelSnapshot?.() ?? null) : null;      // (name tags and reactions are flat pictures the ray tracer can't draw: they are painted on at the end, if that is switched on)
+        photo.labels = photoLabels ? (mp?.labelSnapshot?.(photo.selfie ? headAt : null) ?? null) : null;      // (name tags and reactions are flat pictures the ray tracer can't draw: they are painted on at the end, if that is switched on)
         photo.labelCam = { inv: camera.matrixWorldInverse.clone(), proj: camera.projectionMatrix.clone() };
         mp?.setTagsVisible(false);
         // Depth of field: hand the tracer a camera with a lens, focused on whatever the crosshair points at.

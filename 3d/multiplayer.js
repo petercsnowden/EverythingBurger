@@ -786,7 +786,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
 
     function setTagsVisible(on) { for (const a of avatars.values()) { a.tag.visible = on; if (a.react) a.react.sprite.visible = on; } }
     /* what hangs over other people's heads right now (name tags and reaction faces), as pictures with a place in the world: a photo can paint them on afterwards */
-    function labelSnapshot() {
+    function labelSnapshot(selfAt = null) {                 // (selfAt: where your own head is, for a selfie: your name tag goes in the picture too)
         const out = [], v = new THREE.Vector3();
         const grab = sprite => {
             const img = sprite?.material?.map?.image; if (!img || !img.width) return;
@@ -795,6 +795,12 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             out.push({ img: c, p: v.clone(), w: sprite.scale.x, h: sprite.scale.y });
         };
         for (const a of avatars.values()) { if (!a.group.visible) continue; grab(a.tag); if (a.react) grab(a.react.sprite); }
+        if (selfAt && !hidden) {
+            const tg = makeTag(myName() || `Guest ${myId ?? ''}`.trim()), img = tg.material.map.image;
+            const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
+            out.push({ img: c, p: new THREE.Vector3(selfAt.x, selfAt.y + MULTIPLAYER.tag.height + 0.12, selfAt.z), w: tg.scale.x, h: tg.scale.y });
+            tg.material.map.dispose(); tg.material.dispose();
+        }
         return out;
     }
 
