@@ -1,3 +1,4 @@
+import { createStage } from './stage.js';
 import { sfx } from './sounds.js';
 /* The mirror: a tall mirror leaning on the end of the tie rack. Look into it and you see the room, and yourself (the camera head
    you are wearing, with your tie), as it really is right now. Press E at it to flip through the camera heads and pick one; the choice
@@ -22,7 +23,7 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
 
     /* the glass: a plane that shows a second picture of the scene taken from the mirrored eye */
     const RT_W = 512, RT_H = Math.round(RT_W * H / W / 8) * 8;
-    const rt = new THREE.WebGLRenderTarget(RT_W, RT_H, { type: THREE.HalfFloatType, samples: 4 });
+    const rt = new THREE.WebGLRenderTarget(RT_W, RT_H, { type: THREE.HalfFloatType, samples: isTouch ? 0 : 4 });      // (phones and tablets: a plainer, smaller-memory picture)
     const textureMatrix = new THREE.Matrix4();
     const glass = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.ShaderMaterial({
         uniforms: { tDiffuse: { value: rt.texture }, textureMatrix: { value: textureMatrix }, tint: { value: new THREE.Color(0.94, 0.97, 0.98) } },
@@ -139,8 +140,7 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
     mp?.onHeadLoaded?.(() => { shownPreview = -2; });             // (a head that was still loading when you flipped to it replaces its stand-in)
     function ensureStage() {
         if (R3) return;
-        R3 = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
-        R3.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); R3.setSize(300, 400, false); R3.outputColorSpace = THREE.SRGBColorSpace;
+        R3 = createStage({ THREE, main: renderer, canvas: cv, shared: isTouch });
         sScene = new THREE.Scene();
         sScene.add(new THREE.HemisphereLight(0xffffff, 0xcfc4b0, 2.2));
         const key = new THREE.DirectionalLight(0xffffff, 1.7); key.position.set(2, 3, 4); sScene.add(key);

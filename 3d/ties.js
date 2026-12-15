@@ -1,3 +1,4 @@
+import { createStage } from './stage.js';
 import { sfx } from './sounds.js';
 /* The tie rack: a clothes rail with nine ties hanging along it, the way clothes hang in a shop. Walk up to it and scroll to flip
    through them (the tie you are on turns to face you and its neighbours slide apart to make room), then press E (or the button)
@@ -97,7 +98,7 @@ export const tieDot = i => `<svg viewBox="0 0 48 48" aria-hidden="true" focusabl
 const ROD_Y = 4.29;                   // (in the rack's own units) the height the ties hang from in their own file
 const HANG_LIFT = 0.25;               // ...raised this much so their tops tuck over the bar (the bar's middle is at 4.57)
 
-export function createTies({ THREE, scene, camera, player, mp, loader = null, spot, isTouch = false, onModal = null, getMovers = null }) {
+export function createTies({ THREE, scene, camera, player, mp, loader = null, spot, isTouch = false, onModal = null, getMovers = null, renderer = null, shared = false }) {
     const gl = loader || new GLTFLoader();
     const root = new THREE.Group();
     root.name = 'tie-rack';
@@ -232,10 +233,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     let R3 = null, stageScene = null, stageCam = null, stageGroup = null, stageIndex = -1, raf = 0;
     function ensureStage() {
         if (R3) return;
-        R3 = new THREE.WebGLRenderer({ canvas: stageCv, antialias: true, alpha: true, preserveDrawingBuffer: true });
-        R3.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-        R3.setSize(300, 400, false);
-        R3.outputColorSpace = THREE.SRGBColorSpace;
+        R3 = createStage({ THREE, main: renderer, canvas: stageCv, shared });
         stageScene = new THREE.Scene();
         stageScene.add(new THREE.HemisphereLight(0xffffff, 0xcfc4b0, 2.1));
         const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(2, 3, 4); stageScene.add(key);
@@ -316,7 +314,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     let near = false;
     /* is the crosshair on the row of ties? (a ray from the eye, in the rack's own units, against a box around the hanging ties) */
     const _o = new THREE.Vector3(), _rd = new THREE.Vector3();
-    function lookingAtTies() {
+    function lookingAtTies(pad = 0) {
         let x0 = 1e9, x1 = -1e9, len = 0, any = false;
         for (const h of hangers) { if (!h) continue; any = true; x0 = Math.min(x0, h.x - h.halfW); x1 = Math.max(x1, h.x + h.halfW); len = Math.max(len, Number.isFinite(h.len) ? h.len : 2.7); }
         if (!any) return false;
@@ -324,8 +322,8 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         const ox = camera.position.x - spot.x, oz = camera.position.z - spot.z;
         _o.set((ox * cosY + oz * sinY) * inv, (camera.position.y - spot.y) * inv, (-ox * sinY + oz * cosY) * inv);
         _rd.set(_d.x * cosY + _d.z * sinY, _d.y, -_d.x * sinY + _d.z * cosY);
-        const lo = [x0 - 0.3, ROD_Y + HANG_LIFT - len - 0.1, -0.5], hi = [x1 + 0.3, ROD_Y + HANG_LIFT + 0.1, 0.5];
-        let tmin = 0, tmax = 3.6 * inv;                                                   // only within about 3.6 m
+        const lo = [x0 - 0.3 - pad, ROD_Y + HANG_LIFT - len - 0.1 - pad, -0.5 - pad], hi = [x1 + 0.3 + pad, ROD_Y + HANG_LIFT + 0.1 + pad, 0.5 + pad];
+        let tmin = 0, tmax = (isTouch ? 4.6 : 3.6) * inv;                                                   // only within about 3.6 m
         for (let a = 0; a < 3; a++) {
             const o = [_o.x, _o.y, _o.z][a], d = [_rd.x, _rd.y, _rd.z][a];
             if (Math.abs(d) < 1e-6) { if (o < lo[a] || o > hi[a]) return false; continue; }
@@ -335,11 +333,11 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         }
         return true;
     }
-    function checkNear() {
+    function checkNear() {                                                // (on a touch screen it is enough to be near and facing the rack roughly: aiming a crosshair at the ties is fiddly with a thumb)
         _p.set(player.pos.x - spot.x, 0, player.pos.z - spot.z);
         const dist = _p.length(), side = _p.dot(front);
-        let n = dist < 3.3 && side > 0.2 && Math.abs(player.pos.y - 1.41 - spot.y) < 2.2;
-        if (n) n = lookingAtTies();                                                                          // and looking straight at the ties
+        let n = dist < (isTouch ? 4.2 : 3.3) && side > 0.2 && Math.abs(player.pos.y - 1.41 - spot.y) < 2.2;
+        if (n) n = lookingAtTies(isTouch ? 1.4 : 0);                                                                          // and looking straight at the ties
         if (n !== near) { near = n; prompt.classList.toggle('on', near && !boxOpen); }
         if (boxOpen && prompt.classList.contains('on')) prompt.classList.remove('on');
     }

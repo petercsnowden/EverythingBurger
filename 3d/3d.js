@@ -6,13 +6,9 @@ import { RAIL_PATHS } from './rails.js';
 import { createPerf, TIERS } from './perf.js';
 import { sfx } from './sounds.js';
 
-/* The laptop in the bedroom shows the website, and the website has a link into this 3D page. Run inside that laptop it would be a
-   second room, a second physics world and a second visitor inside the first, so it just says so instead. */
+/* The laptop in the bedroom shows the website, and the website has a link into this 3D page. Run inside that laptop it is a second
+   copy of the world: it runs in the light (low-memory) mode, does not join multiplayer, and the room outside pauses while the laptop is open. */
 const insideLaptop = (() => { try { return window.self !== window.top && !!window.parent.document.getElementById('laptop-ui'); } catch { return false; } })();
-if (insideLaptop) {
-    document.body.innerHTML = '<div style="position:fixed;inset:0;display:grid;place-items:center;background:#FFE49F;color:#000;text-align:center;font:400 26px/1.25 Georgia,serif;padding:24px">You are already inside the 3D experience.<br>Close the laptop to get back to the room.</div>';
-    throw new Error('3D page opened inside the in-game laptop: stopped on purpose');
-}
 
 /* The room is drawn with ordinary real-time rendering. The path tracer is only loaded and run
    when you press "Take photo", so walking around costs nothing extra and the page starts fast. */
@@ -134,10 +130,17 @@ const isTouch = params.has('touch') || matchMedia('(pointer: coarse)').matches; 
 if (isTouch) document.body.classList.add('touch');
 // Phones and tablets (an iPad can pass for a Mac, so it is spotted by its touch screen) get the "lite" models: the same rooms with smaller pictures on the walls, so they fit in the device's graphics memory.
 const iPadOS = navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);
-const LITE = (isTouch || iPadOS || params.has('lite')) && !params.has('hd');
-const modelUrl = u => LITE ? u.replace(/\.glb$/, '-lite.glb') : u;
+const LITE = (isTouch || iPadOS || insideLaptop || params.has('lite')) && !params.has('hd');
+let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
+try { ULTRA = LITE && (params.has('ultra') || localStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
+const modelUrl = u => LITE ? u.replace(/\.glb$/, ULTRA ? '-ultra.glb' : '-lite.glb') : u;
+if (isTouch || iPadOS) {                                    // no pinch-zoom or double-tap zoom of the whole page (the picture and the buttons together); iPhones and iPads need the gesture events stopped by hand
+    for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+    document.addEventListener('touchmove', e => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+    document.documentElement.style.touchAction = 'manipulation';
+}
 let perfScale = 1;                                  // the automatic quality control (perf.js) lowers this on a slow computer
-const pixelRatio = () => Math.max(0.5, (LITE ? Math.max(1, Math.min(devicePixelRatio, 1.5, Math.sqrt(2.4e6 / Math.max(1, innerWidth * innerHeight)))) : Math.min(devicePixelRatio, 2)) * perfScale);      // (never more than about 2.4 million pixels on a phone or tablet)
+const pixelRatio = () => Math.max(0.5, (LITE ? Math.max(1, Math.min(devicePixelRatio, ULTRA ? 1 : 1.25, Math.sqrt((ULTRA ? 0.9e6 : 1.6e6) / Math.max(1, innerWidth * innerHeight)))) : Math.min(devicePixelRatio, 2)) * perfScale);      // (a phone or tablet never draws more than about 1.6 million pixels)      // (never more than about 2.4 million pixels on a phone or tablet)
 // Touch settings the player can change (the "More" menu): left-handed layout and how fast the right thumb turns the view.
 const touchPrefs = { lefty: false, look: 1 };
 try { Object.assign(touchPrefs, JSON.parse(localStorage.getItem('eb_touch') || '{}')); } catch { /* fine */ }
@@ -186,8 +189,12 @@ function pickArenaSpawn() {                              // somewhere a few metr
             const ang = Math.random() * Math.PI * 2, d = 9 + Math.random() * 14;
             const x = o.x + Math.cos(ang) * d, z = o.z + Math.sin(ang) * d;
             if (others.some(q => Math.hypot(q.x - x, q.z - z) < 7)) continue;                   // not right next to anybody
-            const gy = phys.groundAt(x, z, o.y + 6);
-            if (!Number.isFinite(gy) || Math.abs(gy - (o.y - EYE_ABOVE_FEET)) > 10) continue;     // (no floor there, or a different storey)
+            const top = phys.castSurface({ x, y: o.y + 60, z }, { x: 0, y: -1, z: 0 }, 140);       // (the highest solid thing there, so a spot inside a tower or under a roof is never picked)
+            const gy = top?.point ? top.point.y : -Infinity;
+            if (!Number.isFinite(gy) || gy > o.y + 6 || gy < o.y - 6) continue;                   // (no floor there, or a different storey)
+            if (phys.castSurface({ x, y: gy + 0.4, z }, { x: 0, y: 1, z: 0 }, 60)) continue;      // (something overhead: it is indoors)
+            let open = 0; for (let k = 0; k < 8; k++) { const a8 = k * Math.PI / 4, h8 = phys.castSurface({ x, y: gy + 1.2, z }, { x: Math.cos(a8), y: 0, z: Math.sin(a8) }, 6); if (!h8) open++; }
+            if (open < 3) continue;                                                                // (boxed in: a shaft, a pit or a small room)
             if (phys.barrierBetween(o.x, o.y, o.z, x, gy + 1, z)) continue;                    // (outside the museum)
             return { x, z, y: gy + 4 };
         }
@@ -203,6 +210,18 @@ function onOperatorForce(m) {                            // the operator moved m
         heldByOp = null;
         if (m.v) { drift.x = m.v[0]; drift.z = m.v[2]; drift.t = 0; phys?.setVy?.(m.v[1]); }
     }
+}
+/* Safety net: if somebody ever ends up shut in a small closed space (every way around them, and above, is close) and stays near the same spot for a while, put them back in the arena. */
+let stuckT = 0, stuckAnchor = null, stuckCheck = 0;
+function checkStuckInArena(dt) {
+    if (!PVP || !phys || !entered || pvpDead || slide || operator?.active) { stuckT = 0; return; }
+    stuckCheck -= dt; if (stuckCheck > 0) return; stuckCheck = 0.5;
+    const p = player.pos, fy = p.y - EYE_ABOVE_FEET;
+    if (!stuckAnchor || Math.hypot(p.x - stuckAnchor.x, p.z - stuckAnchor.z) > 8 || Math.abs(p.y - stuckAnchor.y) > 4) { stuckAnchor = { x: p.x, y: p.y, z: p.z }; stuckT = 0; return; }
+    let closed = !!phys.castSurface({ x: p.x, y: fy + 1.2, z: p.z }, { x: 0, y: 1, z: 0 }, 5);
+    for (let k = 0; closed && k < 8; k++) { const a = k * Math.PI / 4; if (!phys.castSurface({ x: p.x, y: fy + 1.2, z: p.z }, { x: Math.cos(a), y: 0, z: Math.sin(a) }, 5)) closed = false; }
+    stuckT = closed ? stuckT + 0.5 : 0;
+    if (stuckT >= 10) { stuckT = 0; stuckAnchor = null; toast('Stuck? Back into the arena!', 1800); respawnInArena(); }
 }
 function respawnInArena() {                              // back in: new round, or three seconds after being eliminated
     const at = pickArenaSpawn();
@@ -265,12 +284,16 @@ if (PVP) {                                               // the arena's welcome 
 /* ------------------------------------------------------------------ renderer */
 let renderer;
 try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: !LITE, powerPreference: 'high-performance' });      // (no smoothing of edges on phones and tablets: it costs a lot of graphics memory)
 } catch (e) {
     fatal('This page needs WebGL2, and your browser could not start it.');
     throw e;
 }
-canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); fatal('The browser ran out of graphics memory and stopped the 3D view. Close other tabs and reload this page.'); });
+canvas.addEventListener('webglcontextlost', e => {          // out of graphics memory: start again, once, in the lightest setting (and remember it on this device)
+    e.preventDefault();
+    if (LITE && !ULTRA) { try { localStorage.setItem('eb_ultra', '1'); } catch { /* fine */ } setTimeout(() => location.reload(), 400); return; }
+    fatal('The browser ran out of graphics memory and stopped the 3D view. Close other tabs and reload this page.');
+});
 renderer.setPixelRatio(pixelRatio());      // (phones and tablets: a lighter picture, far less graphics memory)
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -301,7 +324,7 @@ const sun = new THREE.DirectionalLight(SUN.color, SUN.intensity);
     sun.target.position.set(...SUN.aimAt);
     sun.position.copy(sun.target.position).addScaledVector(travel, -SUN.distance);
     sun.castShadow = SHADOWS;
-    sun.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1024 : 2048);
+    { const ms = LITE ? (ULTRA ? 512 : 1024) : 2048; sun.shadow.mapSize.set(ms, ms); }
     const sc = sun.shadow.camera;
     sc.left = -4.5; sc.right = 4.5; sc.top = 4.5; sc.bottom = -4.5;
     sc.near = SUN.distance - 12; sc.far = SUN.distance + 12;
@@ -326,7 +349,7 @@ const perf = createPerf({
     renderer, params, toast,
     startTier: LITE || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4 ? 1 : 0,
     onTier: tier => {
-        perfScale = tier.scale; perfShadowEvery = tier.shadowEvery; perfPlainGlass = tier.plainGlass;
+        perfScale = tier.scale * (ULTRA ? 0.9 : 1); perfShadowEvery = tier.shadowEvery; perfPlainGlass = tier.plainGlass || LITE;
         renderer.shadowMap.autoUpdate = tier.shadowEvery === 1;
         setPlainGlass(perfPlainGlass); mirror?.setEvery?.(tier.mirrorEvery);
         if (photo.state === 'idle') resize();
@@ -1030,6 +1053,7 @@ async function onLoaded(gltf) {
     setupCameraPanel();
     if (phys) {
         try {
+            if (insideLaptop) throw new Error('inside the laptop: no multiplayer');
             const { createMultiplayer } = await import('./multiplayer.js');
             mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch, focusAid: installFocusAid });
             if (!PVP) try {                                         // operator mode (press 8): fly around and move other visitors (needs the server key)
@@ -1049,7 +1073,7 @@ async function onLoaded(gltf) {
                     else if (!isTouch) relockOnClick = true;
                 } });
         } catch (e) { console.warn('Bedroom extras unavailable:', e); }
-        if (!IS_MUSEUM) (LITE ? new Promise(res => { const w = setInterval(() => { if (entered) { clearInterval(w); res(); } }, 500); }) : Promise.resolve()).then(() => import('./outside.js')).then(({ createOutside }) => createOutside({ THREE, scene, camera, renderer, loader, wsBase: mp?.wsBase ?? '', roomCode: mp?.roomCode ?? '', url: modelUrl('./models/museum.glb') })).then(o => { outside = o; }).catch(e => console.warn('The view outside is unavailable:', e));          // (loads in the background)
+        if (!IS_MUSEUM && !ULTRA) (LITE ? new Promise(res => { const w = setInterval(() => { if (entered) { clearInterval(w); res(); } }, 500); }) : Promise.resolve()).then(() => import('./outside.js')).then(({ createOutside }) => createOutside({ THREE, scene, camera, renderer, loader, wsBase: mp?.wsBase ?? '', roomCode: mp?.roomCode ?? '', url: LITE ? './models/museum-ultra.glb' : './models/museum.glb' })).then(o => { outside = o; }).catch(e => console.warn('The view outside is unavailable:', e));          // (loads in the background)
         // tossables (Q = ball, hold left click = bow)
         try {
             const { createToss } = await import('./toss.js');
@@ -1088,7 +1112,7 @@ async function onLoaded(gltf) {
             try {
                 const { createTies } = await import('./ties.js');
                 const R = MUSEUM.tieRack;
-                ties = createTies({ THREE, scene, camera, player, mp, loader, spot: { x: R.x, y: MUSEUM.spawn.y, z: R.z, yaw: R.yaw, scale: R.scale }, isTouch,
+                ties = createTies({ THREE, scene, camera, player, mp, loader, renderer, shared: LITE, spot: { x: R.x, y: MUSEUM.spawn.y, z: R.z, yaw: R.yaw, scale: R.scale }, isTouch,
                     getMovers: () => {          // everything flying or rolling around that can knock the ties: balls, arrows and loose objects
                         const out = [];
                         for (const m of toss?.movers?.() ?? []) out.push(m);
@@ -1147,7 +1171,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1760,6 +1784,7 @@ applyQuality();
 
 /* On phones and tablets a photo is just a snapshot of what is on screen: instant, no ray tracing (that kept crashing phones). */
 async function snapPhoto() {
+    setHighlight(null);
     sfx.play('photo_shutter');
     if (PVP) return;
     if (photo.state !== 'idle' || albumOpen || modalOpen) return;
@@ -1785,6 +1810,7 @@ async function snapPhoto() {
 }
 
 async function takePhoto() {
+    setHighlight(null);
     sfx.play('photo_shutter');
     if (PVP) return;                                          // (no photos in the arena)
     photo.tie = ties?.worn ?? -1;
@@ -2372,6 +2398,7 @@ function step(dt) {
 
 function frame() {
     requestAnimationFrame(frame);
+    if (!insideLaptop && document.getElementById('laptop-ui')?.classList.contains('on')) { clock.getDelta(); return; }      // the laptop is open: the room waits while the world on its screen runs
     const now = performance.now();
 
     if (photo.state !== 'idle') {                // a photo is being taken or shown: the live view stays frozen
@@ -2395,6 +2422,7 @@ function frame() {
     }
     if (phys?.grounded) wallUsed.clear();
     audioMove(dt);
+    checkStuckInArena(dt);
     updateZoom(dt);
     updateFocusAid(dt);
     updateKneel(dt);
@@ -2446,11 +2474,28 @@ function updateDoor() {
 }
 const promptEl = $('prompt');
 let promptShown = false;
+/* Things you can pick up glow a soft orange while the crosshair is on them (a see-through copy of the object drawn on top of it). */
+const hlMat = new THREE.MeshBasicMaterial({ color: 0xffa23a, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false, fog: false });
+const hlCache = new WeakMap(); let hlNode = null;
+function setHighlight(node) {
+    if (node === hlNode) return;
+    if (hlNode) for (const m of hlCache.get(hlNode) ?? []) m.visible = false;
+    hlNode = node;
+    if (!node) return;
+    let list = hlCache.get(node);
+    if (!list) {
+        list = [];
+        node.traverse(o => { if (o.isMesh && !o.userData.hl && o.geometry) { const m = new THREE.Mesh(o.geometry, hlMat); m.userData.hl = true; m.raycast = () => {}; m.renderOrder = 6; m.castShadow = m.receiveShadow = false; o.add(m); list.push(m); } });
+        hlCache.set(node, list);
+    }
+    for (const m of list) m.visible = true;
+}
 function updatePrompt() {
-    let show = false;
-    if (entered && !phys.grabbed) show = !!phys.pickChair(camera.position, aim);
-    else if (entered && phys.grabbed) show = false;
+    let pick = null;
+    if (entered && !phys.grabbed && photo.state === 'idle' && !modalOpen) pick = phys.pickChair(camera.position, aim);
+    setHighlight(pick?.chair?.node ?? null);
+    const show = !!pick && !isTouch;                                     // (the small "G" reminder in the corner; on a touch screen the Carry button lights up instead)
     if (show !== promptShown) { promptShown = show; promptEl.classList.toggle('hidden', !show); }
-    touchUI?.update({ canCarry: show, holding: !!phys?.grabbed, umbrella: !!pvpPowers.um });
+    touchUI?.update({ canCarry: !!pick, holding: !!phys?.grabbed, umbrella: !!pvpPowers.um });
 }
 frame();

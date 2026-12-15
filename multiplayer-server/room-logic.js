@@ -411,14 +411,16 @@ export class RoomLogic {
         this.#broadcast({ t: 'pvp', op: 'eaten', hid: m.hid, by: conn.id });
         this.#pvpSend();
     }
-    #pvpBoom(id) {                                                        // the sparkling head goes off: everybody close by loses hearts, and the bomber dies. Nobody is credited.
+    #pvpBoom(id) {                                                        // the sparkling head goes off: everybody close by loses hearts, and the bomber dies. The bomber is credited for the others; their own death is no point.
         const me = this.players.get(id), t = this.now(), at = me?.pose?.p;
         if (!me) return;
         me.bombUntil = 0;
         this.#broadcast({ t: 'pvp', op: 'boom', id, p: at ?? [0, 0, 0], r: PVP.boomRadius });
         const die = (p, pid) => {
             p.hearts = 0; p.deadUntil = t + PVP.respawnMs; p.deaths++; this.#strip(p);
-            this.#broadcast({ t: 'pvp', op: 'kill', by: -1, id: pid, byName: '', name: p.name, boom: true, hid: this.#newHead() });
+            const credit = pid !== id;                                    // (whoever picked up the sparkle bomb gets the point for everybody it takes out; their own death is no point for anyone)
+            if (credit) me.kills++;
+            this.#broadcast({ t: 'pvp', op: 'kill', by: credit ? id : -1, id: pid, byName: credit ? me.name : '', name: p.name, boom: true, hid: this.#newHead() });
         };
         if (at) for (const [pid, p] of this.players) {
             if (pid === id || !p.name || p.deadUntil || !p.pose) continue;
@@ -439,15 +441,15 @@ export class RoomLogic {
         }
         return best ? bestId : -1;
     }
-    #pvpRunover() {                                                       // a sparkling head that touches somebody kills them outright (no point for anyone)
+    #pvpRunover() {                                                       // a sparkling head that touches somebody kills them outright (the point goes to whoever picked the bomb up)
         const t = this.now(); let any = false;
         for (const [bid, b] of this.players) {
             if (!b.name || b.deadUntil || t >= b.bombUntil || !b.pose) continue;
             for (const [vid, v] of this.players) {
                 if (vid === bid || !v.name || v.deadUntil || !v.pose) continue;
                 if (Math.hypot(v.pose.p[0] - b.pose.p[0], v.pose.p[2] - b.pose.p[2]) > PVP.runoverR || Math.abs(v.pose.p[1] - b.pose.p[1]) > 1.6) continue;
-                v.hearts = 0; v.deadUntil = t + PVP.respawnMs; v.deaths++; this.#strip(v); any = true;
-                this.#broadcast({ t: 'pvp', op: 'kill', by: -1, id: vid, byName: '', name: v.name, boom: true, runover: true, hid: this.#newHead() });
+                v.hearts = 0; v.deadUntil = t + PVP.respawnMs; v.deaths++; this.#strip(v); any = true; b.kills++;
+                this.#broadcast({ t: 'pvp', op: 'kill', by: bid, id: vid, byName: b.name, name: v.name, boom: true, runover: true, hid: this.#newHead() });
             }
         }
         if (any) this.#pvpSend();
@@ -480,7 +482,7 @@ export class RoomLogic {
         const key = conn.id + ':' + m.n; if (raid.hit.has(key)) return; raid.hit.add(key);
         me.hearts = Math.max(0, me.hearts - PVP.raid.hearts);
         if (me.hearts === 0) {
-            const by = this.#creditFor(me, conn.id), hitter = by >= 0 ? this.players.get(by) : null;
+            const by0 = raid.by !== conn.id && this.players.get(raid.by)?.name ? raid.by : -1, by = by0, hitter = by >= 0 ? this.players.get(by) : null;      // (the point goes to whoever called the raid; dying to your own raid is no point)
             me.deadUntil = t + PVP.respawnMs; me.deaths++; this.#strip(me); if (hitter) hitter.kills++;
             this.#broadcast({ t: 'pvp', op: 'kill', by, id: conn.id, byName: hitter?.name ?? '', name: me.name, raid: true, hid: this.#newHead() });
         }

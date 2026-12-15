@@ -929,7 +929,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             if (!a.mine && hitCool <= 0) {                      // does it pass through me?
                 _pt.copy(a.p).addScaledVector(_d, Math.min(step, hit ? hit.dist : step));
                 if (headHit ? distToSegment(_top, a.p, _pt) < hitR : distToSegment(_pt, _top, _bot) < hitR) {          // (arena: the whole stretch the arrow flew this step must miss my head)
-                    hitMe('arrow', [_pt.x, _pt.y, _pt.z], a.v.x, a.v.z, 1, a.owner);
+                    hitMe('arrow', [_pt.x, _pt.y, _pt.z], a.v.x, a.v.z, 4.5, a.owner);      // (an arrow shoves hard)
                     disposeArrow(a.mesh); arrows.splice(i, 1);
                     continue;
                 }

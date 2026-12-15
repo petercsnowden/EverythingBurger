@@ -273,18 +273,18 @@ body #mp-status b { font-family: var(--body); font-weight: 700; letter-spacing: 
     box-shadow: 0 0 0 1px rgba(0,0,0,.5);
     pointer-events: none;
 }
-#prompt {
-    position: fixed; left: 50%; top: calc(50% + 28px); z-index: 12;
-    transform: translateX(-50%);
-    padding: 7px 15px;
+#prompt {                                                      /* a small reminder in the bottom-left corner (the thing you can pick up glows instead) */
+    position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 12;
+    padding: 6px 12px;
     background: var(--glass);
     -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
     border-radius: 999px;
     box-shadow: var(--shadow);
-    font-size: 14px;
+    font-size: 13px;
     white-space: nowrap;
     pointer-events: none;
 }
+#prompt kbd { margin-right: 4px; }
 #prompt b { font-family: var(--display); font-weight: 400; color: var(--orange); }
 
 /* "Leave through the door" appears above the button row when you stand near the door */

@@ -160,6 +160,8 @@ export function createPvpItems({ THREE, scene, camera, player, mp, phys = null, 
         const dx = c.x - at.x, dy = c.y - at.y, dz = c.z - at.z, d = Math.hypot(dx, dy, dz);
         if (d > RAID_R) return;
         if (phys && d > 0.4) { const h = phys.castSurface({ x: at.x, y: at.y, z: at.z }, { x: dx / d, y: dy / d, z: dz / d }, d - 0.1); if (h) return; }       // cover in the way: the blast stops there
+        const fl = document.getElementById('hit-flash') || Object.assign(document.body.appendChild(document.createElement('div')), { id: 'hit-flash' });
+        fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go'); navigator.vibrate?.([60, 40, 60]);      // (the screen flashes red, like getting shot)
         mp.sendRaidHit(sh.rid, sh.n);
     }
     function stepShells(dt) {
