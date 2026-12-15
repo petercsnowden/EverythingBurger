@@ -1,0 +1,60 @@
+SOUND LIST
+
+Every name below is an empty placeholder file in this folder (name.mp3). Drop your own audio file over one, keeping the name,
+and it plays when the thing in the description happens. Lines marked LOOP repeat while it is going on. Reload the page to hear it.
+Loudness, pitch variety and where each sound plays from can be tuned in ../sounds.js. Press M in the game to mute.
+
+step.mp3                  a footstep (plays as you walk)
+jump.mp3                  you jump
+land.mp3                  you land after a jump or a fall
+slide.mp3                 LOOP: sliding down a rail
+fall.mp3                  you fall off the edge and respawn
+ball_throw.mp3            a ball is thrown (by you or anyone near)
+ball_hit_me.mp3           a ball hits you and shoves you
+player_hit.mp3            somebody gets hit by a ball or an arrow
+bow_draw.mp3              you start drawing the bow
+arrow_shoot.mp3           an arrow is fired (by you or anyone near)
+arrow_hit.mp3             an arrow sticks into something
+egg_crack.mp3             an egg cracks open
+water_splash.mp3          water gushes out of the tower
+firework.mp3              a firework bursts
+firework_rainbow.mp3      the rainbow tie firework bursts
+lightning.mp3             a lightning bolt strikes (the flash)
+thunder.mp3               the thunder that rolls in a moment after the flash
+rain.mp3                  LOOP: rain falling (gets louder in heavier rain)
+wind.mp3                  LOOP: wind (gets louder in stormy weather)
+light_switch.mp3          the ceiling light is switched on or off
+blinds.mp3                the blinds go up or down
+laptop_open.mp3           you open the laptop
+laptop_close.mp3          you close the laptop
+chair_sit.mp3             you sit down in a chair
+chair_stand.mp3           you get up from a chair
+grab.mp3                  you pick something up
+release.mp3               you put it down or let go
+photo_shutter.mp3         you take a photo (the click)
+photo_done.mp3            the photo has finished developing
+album_open.mp3            you open the photo album
+tie_wear.mp3              you put on a tie
+head_change.mp3           you change your camera head at the mirror
+reaction.mp3              somebody shows a face reaction over their head
+player_join.mp3           somebody joins the room
+player_leave.mp3          somebody leaves the room
+fish_hit.mp3              you hit a fish in the fish game
+fish_bullseye.mp3         you hit the bullseye
+pvp_start.mp3             a round starts ("Go!")
+pvp_end.mp3               a round ends
+pvp_hurt.mp3              you lose some health
+pvp_eliminated.mp3        you are eliminated
+pvp_kill.mp3              you eliminate someone
+pvp_other_out.mp3         someone else is eliminated
+pvp_pickup.mp3            you pick up a power-up
+pvp_eat.mp3               you eat a dropped head and gain health
+pvp_bomb.mp3              LOOP: your bomb is ticking
+pvp_boom.mp3              a bomb explodes
+pvp_airraid.mp3           an air raid is called
+enter.mp3                 you press Enter to start
+door.mp3                  you leave through a door
+ui_click.mp3              you press any button on the screen
+music_room.mp3            LOOP: background music or room sound in the bedroom
+music_museum.mp3          LOOP: background music or sound in the museum
+music_pvp.mp3             LOOP: background music in the PvP arena
