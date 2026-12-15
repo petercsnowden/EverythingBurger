@@ -57,9 +57,17 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     /* ------------------------------------------------------------ the little "N here" pill */
     const style = document.createElement('style');
     style.textContent = `
-    #mp-status { position: fixed; left: max(14px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 46px); z-index: 20; padding: 4px 12px; background: var(--cream, #FFE49F); color: #000; border: 2px solid #000; border-radius: 999px; font: 400 14px var(--body, Georgia, serif); pointer-events: none; }
+    #mp-status { position: fixed; left: max(14px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 46px); z-index: 20; padding: 4px 12px; background: var(--cream, #FFE49F); color: #000; border: 2px solid #000; border-radius: 999px; font: 400 14px var(--body, Georgia, serif); }
     #mp-status b { font-family: var(--display, cursive); font-weight: 400; letter-spacing: .03em; }
     #mp-status.off { opacity: .75; }
+    #mp-status { pointer-events: auto; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+    #mp-list { position: fixed; right: max(16px, env(safe-area-inset-right)); top: calc(max(16px, env(safe-area-inset-top)) + 46px); z-index: 21; display: none; min-width: 210px; max-width: min(340px, 86vw); max-height: 60vh; overflow: auto; padding: 8px 12px 10px; background: var(--cream, #FFE49F); color: #000; border: 3px solid #000; border-radius: 14px; box-shadow: 3px 4px 0 #000; font: 14px/1.35 var(--body, Georgia, serif); }
+    #mp-list.on { display: block; }
+    #mp-list h4 { margin: 0 0 4px; font: 400 15px var(--display, cursive); letter-spacing: .03em; }
+    #mp-list .row { display: flex; justify-content: space-between; gap: 14px; padding: 3px 0; border-top: 1.5px dashed rgba(0,0,0,.35); }
+    #mp-list .row:first-of-type { border-top: 0; }
+    #mp-list .row i { font-style: normal; opacity: .72; text-align: right; }
+    body.photo-on #mp-list, body.album-on #mp-list { display: none !important; }
     body.photo-on #mp-status, body.album-on #mp-status { display: none !important; }
     #player-name-row { margin: 0 0 14px; font-size: 14px; }
     #player-name-row label { display: block; margin-bottom: 4px; font-family: var(--display, cursive); letter-spacing: .03em; }
@@ -69,6 +77,42 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const pill = document.createElement('div');
     pill.id = 'mp-status'; pill.className = 'off'; pill.textContent = 'Not connected yet';
     document.body.append(pill);
+
+    /* Click the pill: who is here, and which part of the place each person is in.
+       The museum's areas are listed here by where they are (x/z/y in metres): add or rename them to taste. The first one that matches wins. */
+    const near2 = (p, x, z, r) => Math.hypot(p.x - x, p.z - z) < r;
+    const MUSEUM_AREAS = [
+        ['Far outside the museum', p => p.y < -25 || Math.abs(p.x + 40) > 120 || Math.abs(p.z) > 120],
+        ['Rooftops', p => p.y > 13],
+        ['Next to the bedroom door', p => near2(p, -56, 7.5, 4) && p.y > 4],
+        ['Tie rack and mirror', p => near2(p, -57, -0.8, 5) && p.y > 4],
+        ['The PvP button', p => near2(p, -45.5, -1, 6) && p.y < 0],
+        ['Jenga room', p => p.x > -38.5 && p.z < -5 && p.y < -2.5],
+        ['Lower gallery', p => p.y < -2.5],
+        ['Basketball hoop', p => near2(p, -19, -8, 9)],
+        ['Upper gallery', () => true],
+    ];
+    function areaOf(pos) {
+        if (pvpMode) return 'PvP arena';
+        if (world !== 'museum') return 'Bedroom';
+        for (const [name, test] of MUSEUM_AREAS) if (test(pos)) return name;
+        return 'Museum';
+    }
+    const listEl = document.createElement('div'); listEl.id = 'mp-list'; document.body.append(listEl);
+    let listTimer = 0;
+    function drawList() {
+        if (!listEl.classList.contains('on')) return;
+        const rows = [{ name: `${myName() || 'You'} (you)`, area: areaOf(player.pos) }, ...[...avatars.values()].map(a => ({ name: a.name || `Guest ${a.id}`, area: areaOf(a.pos) }))];
+        listEl.innerHTML = `<h4>${connected ? 'Online' : 'Offline'} · ${world === 'museum' ? 'museum' : 'bedroom'}</h4>` + rows.map(r => `<div class="row"><span></span><i></i></div>`).join('');
+        [...listEl.querySelectorAll('.row')].forEach((el, i) => { el.children[0].textContent = rows[i].name; el.children[1].textContent = rows[i].area; });     // (textContent: names are never treated as HTML)
+    }
+    pill.addEventListener('click', e => {
+        e.stopPropagation();
+        const on = listEl.classList.toggle('on');
+        if (on) { const r = pill.getBoundingClientRect(); listEl.style.top = `${Math.round(r.bottom + 8)}px`; if (r.left + r.width / 2 < innerWidth / 2) { listEl.style.left = `${Math.max(8, Math.round(r.left))}px`; listEl.style.right = 'auto'; } else { listEl.style.right = `${Math.max(8, Math.round(innerWidth - r.right))}px`; listEl.style.left = 'auto'; } }
+        clearInterval(listTimer); if (on) { drawList(); listTimer = setInterval(drawList, 1000); }
+    });
+    pill.addEventListener('pointerdown', e => e.stopPropagation());
 
     // The name box on the welcome panel.
     const intro = document.getElementById('intro'), enterBtn = document.getElementById('enter');
@@ -391,6 +435,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             if (jFirst < 0) { settle(0, items.length - 1); send({ t: 'reset' }); return; }
             settle(0, jFirst - 1); send({ t: 'reset', lo: 0, hi: jFirst - 1 });
         };
+        phys.hooks.onItemReset = it => { const i = itemIndex.get(it); if (i == null) return; settle(i, i); if (connected) send({ t: 'reset', lo: i, hi: i }); };      // (one block fell off the edge: only that one goes home)
         phys.hooks.onResetJenga = () => { if (jFirst < 0) return; settle(jFirst, jLast); send({ t: 'reset', lo: jFirst, hi: jLast, jenga: true }); };
     }
 
@@ -460,6 +505,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         switch (m.t) {
             case 'welcome': {
                 connected = true; myId = m.id; joinedAt = performance.now();
+                if (m.sky) { lastSky = m.sky; skyHandler?.(m.sky); }
                 if (nameAsk) { nameAsk.box.remove(); nameAsk = null; }
                 lastWall = m.wall || []; wallHandler?.set(lastWall);
                 for (const p of m.players) addAvatar(p.id, p.name, p.pose, p.tie ?? -1, p.head ?? -1);
@@ -484,6 +530,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'join': addAvatar(m.id, m.name); sfx.play('player_join'); break;
             case 'leave': removeAvatar(m.id); sfx.play('player_leave'); break;
             case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
+            case 'sky': lastSky = m; skyHandler?.(m); break;
             case 'opok': case 'opno': case 'opforce': case 'opsay': opHandler?.(m); break;
             case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); } break; }
             case 'tie': { const a = avatars.get(m.id); if (a) { a.tie = Number.isInteger(m.i) ? m.i : -1; applyTie(a); } break; }
@@ -495,7 +542,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             }
             case 'objs': for (const e of m.list) follow(e[0], e.slice(1)); break;
             case 'rest': for (const e of m.list) applyRest(e[0], e.slice(1)); break;
-            case 'reset': if (m.jenga) phys?.resetJenga(true); else phys?.resetChairs(true); for (let i = 0; i < items.length; i++) { toDynamic(i); } break;
+            case 'reset': if (!m.jenga && Number.isInteger(m.lo) && m.lo === m.hi) { phys?.resetItem(m.lo); toDynamic(m.lo); break; }
+                if (m.jenga) phys?.resetJenga(true); else phys?.resetChairs(true); for (let i = 0; i < items.length; i++) { toDynamic(i); } break;
         }
     }
 
@@ -644,6 +692,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         clearTimeout(img._t); img._t = setTimeout(() => { img.style.opacity = '0'; }, 1800);
     }
 
+    let skyHandler = null, lastSky = null;                      // what the operator set for the weather and time (everyone follows it)
     let opHandler = null, hidden = false;                       // operator mode: what the server tells me, and whether I am invisible to others
     let guard = false;                                        // holding the umbrella out in front of me (the arena)
     function update(dt) {
@@ -785,7 +834,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },
         setGuard(on) { guard = !!on; },
         setOpHandler(f) { opHandler = f; }, setHidden(on) { hidden = !!on; lastPose = ''; },
-        opAuth(key) { send({ t: 'opauth', key }); }, opMove(id, o) { send({ t: 'opmove', id, ...o }); }, opSay(text) { send({ t: 'opsay', text }); },
+        opAuth(key) { send({ t: 'opauth', key }); }, opMove(id, o) { send({ t: 'opmove', id, ...o }); }, opSay(text) { send({ t: 'opsay', text }); }, opAll(o) { send({ t: 'opall', ...o }); }, opSky(o) { send({ t: 'opsky', ...o }); }, setSkyHandler(f) { skyHandler = f; if (lastSky) f(lastSky); },
         avatarAim(id) { const a = avatars.get(id); return a ? { yaw: a.yaw, pitch: a.pitch, g: !!a.guard } : null; },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };

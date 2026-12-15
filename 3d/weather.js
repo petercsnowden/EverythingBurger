@@ -425,7 +425,8 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     const mist = createMist(THREE, WEATHER.mistLevels); group.add(mist.group); mist.group.visible = false;
     const stars = createStars(THREE); group.add(stars.points); stars.points.visible = false;
     const params = new URLSearchParams(location.search);
-    const forcedNight = forceNight !== null ? forceNight : params.get('night') !== null ? Math.min(1, Math.max(0, +params.get('night') || 0)) : null;       // ?night=1 (or 0) to test
+    const urlNight = forceNight !== null ? forceNight : params.get('night') !== null ? Math.min(1, Math.max(0, +params.get('night') || 0)) : null;       // ?night=1 (or 0) to test
+    let forcedNight = urlNight, urlKind = null;                       // (the operator can override both for everyone: see setSky)
     const nightNow = () => forcedNight !== null ? forcedNight : nightAt(Date.now());
     for (const d of skyDomes) { d.basic.fog = false; d.emissive.fog = false; d.basic.needsUpdate = d.emissive.needsUpdate = true; }     // the far sky is not fogged: it gets its own haze
     let sky = null;                                       // paints cloud onto a copy of the sky picture (made the first time a photo needs it)
@@ -447,6 +448,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
 
     const forced = new URLSearchParams(location.search).get('weather');
     let kind = KINDS[forced] ? forced : null;           // null = follow the clock
+    urlKind = kind;
     let target = kind || weatherAt(Date.now());
     const cur = { ...KINDS[target], rain: 0, snow: 0, cloud: 0, fog: 0, mist: 0, dark: 0, rainN: 0, snowN: 0, speed: KINDS[target].speed, len: KINDS[target].len, color: [...KINDS[target].color] };
     let shown = null;
@@ -906,7 +908,8 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
 
     return {
         update,
-        set(k) { kind = KINDS[k] ? k : null; },                 // force a kind (null/'auto' goes back to the clock)
+        set(k) { kind = KINDS[k] ? k : null; },
+        setSky(w, n) { kind = KINDS[w] ? w : urlKind; forcedNight = typeof n === 'number' ? n : urlNight; },      // the operator's choice for everybody (null = back to the clock, or to what the page address says)                 // force a kind (null/'auto' goes back to the clock)
         get kind() { return target; },
         get cloud() { return cur.cloud; },
         get fogK() { return Math.min(1, cur.fog / 0.004); },      // 0 clear .. 1 thick fog

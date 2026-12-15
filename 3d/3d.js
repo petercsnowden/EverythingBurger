@@ -204,6 +204,12 @@ function pickArenaSpawn() {                              // somewhere a few metr
 function onOperatorForce(m) {                            // the operator moved me (they held me, put me somewhere, or let go)
     if (operator?.active || PVP) return;
     const was = !!heldByOp;
+    if (m.spawn) {                                      // "back to your spawn point"
+        heldByOp = null; keys.clear(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; phys?.setVy?.(0);
+        placeStart(); phys?.teleportPlayer(player.pos.x, player.pos.z, player.pos.y - (IS_MUSEUM ? EYE_ABOVE_FEET : EYE_HEIGHT));
+        toast('Sent back to the start', 1800); return;
+    }
+    if (m.p && !m.hold && !was) toast('The operator brought you over', 1800);
     if (m.p) { player.pos.set(m.p[0], m.p[1], m.p[2]); phys?.teleportPlayer(m.p[0], m.p[2], m.p[1] - EYE_ABOVE_FEET); }
     if (m.hold) { if (!was) { keys.clear(); slide = null; toast('You were picked up!', 1500); } heldByOp = { until: performance.now() + 1800 }; }
     else {
@@ -1146,6 +1152,7 @@ async function onLoaded(gltf) {
             try {
                 const { createWeather } = await import('./weather.js');
                 weather = createWeather({ THREE, scene, camera, phys, forceNight: PVP ? 1 : null, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d.cloud; weatherDark = d.dark; weatherNight = d.night; applyLights(); } });
+                if (!PVP) mp?.setSkyHandler?.(s => weather.setSky?.(s.weather ?? null, s.night ?? null));      // the operator can set the weather and time of day for everybody
                 weather.setSkyOverlay?.((cv, info) => clouds?.paintSky(cv, info));      // photos: the soft clouds are painted into the sky picture
             } catch (e) { console.warn('Weather unavailable:', e); }
         }
@@ -1787,6 +1794,7 @@ async function snapPhoto() {
     setHighlight(null);
     sfx.play('photo_shutter');
     if (PVP) return;
+    photo.tie = ties?.worn ?? -1;                                     // (the touch camera button comes straight here, so read the tie you are wearing now)
     if (photo.state !== 'idle' || albumOpen || modalOpen) return;
     mp?.sendFlash?.();
     if (!photoLabels) mp?.setTagsVisible(false);                      // (the snapshot shows what is on screen, so hide the names and reactions if they are switched off)

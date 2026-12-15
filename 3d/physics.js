@@ -624,7 +624,7 @@ export async function createPhysics({
                     if (t.y < it.floorY - 3 || t.y !== t.y) { it.body.setTranslation(it.center, true); it.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true); it.body.setLinvel({ x: 0, y: 0, z: 0 }, true); it.body.setAngvel({ x: 0, y: 0, z: 0 }, true); it.synced = false; }
                     continue;
                 }
-                if (t.y < it.startY - 6 || !(t.x > escapeBox.min.x && t.x < escapeBox.max.x && t.z > escapeBox.min.z && t.z < escapeBox.max.z) || t.y !== t.y) { resetChairs(); break; }
+                if (t.y < it.startY - 6 || !(t.x > escapeBox.min.x && t.x < escapeBox.max.x && t.z > escapeBox.min.z && t.z < escapeBox.max.z) || t.y !== t.y) { if (grabbed === it) release(); putBack(it); hooks.onItemReset?.(it); }      // (only the block that left goes back; the rest of the pile stays as it is)
             }
         }
         syncMeshes();
@@ -729,7 +729,7 @@ export async function createPhysics({
         return out;
     }
     return {
-        RAPIER, world, chairs: items, movePlayer, teleportPlayer, setFallCap: v => { fallCap = v; }, step, addBox: (a, b, c, d, e, f) => fixedBox(a, b, c, d, e, f), resetChairs,
+        RAPIER, world, chairs: items, resetItem: i => { const it = items[i]; if (!it) return; if (grabbed === it) release(); putBack(it); syncMeshes(); }, movePlayer, teleportPlayer, setFallCap: v => { fallCap = v; }, step, addBox: (a, b, c, d, e, f) => fixedBox(a, b, c, d, e, f), resetChairs,
         pickChair, grab, release, shove, jump, findRail, railSteer, barrierBetween, placePlayer, setVy, setPlayerSolid, railSnap, slideMove, groundAt: (x, z, fromY) => groundY(x, fromY, z), setRailMode: v => { railMode = !!v; }, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
         get grounded() { return grounded; },

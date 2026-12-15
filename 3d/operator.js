@@ -3,6 +3,9 @@
      W A S D / arrows   fly (the way you are looking)      Space or E   up      Q or Z   down      Shift   faster
      hold left click    pick up the visitor under the crosshair; wheel = nearer / farther; let go to drop (a quick flick throws them)
      right click        bring the visitor under the crosshair to you
+     B                  bring everybody to you (they are spread out around you)
+     N                  send everybody back to their spawn points      X   send just the visitor under the crosshair back to spawn
+     K                  time of day for everybody: clock -> day -> evening -> night      L   weather for everybody: clock -> clear -> drizzle -> rain -> storm -> snow -> fog
      F                  freeze / unfreeze the visitor under the crosshair (they cannot move until you unfreeze)
      T                  hide yourself from everyone (or show yourself again)
      Enter              say something to everyone      8   leave operator mode */
@@ -11,6 +14,9 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
     const KEY = 'eb_opkey';
     let active = false, authed = false, held = null, hidden = false, lastSend = 0, speedMul = 1;
     const frozen = new Set(), trail = [];
+    const TIMES = [['the clock', null], ['day', 0], ['evening', 0.55], ['night', 1]], WEATHERS = ['clock', 'clear', 'drizzle', 'rain', 'storm', 'snow', 'fog'];
+    let timeI = 0, wxI = 0;
+    const sendSky = () => mp.opSky({ weather: wxI ? WEATHERS[wxI] : null, night: TIMES[timeI][1] });
     const dir = new THREE.Vector3(), tmp = new THREE.Vector3(), v1 = new THREE.Vector3();
 
     const css = document.createElement('style');
@@ -28,7 +34,7 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
     document.head.append(css);
     const mk = (id, cls = '') => { const d = document.createElement('div'); d.id = id; document.body.append(d); return d; };
     const hud = mk('op-hud'), aimEl = mk('op-aim'), sayBox = mk('op-say'), msgEl = mk('op-msg');
-    hud.innerHTML = '<b>OPERATOR</b> &nbsp; WASD fly · Space/E up · Q/Z down · Shift fast · hold click = pick up (wheel: distance) · right click = bring here · F freeze · T hide · Enter announce · 8 leave';
+    hud.innerHTML = '<b>OPERATOR</b> &nbsp; WASD fly · Space/E up · Q/Z down · Shift fast · hold click = pick up (wheel: distance) · right click = bring here · F freeze · B bring all · N all to spawn · X one to spawn · K time · L weather · T hide · Enter announce · 8 leave';
     const sayIn = document.createElement('input'); sayIn.type = 'text'; sayIn.maxLength = 140; sayIn.placeholder = 'Say it to everyone (Enter to send, Esc to cancel)'; sayBox.append(sayIn);
     let msgTimer = 0;
     function showMessage(text) { msgEl.textContent = text; msgEl.classList.add('on'); clearTimeout(msgTimer); msgTimer = setTimeout(() => msgEl.classList.remove('on'), 6000); }
@@ -124,6 +130,11 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
         }
         if (e.code === 'Enter') { try { document.exitPointerLock?.(); } catch { /* fine */ } sayBox.classList.add('on'); setTimeout(() => sayIn.focus(), 0); e.stopImmediatePropagation(); e.preventDefault(); return; }
         if (e.code === 'KeyT' && !e.repeat) { hidden = !hidden; mp.setHidden(hidden); toast(hidden ? 'Hidden from everyone' : 'Visible again', 1500); }
+        else if (e.code === 'KeyB' && !e.repeat) { mp.opAll({ p: [camera.position.x, camera.position.y, camera.position.z] }); toast('Everybody brought to you', 1500); }
+        else if (e.code === 'KeyN' && !e.repeat) { mp.opAll({ spawn: true }); toast('Everybody sent back to their spawn points', 1800); }
+        else if (e.code === 'KeyX' && !e.repeat) { const t = lookTarget(); if (t) { frozen.delete(t.id); mp.opMove(t.id, { hold: false, spawn: true }); toast(`${t.name || 'They'} sent back to spawn`, 1500); } }
+        else if (e.code === 'KeyK' && !e.repeat) { timeI = (timeI + 1) % TIMES.length; sendSky(); toast(`Time for everybody: ${TIMES[timeI][0]}`, 1800); }
+        else if (e.code === 'KeyL' && !e.repeat) { wxI = (wxI + 1) % WEATHERS.length; sendSky(); toast(`Weather for everybody: ${WEATHERS[wxI] === 'clock' ? 'follows the clock' : WEATHERS[wxI]}`, 1800); }
         else if (e.code === 'KeyF' && !e.repeat) {
             const t = lookTarget();
             if (t) { if (frozen.has(t.id)) { frozen.delete(t.id); mp.opMove(t.id, { hold: false }); toast(`${t.name || 'They'} can move again`, 1500); } else { frozen.add(t.id); sendHold(t.id); toast(`${t.name || 'They'} frozen`, 1500); } }

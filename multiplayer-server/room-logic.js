@@ -156,9 +156,31 @@ export class RoomLogic {
                 if (!me.op || this.pvpOn) return;
                 const target = Number.isInteger(m.id) ? this.players.get(m.id) : null; if (!target || !target.name || target === me) return;
                 const out = { t: 'opforce', hold: !!m.hold };
+                if (m.spawn === true) out.spawn = true;                          // ("back to your own spawn point": each page knows where that is)
                 if (vec(m.p, 3, 1e4)) out.p = m.p.map(x => Math.round(x * 100) / 100);
                 if (vec(m.v, 3, 60)) out.v = m.v.map(x => Math.round(x * 100) / 100);
                 try { target.conn.send(JSON.stringify(out)); } catch { /* gone */ }
+                break;
+            }
+            case 'opall': {                                       // the operator brings everybody to a spot (spread out around it), or sends everybody back to their spawn points
+                if (!me.op || this.pvpOn) return;
+                const to = vec(m.p, 3, 1e4) ? m.p : null, spawn = m.spawn === true; if (!to && !spawn) return;
+                let k = 0; const others = [...this.players.values()].filter(p => p !== me && p.name);
+                for (const target of others) {
+                    const out = { t: 'opforce', hold: false };
+                    if (spawn) out.spawn = true;
+                    else { const a = (k++ / Math.max(1, others.length)) * Math.PI * 2, r = 1.6 + others.length * 0.12; out.p = [to[0] + Math.cos(a) * r, to[1], to[2] + Math.sin(a) * r].map(x => Math.round(x * 100) / 100); }
+                    try { target.conn.send(JSON.stringify(out)); } catch { /* gone */ }
+                }
+                break;
+            }
+            case 'opsky': {                                       // the operator sets the weather and the time of day for everybody (null = back to the clock)
+                if (!me.op || this.pvpOn) return;
+                const W = ['clear', 'drizzle', 'rain', 'storm', 'snow', 'fog'];
+                this.sky = { weather: W.includes(m.weather) ? m.weather : null, night: typeof m.night === 'number' && m.night >= 0 && m.night <= 1 ? Math.round(m.night * 100) / 100 : null };
+                const msg = { t: 'sky', ...this.sky };
+                this.#broadcast(msg);
+                try { conn.send(JSON.stringify(msg)); } catch { /* gone */ }
                 break;
             }
             case 'opsay': {                                       // the operator says something to everyone
@@ -244,7 +266,7 @@ export class RoomLogic {
         for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose, tie: p.tie ?? -1, head: p.head ?? -1 });
         const owned = [];
         for (const [i, o] of this.owners) owned.push({ i, id: o.id, tf: o.tf });
-        conn.send(JSON.stringify({ t: 'welcome', id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
+        conn.send(JSON.stringify({ t: 'welcome', sky: this.sky ?? null, id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
         this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
         if (this.fish) conn.send(JSON.stringify(this.#fishMsg(this.fish, this.fishMsLeft())));      // joined while a fish round is on
         if (this.pvpOn && this.pvp) { conn.send(JSON.stringify({ t: 'pvp', op: 'board', board: this.topBoard() })); this.#pvpSend(); conn.send(JSON.stringify({ t: 'pvp', op: 'items', list: [...this.items.values()].map(i => ({ iid: i.iid, kind: i.kind, p: i.p, age: this.now() - i.born })) })); }      // (everyone gets the state, so the newcomer's hearts show at once)
