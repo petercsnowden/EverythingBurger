@@ -78,39 +78,34 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     pill.id = 'mp-status'; pill.className = 'off'; pill.textContent = 'Not connected yet';
     document.body.append(pill);
 
-    /* Click the pill: who is here, and which part of the place each person is in.
-       The museum's areas are listed here by where they are (x/z/y in metres): add or rename them to taste. The first one that matches wins. */
-    const near2 = (p, x, z, r) => Math.hypot(p.x - x, p.z - z) < r;
-    const MUSEUM_AREAS = [
-        ['Far outside the museum', p => p.y < -25 || Math.abs(p.x + 40) > 120 || Math.abs(p.z) > 120],
-        ['Rooftops', p => p.y > 13],
-        ['Next to the bedroom door', p => near2(p, -56, 7.5, 4) && p.y > 4],
-        ['Tie rack and mirror', p => near2(p, -57, -0.8, 5) && p.y > 4],
-        ['The PvP button', p => near2(p, -45.5, -1, 6) && p.y < 0],
-        ['Jenga room', p => p.x > -38.5 && p.z < -5 && p.y < -2.5],
-        ['Lower gallery', p => p.y < -2.5],
-        ['Basketball hoop', p => near2(p, -19, -8, 9)],
-        ['Upper gallery', () => true],
-    ];
-    function areaOf(pos) {
-        if (pvpMode) return 'PvP arena';
-        if (world !== 'museum') return 'Bedroom';
-        for (const [name, test] of MUSEUM_AREAS) if (test(pos)) return name;
-        return 'Museum';
+    /* Click the pill: who is online, in every room (just which place each person is in: the bedroom, the museum or the PvP arena). */
+    const AREA = { room: 'Bedroom', museum: 'Museum', pvp: 'PvP' };
+    const ownKey = pvpMode ? 'pvp' : world === 'museum' ? 'museum' : 'room';
+    let census = null, censusAt = 0;
+    async function pollCensus() {
+        if (document.hidden) return;
+        try { const r = await fetch(`${httpBase}/census`, { cache: 'no-store' }); if (r.ok) { census = await r.json(); censusAt = Date.now(); updatePill(); drawList(); } } catch { /* the local count still works */ }
+    }
+    const privateRoom = !!code && !pvpMode;                                  // (a private room code is not in the public count: it is added on top)
+    function everyone() {                                                    // [{ name, area }] across all rooms, with this room taken live from what this page sees
+        const rows = [{ name: `${myName() || 'You'} (you)`, area: AREA[ownKey] + (privateRoom ? ' (private)' : '') }];
+        for (const a of avatars.values()) rows.push({ name: a.name || `Guest ${a.id}`, area: AREA[ownKey] + (privateRoom ? ' (private)' : '') });
+        if (census) for (const k of ['room', 'museum', 'pvp']) if (privateRoom || k !== ownKey) for (const n of census[k] || []) rows.push({ name: n, area: AREA[k] });
+        return rows;
     }
     const listEl = document.createElement('div'); listEl.id = 'mp-list'; document.body.append(listEl);
     let listTimer = 0;
     function drawList() {
         if (!listEl.classList.contains('on')) return;
-        const rows = [{ name: `${myName() || 'You'} (you)`, area: areaOf(player.pos) }, ...[...avatars.values()].map(a => ({ name: a.name || `Guest ${a.id}`, area: areaOf(a.pos) }))];
-        listEl.innerHTML = `<h4>${connected ? 'Online' : 'Offline'} · ${world === 'museum' ? 'museum' : 'bedroom'}</h4>` + rows.map(r => `<div class="row"><span></span><i></i></div>`).join('');
+        const rows = everyone();
+        listEl.innerHTML = `<h4>${connected ? 'Online' : 'Offline'} · everywhere</h4>` + rows.map(r => `<div class="row"><span></span><i></i></div>`).join('');
         [...listEl.querySelectorAll('.row')].forEach((el, i) => { el.children[0].textContent = rows[i].name; el.children[1].textContent = rows[i].area; });     // (textContent: names are never treated as HTML)
     }
     pill.addEventListener('click', e => {
         e.stopPropagation();
         const on = listEl.classList.toggle('on');
         if (on) { const r = pill.getBoundingClientRect(); listEl.style.top = `${Math.round(r.bottom + 8)}px`; if (r.left + r.width / 2 < innerWidth / 2) { listEl.style.left = `${Math.max(8, Math.round(r.left))}px`; listEl.style.right = 'auto'; } else { listEl.style.right = `${Math.max(8, Math.round(innerWidth - r.right))}px`; listEl.style.left = 'auto'; } }
-        clearInterval(listTimer); if (on) { drawList(); listTimer = setInterval(drawList, 1000); }
+        clearInterval(listTimer); if (on) { drawList(); pollCensus(); listTimer = setInterval(drawList, 1000); }
     });
     pill.addEventListener('pointerdown', e => e.stopPropagation());
 
@@ -448,7 +443,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
 
     function updatePill() {
         if (!started) { pill.textContent = 'Not connected yet'; pill.className = 'off'; return; }
-        if (connected) { pill.innerHTML = `<b>Online</b> · ${avatars.size + 1} here`; pill.className = ''; }
+        if (connected) { pill.innerHTML = `<b>Online</b> · ${everyone().length} here`; pill.className = ''; }
         else pill.textContent = retry > 1000 ? 'Offline · retrying…' : 'Connecting…', pill.className = 'off';
     }
 
@@ -457,10 +452,10 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     function askAnotherName(m) {
         pill.textContent = 'Pick another name'; pill.className = 'off';
         try { document.exitPointerLock?.(); } catch { /* fine */ }
-        if (nameAsk) { nameAsk.note.textContent = `"${m.name}" is taken too. Try another:`; nameAsk.input.select(); return; }
+        if (nameAsk) { nameAsk.note.textContent = m.bad ? 'That name is not allowed either. Try another:' : `"${m.name}" is taken too. Try another:`; nameAsk.input.select(); return; }
         const box = document.createElement('div');
         box.style.cssText = 'position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);z-index:60;width:min(360px,90vw);padding:16px 20px;background:var(--cream,#FFE49F);color:#000;border:4px solid #000;border-radius:22px;text-align:center;font:17px var(--body,Georgia,serif)';
-        const note = document.createElement('p'); note.style.margin = '0 0 10px'; note.textContent = `Somebody here is already called "${m.name}". Pick another name:`;
+        const note = document.createElement('p'); note.style.margin = '0 0 10px'; note.textContent = m.bad ? 'That name is not allowed here. Pick another name:' : `Somebody here is already called "${m.name}". Pick another name:`;
         const input = document.createElement('input'); input.type = 'text'; input.maxLength = 20; input.autocomplete = 'off'; input.value = '';
         input.style.cssText = 'width:80%;padding:7px 12px;font:400 16px var(--body,Georgia,serif);text-align:center;background:#fff;color:#000;border:2px solid #000;border-radius:999px';
         const go = document.createElement('button'); go.type = 'button'; go.textContent = 'Join';
@@ -803,6 +798,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         if (started) { if (connected) send({ t: 'name', name: myName() }); return; }
         started = true;
         connect();
+        setTimeout(pollCensus, 2500); setInterval(pollCensus, 15000);          // (how many are online in the other rooms too)
     }
     nameInput?.addEventListener('change', () => { saveName(); if (connected) send({ t: 'name', name: myName() }); });
 

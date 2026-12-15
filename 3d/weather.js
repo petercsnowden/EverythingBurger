@@ -502,6 +502,8 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     const rCol = new THREE.BufferAttribute(new Float32Array(MAX_RAIN * 12).fill(1), 3); rCol.setUsage(THREE.DynamicDrawUsage); rGeo.setAttribute('color', rCol);      // per-streak colour: fireworks light the rain around them
     const fwGlows = [];                                              // recent fireworks: { x, y, z, r, g, b, t }
     const rainBase = new THREE.Color(0x4aa8e6);
+    let sprinkles = false;                                // (wearing the cake tie: only YOU see the rain as sprinkles)
+    const SPRINKLES = [[1, 0.25, 0.5], [1, 0.8, 0.15], [0.3, 0.85, 0.4], [0.25, 0.65, 1], [0.7, 0.45, 1], [1, 0.5, 0.15], [1, 0.55, 0.85], [0.95, 0.95, 0.95]];
     { const ix = new Uint16Array(MAX_RAIN * 6); for (let i = 0; i < MAX_RAIN; i++) ix.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6); rGeo.setIndex(new THREE.BufferAttribute(ix, 1)); }
     const rainMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false });
     const rain = new THREE.Mesh(rGeo, rainMat);
@@ -875,6 +877,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                     const dx2 = rw[j] - gl.x, dy2 = y - gl.y, dz2 = rw[j + 2] - gl.z, e = gl.k / (1 + (dx2 * dx2 + dy2 * dy2 + dz2 * dz2) / 25);
                     cr += gl.r * e; cg += gl.g * e; cb += gl.b * e;
                 }
+                if (sprinkles) { const sc = SPRINKLES[(i * 7 + (i >> 3)) % SPRINKLES.length]; cr = sc[0]; cg = sc[1]; cb = sc[2]; }          // the cake tie: every drop is a different bright colour
                 const mxc = Math.max(cr, cg, cb); if (mxc > 1) { cr /= mxc; cg /= mxc; cb /= mxc; }
                 for (let v = 0; v < 4; v++) rCol.setXYZ(i * 4 + v, cr, cg, cb);
             }
@@ -915,6 +918,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         get fogK() { return Math.min(1, cur.fog / 0.004); },      // 0 clear .. 1 thick fog
         get haze() { return haze; },                               // the colour of distance (linear rgb)
         get drizzling() { return target === 'drizzle' && cur.rainN > 60; },          // a light drizzle (the only weather the fish game shows in)
+        setSprinkles(on) { sprinkles = !!on; },
         get raining() { return cur.rainN > 60; },          // is it properly raining right now (drizzle, rain or storm)? the fish game only shows then
         get dark() { return cur.dark; },                 // 0 calm .. 1 full storm
         glow(p, colors) {                                // a firework went off: it lights the rain nearby

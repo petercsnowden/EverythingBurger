@@ -15,6 +15,7 @@ export const TIE_LIST = [            // in the order they hang on the rack, left
     { file: 'window_tie', name: 'Window' },
     { file: 'paisley_tie', name: 'Paisley' },
     { file: 'rainbow_tie', name: 'Rainbow' },
+    { file: 'cake_tie', name: 'Cake' },          // (wearing it: the rain you see is sprinkles; its model is a placeholder for now)
 ];
 
 /* ---------- the little hand-drawn dots, one per tie (a sketchy circle with a picture of the tie's pattern inside) ---------- */
@@ -92,6 +93,8 @@ const DOTS = [
     () => flat(24, 24, 20, 22, '#d01f29') + clipDot('tie-pai', 22, brush([[-2, 46], [9, 33], [10, 19], [19, 11], [31, 13], [35, 23], [30, 30], [23, 28], [22, 22], [27, 20]], 4.4, '#ffffff', 5, 0.8, 0.5)),
     /* rainbow: four tapered brush streaks across a white dot, in the tie's colours */
     () => flat(24, 24, 20, 25, '#fdfcf6') + clipDot('tie-rb', 25, streak(0, 13, 48, 8.5, 8.6, -1.2, 3, '#74bfbd') + streak(0, 22, 48, 18, 8.2, 1.2, 6, '#1c6d79') + streak(0, 31, 48, 27.5, 8.6, -1.2, 9, '#d66948') + streak(0, 40, 48, 37, 8.2, 1.2, 12, '#f1c275')),
+    /* cake: a pink dot with sprinkles */
+    () => flat(24, 24, 20, 30, '#ffc4dc') + clipDot('tie-cake', 30, brush([[8, 12], [13, 15]], 3.2, '#ff5a8a', 2, 0.1, 0.1) + brush([[28, 8], [33, 10]], 3.2, '#4aa8e6', 3, 0.1, 0.1) + brush([[38, 22], [42, 27]], 3.2, '#ffd24a', 4, 0.1, 0.1) + brush([[14, 28], [19, 26]], 3.2, '#7fd36a', 5, 0.1, 0.1) + brush([[26, 34], [31, 38]], 3.2, '#b07cff', 6, 0.1, 0.1) + brush([[9, 38], [13, 42]], 3.2, '#ff8a2a', 7, 0.1, 0.1) + brush([[24, 20], [28, 18]], 3.2, '#ff5a8a', 8, 0.1, 0.1)),
 ];
 export const tieDot = i => `<svg viewBox="0 0 48 48" aria-hidden="true" focusable="false">${(DOTS[i] || DOTS[5])()}</svg>`;
 

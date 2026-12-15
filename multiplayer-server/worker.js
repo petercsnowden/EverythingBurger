@@ -8,6 +8,11 @@ export default {
     async fetch(request, env) {
         const url = new URL(request.url);
         const code0 = (url.searchParams.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+        if (url.pathname === '/census') {                                                  // who is online in every room: bedroom, museum and the PvP arena
+            const ask = async (world, code) => { try { const r = await env.ROOMS.get(env.ROOMS.idFromName(`${world}:${code || 'public'}`)).fetch(new Request(`https://room/census${code ? `?room=${code}` : ''}`)); return await r.json(); } catch { return []; } };
+            const [room, museum, pvp] = await Promise.all([ask('room', ''), ask('museum', ''), ask('museum', 'pvp')]);
+            return new Response(JSON.stringify({ room, museum, pvp }), { headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' } });
+        }
         const pm = url.pathname.match(/^\/photo\/([a-z]+)\/([a-f0-9]{8,32})$/);          // a photo from the wall (a plain picture, fetched by the page)
         if (pm && WORLDS.has(pm[1])) return env.ROOMS.get(env.ROOMS.idFromName(`${pm[1]}:${code0 || 'public'}`)).fetch(request);
         const m = url.pathname.match(/^\/ws\/([a-z]+)$/);
@@ -69,6 +74,7 @@ export class Room {
 
     async fetch(request) {
         await this.ready;
+        if (new URL(request.url).pathname === '/census') return new Response(JSON.stringify(this.logic.census()), { headers: { 'Content-Type': 'application/json' } });
         const pm = new URL(request.url).pathname.match(/^\/photo\/[a-z]+\/([a-f0-9]{8,32})$/);
         if (pm) {
             const p = this.logic.photo(pm[1]);

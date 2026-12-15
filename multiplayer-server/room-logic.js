@@ -24,6 +24,8 @@ export const LIMITS = {
 const finite = (n, lim = 1e5) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < lim;
 const vec = (a, n, lim) => Array.isArray(a) && a.length === n && a.every(x => finite(x, lim));
 
+import { isBadName } from './badnames.js';
+
 export function cleanName(raw, fallback) {
     let s = String(raw ?? '').normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩<>]/g, '').replace(/\s+/g, ' ').trim();
     s = Array.from(s).slice(0, LIMITS.maxNameLength).join('');
@@ -69,6 +71,7 @@ export class RoomLogic {
     }
 
     get size() { return this.players.size; }
+    census() { return [...this.players.values()].filter(p => p.name && !p.spy && !(p.pose && p.pose.p && p.pose.p[1] < -1000)).map(p => p.name); }          // who is here (visitors only; an operator who has hidden is not listed)
 
     connect(conn) {
         conn.id = this.nextId++;
@@ -115,6 +118,7 @@ export class RoomLogic {
         switch (m.t) {
             case 'name': {
                 const nn = cleanName(m.name, me.name);
+                if (isBadName(nn)) { conn.send(JSON.stringify({ t: 'taken', name: nn, rename: true, bad: true })); break; }
                 if (this.#nameTaken(nn, conn.id)) { conn.send(JSON.stringify({ t: 'taken', name: nn, rename: true })); break; }
                 me.name = nn;
                 this.#broadcast({ t: 'name', id: conn.id, name: me.name }, conn.id);
@@ -270,6 +274,7 @@ export class RoomLogic {
             return;
         }
         const wanted = cleanName(m.name, `Guest ${conn.id}`);
+        if (isBadName(wanted)) { conn.send(JSON.stringify({ t: 'taken', name: wanted, bad: true })); return; }
         if (this.#nameTaken(wanted, conn.id)) { conn.send(JSON.stringify({ t: 'taken', name: wanted })); return; }      // somebody here already has it: the page asks for another and says hello again
         me.name = wanted;
         const players = [];

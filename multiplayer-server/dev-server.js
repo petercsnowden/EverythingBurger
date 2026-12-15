@@ -18,6 +18,11 @@ const roomFor = (world, code) => {
 // photos from the wall are plain pictures over HTTP, the same address shape the Cloudflare version uses
 const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
+    if (url.pathname === '/census') {
+        const names = k => rooms.get(k)?.census() ?? [];
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+        return res.end(JSON.stringify({ room: names('room:public'), museum: names('museum:public'), pvp: names('museum:pvp') }));
+    }
     const pm = url.pathname.match(/^\/photo\/([a-z]+)\/([a-f0-9]{8,32})$/);
     const p = pm && roomFor(pm[1], (url.searchParams.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24)).photo(pm[2]);
     if (!p) { res.writeHead(404, { 'Access-Control-Allow-Origin': '*' }); return res.end('gone'); }

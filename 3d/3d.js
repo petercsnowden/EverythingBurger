@@ -144,7 +144,7 @@ if (isTouch || iPadOS) {                                    // no pinch-zoom or 
     document.documentElement.style.touchAction = 'manipulation';
 }
 let perfScale = 1;                                  // the automatic quality control (perf.js) lowers this on a slow computer
-const pixelRatio = () => Math.max(0.5, (LITE ? Math.max(1, Math.min(devicePixelRatio, ULTRA ? 1 : 1.25, Math.sqrt((ULTRA ? 0.9e6 : 1.6e6) / Math.max(1, innerWidth * innerHeight)))) : Math.min(devicePixelRatio, 2)) * perfScale);      // (a phone or tablet never draws more than about 1.6 million pixels)      // (never more than about 2.4 million pixels on a phone or tablet)
+const pixelRatio = () => insideLaptop ? 0.6 : Math.max(0.5, (LITE ? Math.max(1, Math.min(devicePixelRatio, ULTRA ? 1 : 1.25, Math.sqrt((ULTRA ? 0.9e6 : 1.6e6) / Math.max(1, innerWidth * innerHeight)))) : Math.min(devicePixelRatio, 2)) * perfScale);      // (a phone or tablet never draws more than about 1.6 million pixels; a world on a laptop screen is always drawn small and chunky)      // (never more than about 2.4 million pixels on a phone or tablet)
 // Touch settings the player can change (the "More" menu): left-handed layout and how fast the right thumb turns the view.
 const touchPrefs = { lefty: false, look: 1 };
 try { Object.assign(touchPrefs, JSON.parse(localStorage.getItem('eb_touch') || '{}')); } catch { /* fine */ }
@@ -185,6 +185,25 @@ function fatal(msg) {
 // The screen starts black and fades in; leaving through the door fades back to black before the next page loads.
 requestAnimationFrame(() => $('fade')?.classList.remove('on'));
 let doorTo = null, doorNear = false;      // doorNear: standing at the door and looking at it (the Leave button only shows then)
+/* Known good places to land in the arena (flat floor, open all round, a way out). The respawn picks a random place near the fight, but only a place that passes arenaLandingOk; if none does, one of these. */
+const ARENA_SPOTS = [[-42, 5.68, -9], [-56, 5.68, -5], [-50, 5.68, -9], [-56, 5.68, 3], [-42, -3.52, 3], [-48, -3.52, -5], [-48, -3.52, 1], [-56, 5.68, -2], [-52, 5.68, -8], [-48, 5.68, -10], [-44, 5.68, -10], [-48, -3.52, -4], [-46, -3.52, -2], [-44, -3.52, 0], [-44, -3.52, -4], [-42, -3.52, -3], [-36, -0.08, -4], [-32, -0.08, -6]];
+function arenaLandingOk(x, gy, z) {                       // flat solid floor under and around the spot, and from there you can walk a good way (not a ledge, a wall top, or a closed pocket)
+    const down = (px, py, pz, d) => phys.castSurface({ x: px, y: py, z: pz }, { x: 0, y: -1, z: 0 }, d);
+    let ok = 0;
+    for (const [dx, dz] of [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8], [0.6, 0.6], [-0.6, 0.6], [0.6, -0.6], [-0.6, -0.6]]) { const h = down(x + dx, gy + 1.2, z + dz, 2); if (h?.normal && h.normal.y > 0.7 && Math.abs(h.point.y - gy) < 0.4) ok++; }
+    if (ok < 8) return false;
+    const S = 0.6, seen = new Set(['0,0']), q = [[0, 0, gy]]; let head = 0, far = 0;
+    while (head < q.length && q.length < 700) {
+        const [i, j, y] = q[head++];
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const ni = i + di, nj = j + dj, k = ni + ',' + nj; if (seen.has(k)) continue;
+            const w = phys.castSurface({ x: x + i * S, y: y + 0.5, z: z + j * S }, { x: di, y: 0, z: dj }, S + 0.25); if (w?.normal && Math.abs(w.normal.y) < 0.6) continue;
+            const h = down(x + ni * S, y + 0.7, z + nj * S, 1.6); if (!h?.normal || h.normal.y < 0.7 || h.point.y - y > 0.55) continue;
+            seen.add(k); q.push([ni, nj, h.point.y]); far = Math.max(far, Math.hypot(ni, nj) * S);
+        }
+    }
+    return q.length >= 400 && far >= 10;
+}
 function pickArenaSpawn() {                              // somewhere a few metres up, a fair way from the other players (but near them: that's where the fight is)
     const sp = MUSEUM.spawn, others = mp?.others?.() ?? [];
     if (phys && others.length) {
@@ -200,8 +219,11 @@ function pickArenaSpawn() {                              // somewhere a few metr
             let open = 0; for (let k = 0; k < 8; k++) { const a8 = k * Math.PI / 4, h8 = phys.castSurface({ x, y: gy + 1.2, z }, { x: Math.cos(a8), y: 0, z: Math.sin(a8) }, 6); if (!h8) open++; }
             if (open < 3) continue;                                                                // (boxed in: a shaft, a pit or a small room)
             if (phys.barrierBetween(o.x, o.y, o.z, x, gy + 1, z)) continue;                    // (outside the museum)
+            if (gy < -4.5 || !arenaLandingOk(x, gy, z)) continue;                                   // (below the museum, on a ledge or a wall top, or a pocket you cannot walk out of)
             return { x, z, y: gy + 4 };
         }
+        const far = ARENA_SPOTS.map(p => ({ p, d: Math.min(...others.map(q => Math.hypot(q.x - p[0], q.z - p[2]))) })).filter(e => e.d > 6).sort((a, b) => b.d - a.d).slice(0, 5);      // (nothing good found: one of the known-good floor spots, a fair way from everybody)
+        if (far.length) { const e = far[Math.floor(Math.random() * far.length)].p; return { x: e[0] + (Math.random() - 0.5), z: e[2] + (Math.random() - 0.5), y: e[1] + 3 }; }
     }
     return { x: sp.x + (Math.random() - 0.5) * 2.4, z: sp.z - Math.random() * 1.2, y: sp.y + 3 };
 }
@@ -1855,9 +1877,7 @@ async function snapPhoto() {
 
 /* While a photo develops there is a small running game to pass the time (runner.js). */
 let runner = null;
-async function runnerSet(on) {
-    try { if (on) { runner ??= (await import('./runner.js')).createRunner($('photo-panel')); if (photo.state !== 'idle' && photo.state !== 'done') runner.open(); } else runner?.close(); } catch (e) { console.warn('Runner game unavailable:', e); }
-}
+async function runnerSet() { /* the little running game is switched off for now (runner.js is still here) */ }
 async function takePhoto() {
     setHighlight(null);
     sfx.play('photo_shutter');
@@ -2486,6 +2506,7 @@ function frame() {
     mp?.update(dt);
     pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update(); deadHeads?.update(); mp?.setGuard(isGuarding()); pvpItems?.update(dt, entered && !pvpDead && !modalOpen); pvpEatCheck(dt);
     toss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }
+    weather?.setSprinkles?.(mp?.myTie === 9);          // (tie number 9 is the cake tie: its wearer sees sprinkles instead of rain)
     weather?.update(dt);
     rats?.update(dt);
     ties?.update(dt); mirror?.update();

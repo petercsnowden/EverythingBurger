@@ -9,7 +9,8 @@ const EYE = 1.6, RADIUS = 0.4, SPEED = 3.2, CELL = 0.1, RANGE = 2;     // RANGE:
 
 const canvas = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+const inFrame = window !== window.parent;
+renderer.setPixelRatio(inFrame ? 0.6 : Math.min(devicePixelRatio, 1.5));          // (on a laptop screen it is drawn small and chunky, like the rooms there)
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x8a8450); scene.fog = new THREE.Fog(0x8a8450, 8, 52);
 const camera = new THREE.PerspectiveCamera(72, 1, 0.1, 120);
 const amb = new THREE.HemisphereLight(0xfff2b0, 0x7a7040, 2.1); scene.add(amb);

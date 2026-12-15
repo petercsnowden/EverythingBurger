@@ -157,7 +157,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     const yawOf = r => _e.setFromQuaternion(_q.set(r.x, r.y, r.z, r.w), 'YXZ').y;
     function lateralOf(item) { const r = item.body.rotation(); _lat.set(1, 0, 0).applyQuaternion(_q.set(r.x, r.y, r.z, r.w)); _lat.y = 0; return _lat.lengthSq() > 1e-6 ? _lat.normalize() : _lat.set(1, 0, 0); }
     function freeSlot(item) {
-        const t = item.body.translation(), gap = SLOT_GAP[item.node.name] ?? 0.3, lat = lateralOf(item);
+        const t = item.body.translation(), gap = SLOT_GAP[item.node.name] ?? 0.3, lat = { x: Math.cos(player.yaw), z: -Math.sin(player.yaw) };          // (side by side = across the way you are looking)
         const heads = headsNear(t.x, t.y + (SEAT[item.node.name] ?? 0.6), t.z, gap * 2 + 0.6);
         for (const s of SLOT_ORDER) {
             const sx = t.x + lat.x * s * gap, sz = t.z + lat.z * s * gap;
@@ -177,7 +177,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         const slot = freeSlot(item);
         if (slot === null) { toast('That chair is full', 1600); return false; }
         phys.release?.();
-        seat = { item, off, yaw: yawOf(item.body.rotation()), slot };
+        seat = { item, off, yaw: yawOf(item.body.rotation()), slot, latA: player.yaw - yawOf(item.body.rotation()) };          // (latA: which way is sideways, kept relative to the chair so it swivels with it)
         phys.setPlayerSolid?.(false);
         onSit(true); sfx.play('chair_sit'); toast('Sitting – E, Space or a move key to get up', 2200);
         return true;
@@ -213,7 +213,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         const b = seat.item.body, t = b.translation(), yaw = yawOf(b.rotation());
         let dy = yaw - seat.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
         player.yaw += dy; seat.yaw = yaw;                  // the chair swivels you with it
-        const lat = lateralOf(seat.item), gx = (SLOT_GAP[seat.item.node.name] ?? 0.3) * seat.slot, px = t.x + lat.x * gx, pz = t.z + lat.z * gx;      // (your place on the chair turns with it)
+        const la = seat.latA + yaw, lat = { x: Math.cos(la), z: -Math.sin(la) }, gx = (SLOT_GAP[seat.item.node.name] ?? 0.3) * seat.slot, px = t.x + lat.x * gx, pz = t.z + lat.z * gx;      // (your place on the chair turns with it)
         player.pos.set(px, t.y + seat.off, pz);
         phys.placePlayer?.(px, pz, t.y + seat.off - eyeOffset());
     }
