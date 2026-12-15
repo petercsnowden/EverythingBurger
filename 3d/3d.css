@@ -601,9 +601,6 @@ body.wall-zoom-on #cross, body.wall-zoom-on #prompt, body.wall-zoom-on #hud, bod
 and the lightbox it opens
    ===================================================================== */
 #tie-prompt,
-The tie rack: a "Browse the ties" chip when you stand at the rack,
-and the lightbox it opens
-   ===================================================================== */
 #mirror-prompt {
     position: fixed; left: 50%; bottom: calc(112px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 13; display: none;
     padding: 7px 17px 6px; cursor: pointer; white-space: nowrap; font-size: 15px;
@@ -794,7 +791,7 @@ body.touch #enter { min-height: 52px; }
 
 /* tie rack on a touch screen: bigger targets, and side by side in landscape */
 body.touch #tie-prompt,
-body.touch #mirror-prompt { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 96px); padding: 12px 22px 11px; font-size: 17px; min-height: 48px; }
+body.touch #mirror-prompt { z-index: 30; touch-action: manipulation; -webkit-tap-highlight-color: transparent; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 96px); padding: 12px 22px 11px; font-size: 17px; min-height: 48px; }
 body.touch #tie-lb .lb-arrow,
 body.touch #tie-lb .lb-x,
 body.touch #head-lb .lb-arrow,

@@ -194,6 +194,7 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
         step.last = now; step(e.deltaY > 0 ? 1 : -1);
     }, { passive: false });
     prompt.addEventListener('click', () => openBox());
+    prompt.addEventListener('pointerup', e => { if (e.pointerType === 'touch') { e.preventDefault(); openBox(); } });      // (a tap on a touch screen opens it even if the click never arrives)
 
     const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3(), _c = new THREE.Vector3(), _h = new THREE.Vector3();
     let near = false;

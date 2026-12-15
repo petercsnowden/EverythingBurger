@@ -307,6 +307,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     stageCv.addEventListener('pointerdown', e => { dragX = e.clientX; });
     addEventListener('pointerup', e => { if (dragX != null && Math.abs(e.clientX - dragX) > 40) step(e.clientX < dragX ? 1 : -1); dragX = null; });
     prompt.addEventListener('click', () => openBox());
+    prompt.addEventListener('pointerup', e => { if (e.pointerType === 'touch') { e.preventDefault(); openBox(); } });      // (a tap on a touch screen opens it even if the click never arrives)
 
     /* ---------- standing at the rack ---------- */
     const front = new THREE.Vector3(Math.sin(spot.yaw), 0, Math.cos(spot.yaw));       // the side you browse from (the rack's local +z)
