@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <script>
+    /* Level 2: a room that is itself on a laptop screen (room -> laptop -> here) is the backrooms instead. Counting frames needs no access to the pages above, so it works whatever address they are on. */
+    (function () { try { var d = 0, w = window; while (w !== w.parent && d < 10) { d++; w = w.parent; } if (d >= 1 && !/[?&]noback/.test(location.search)) location.replace('backrooms.html'); } catch (e) { /* stay here */ } })();
+    </script>
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, viewport-fit=cover, user-scalable=no">
     <meta name="mobile-web-app-capable" content="yes">
