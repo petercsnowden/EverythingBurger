@@ -41,7 +41,7 @@ function drawScreen(cv, done) {
     Promise.allSettled([font.load().then(f => document.fonts.add(f)), ...layers.map(l => l.load)]).then(paint);
 }
 
-export function createBedroom({ THREE, scene, root, camera, player, phys, fanLight, eyeOffset, canAct, onModal, isTouch = false, toast = () => {}, onSit = () => {} }) {
+export function createBedroom({ THREE, scene, root, camera, player, phys, fanLight, eyeOffset, canAct, onModal, isTouch = false, toast = () => {}, onSit = () => {}, headsNear = () => [] }) {
     /* ---------------------------------------------------------------- the light */
     const fan = root.getObjectByName('fan_body');
     const glow = [];
@@ -115,6 +115,21 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     document.body.append(ui);
     const frameEl = ui.querySelector('iframe');
     let lapOpen = false;
+    /* Level 3: when this room is itself on a laptop screen (the second level), the "3D experience" button on ITS laptop's website
+       leads to the backrooms instead of a third room. (Same-origin, so the page in the frame can be watched for that click.) */
+    const nested = (() => { try { return window.self !== window.top && !!window.parent.document.getElementById('laptop-ui'); } catch { return false; } })();
+    if (nested) frameEl.addEventListener('load', () => {
+        try {
+            const d = frameEl.contentDocument; if (!d || d.__br) return; d.__br = true;
+            d.addEventListener('click', e => {
+                const a = e.target?.closest?.('a[href]'); if (!a) return;
+                let u; try { u = new URL(a.getAttribute('href'), frameEl.contentWindow.location.href); } catch { return; }
+                if (u.origin !== location.origin || !/\/3d(\/|\/[^/]*\.html)?$/.test(u.pathname) && !/\/3d\/(3d|museum)\.html$/.test(u.pathname)) return;
+                e.preventDefault(); e.stopPropagation();
+                frameEl.contentWindow.location.href = new URL('backrooms.html', location.href).href;
+            }, true);
+        } catch { /* a page we cannot look into: leave it alone */ }
+    });
     function openLaptop() {
         if (!frameEl.src) frameEl.src = new URL('../', location.href).href;
         lapOpen = true; ui.classList.add('on'); onModal(true); sfx.play('laptop_open');
@@ -127,13 +142,40 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
 
     /* ---------------------------------------------------------------- sitting */
     const SEAT = { chair_a: 0.66, Chair: 0.56 };          // eye height above the chair's middle
-    let seat = null;                                       // { item, off, yaw }
-    const _e = new THREE.Euler(), _q = new THREE.Quaternion(), _d = new THREE.Vector3(), _from = { x: 0, y: 0, z: 0 };
+    /* Up to three people fit on one chair, side by side (the chair's own left-right axis), so their heads never overlap.
+       The middle is taken first, then left, then right. Others are spotted by where their heads are (every page sees the same heads). */
+    const SLOT_GAP = { chair_a: 0.3, Chair: 0.34 };
+    const SLOT_ORDER = [0, -1, 1];
+    const BED_EYE = 0.6;                                   // eye height above the mattress when sitting on the bed
+    const bedBox = new THREE.Box3();
+    for (const n of ['Bed', 'Bedframe', 'Sheets', 'Pillows']) { const o = root.getObjectByName(n); if (o) bedBox.expandByObject(o); }
+    const bedTop = 0.63;
+    let seat = null;                                       // { item, off, yaw, slot }  or  { bed: true, x, z }
+    const _e = new THREE.Euler(), _q = new THREE.Quaternion(), _d = new THREE.Vector3(), _from = { x: 0, y: 0, z: 0 }, _lat = new THREE.Vector3();
     const yawOf = r => _e.setFromQuaternion(_q.set(r.x, r.y, r.z, r.w), 'YXZ').y;
+    function lateralOf(item) { const r = item.body.rotation(); _lat.set(1, 0, 0).applyQuaternion(_q.set(r.x, r.y, r.z, r.w)); _lat.y = 0; return _lat.lengthSq() > 1e-6 ? _lat.normalize() : _lat.set(1, 0, 0); }
+    function freeSlot(item) {
+        const t = item.body.translation(), gap = SLOT_GAP[item.node.name] ?? 0.3, lat = lateralOf(item);
+        const heads = headsNear(t.x, t.y + (SEAT[item.node.name] ?? 0.6), t.z, gap * 2 + 0.6);
+        for (const s of SLOT_ORDER) {
+            const sx = t.x + lat.x * s * gap, sz = t.z + lat.z * s * gap;
+            if (!heads.some(h => Math.hypot(h.x - sx, h.z - sz) < gap * 0.62)) return s;
+        }
+        return null;
+    }
     function sitDown(item) {
+        if (item.bed) {                                    // the bed: sit right where you were looking (the springy mattress)
+            phys.release?.();
+            seat = { bed: true, x: item.x, z: item.z, yaw: 0 };
+            phys.setPlayerSolid?.(false);
+            onSit(true); sfx.play('chair_sit'); toast('Sitting on the bed – E, Space or a move key to get up', 2200);
+            return true;
+        }
         const off = SEAT[item.node.name]; if (off === undefined) return false;
+        const slot = freeSlot(item);
+        if (slot === null) { toast('That chair is full', 1600); return false; }
         phys.release?.();
-        seat = { item, off, yaw: yawOf(item.body.rotation()) };
+        seat = { item, off, yaw: yawOf(item.body.rotation()), slot };
         phys.setPlayerSolid?.(false);
         onSit(true); sfx.play('chair_sit'); toast('Sitting – E, Space or a move key to get up', 2200);
         return true;
@@ -141,6 +183,11 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     function standUp() {
         if (!seat) return;
         sfx.play('chair_stand');
+        if (seat.bed) {                                    // off the bed: a step out toward the middle of the room
+            const x = 3.25, z = Math.min(-0.2, Math.max(-1.6, seat.z));
+            phys.setPlayerSolid?.(true); phys.teleportPlayer(x, z, 0); player.pos.set(x, eyeOffset(), z);
+            seat = null; onSit(false); return;
+        }
         const t = seat.item.body.translation(), base = player.yaw;
         const near = (seat.item.radius ?? 0.4) * 1.5 + 0.25 + 0.15;          // far enough that the body is clear of the chair's legs and arms
         let best = null;
@@ -160,11 +207,13 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     }
     function seatUpdate() {
         if (!seat) return;
+        if (seat.bed) { player.pos.set(seat.x, bedTop + BED_EYE, seat.z); phys.placePlayer?.(seat.x, seat.z, bedTop); return; }
         const b = seat.item.body, t = b.translation(), yaw = yawOf(b.rotation());
         let dy = yaw - seat.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
         player.yaw += dy; seat.yaw = yaw;                  // the chair swivels you with it
-        player.pos.set(t.x, t.y + seat.off, t.z);
-        phys.placePlayer?.(t.x, t.z, t.y + seat.off - eyeOffset());
+        const lat = lateralOf(seat.item), gx = (SLOT_GAP[seat.item.node.name] ?? 0.3) * seat.slot, px = t.x + lat.x * gx, pz = t.z + lat.z * gx;      // (your place on the chair turns with it)
+        player.pos.set(px, t.y + seat.off, pz);
+        phys.placePlayer?.(px, pz, t.y + seat.off - eyeOffset());
     }
 
     /* ---------------------------------------------------------------- what is under the crosshair + the prompt */
@@ -221,6 +270,10 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         if (phys && !phys.grabbed) {
             const h = phys.pickChair(camera.position, dir, 2.4);
             if (h?.chair && SEAT[h.chair.node.name] !== undefined) return { kind: 'sit', item: h.chair };
+        }
+        if (!bedBox.isEmpty()) {                                                             // the bed: look at it to sit on it
+            lapHit.copy(bedBox).expandByScalar(0.02);
+            if (ray.intersectBox(lapHit, hitP) && hitP.distanceTo(camera.position) < 3.0) return { kind: 'sit', item: { bed: true, x: Math.min(4.5, Math.max(3.85, hitP.x)), z: Math.min(-0.05, Math.max(-1.45, hitP.z)) } };
         }
         tmp.copy(fanAt).sub(camera.position);
         const dist = tmp.length();

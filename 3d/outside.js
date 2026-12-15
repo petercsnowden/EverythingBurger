@@ -27,6 +27,21 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
     gltf.scene.updateMatrixWorld(true);
     let dome = null, domeLive = null, domeGlow = null;
     const H = OUTSIDE.hollow, tri = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], cen = new THREE.Vector3();
+    /* The tower's window has a light-blue frame. Seen from the bedroom it sat right around the bedroom's own window like a blue bar, so the
+       frame's triangles near the window are left out (in the museum's coordinates; worked out from where the bedroom's window sits). */
+    const bx = v => OUTSIDE.from[0] - (v - OUTSIDE.to[0]), bz = v => OUTSIDE.from[2] - (v - OUTSIDE.to[2]), by = v => OUTSIDE.from[1] + (v - OUTSIDE.to[1]);
+    const FRAME = { minX: bx(2.6), maxX: bx(0.8), minZ: bz(-0.2), maxZ: bz(-2.6), minY: by(-0.5), maxY: by(3.0) };
+    function dropWindowFrame(mesh) {
+        if (mesh.material?.name !== 'wood plank 1') return;
+        const g = mesh.geometry, pos = g.attributes.position; if (!pos) return;
+        const idx = g.index ? g.index.array : null, n = idx ? idx.length : pos.count, keep = [];
+        for (let i = 0; i < n; i += 3) {
+            let inside = true;
+            for (let k = 0; k < 3; k++) { tri[k].fromBufferAttribute(pos, idx ? idx[i + k] : i + k).applyMatrix4(mesh.matrixWorld); const v = tri[k]; if (!(v.x > FRAME.minX && v.x < FRAME.maxX && v.z > FRAME.minZ && v.z < FRAME.maxZ && v.y > FRAME.minY && v.y < FRAME.maxY)) inside = false; }
+            if (!inside) keep.push(idx ? idx[i] : i, idx ? idx[i + 1] : i + 1, idx ? idx[i + 2] : i + 2);
+        }
+        if (keep.length < n) g.setIndex(keep);
+    }
     function hollowOut(mesh) {                                 // drop the triangles inside the bedroom's space
         const g = mesh.geometry, pos = g.attributes.position; if (!pos) return;
         mesh.geometry.computeBoundingBox();
@@ -46,7 +61,7 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
     for (const c of [...gltf.scene.children]) {
         if (OUTSIDE.skip.test(c.name) || c.isLight) continue;
         c.traverse(o => { if (o.isMesh && o.material?.name === 'skybox') dome = o; });
-        c.traverse(o => { if (o.isMesh && o.material?.name !== 'skybox') hollowOut(o); });
+        c.traverse(o => { if (o.isMesh && o.material?.name !== 'skybox') { dropWindowFrame(o); hollowOut(o); } });
         view.add(c);
     }
     if (dome) {                                              // the museum's sky: a glowing dome around everything, drawn unlit and behind all

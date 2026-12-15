@@ -464,7 +464,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     const RB_COLS = [0xd66948, 0xf1c275, 0x74bfbd, 0x1c6d79];            // (outside to inside)
     const RB_R = 13, RB_N = 34;
     function rainbowFirework(p) {
-        onFirework?.(p, RB_COLS); sfx.play('firework_rainbow', { at: p });
+        onFirework?.(p, RB_COLS); sfx.play('firework_rainbow', { at: p, near: 60 });
         const meshes = RB_COLS.map(c => { const s = strokeMesh(RB_N * 2 + 8, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
         const toC = V3(p.x - camera.position.x, 0, p.z - camera.position.z); if (toC.lengthSq() < 1e-4) toC.set(0, 0, -1); toC.normalize();
         bursts.push({ rb: true, meshes, right: V3(toC.z, 0, -toC.x), parts: [], sparks: [], age: 0, life: 3.4, centre: V3(p.x, p.y, p.z), seed: Math.random() * 100 });
@@ -492,7 +492,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     function firework(p, tie = -1, colsOverride = null) {
         if (tie === 8 && !colsOverride) { rainbowFirework(p); return; }
         const cols = colsOverride || FW_COLORS[tie] || [LINE_ORANGE, 0xffe49f];
-        sfx.play('firework', { at: p });
+        sfx.play('firework', { at: p, near: 60 });
         onFirework?.(p, cols);
         const meshes = cols.map(c => { const s = strokeMesh(FW_N * 70 + 400, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
         const parts = [];

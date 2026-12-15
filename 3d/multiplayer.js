@@ -251,7 +251,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         if (!worn) return;
         const node = new THREE.Group();                // swings (stays lined up with the world, so "down" is always down)
         node.add(worn);                                // turns to face the way the wearer faces
-        a.tieNode = node; a.tieFacing = worn;
+        a.tieNode = node; a.tieFacing = worn; a.fadeMats = null;
         a.tieSwing = { x: 0, z: 0, vx: 0, vz: 0, ready: false, last: new THREE.Vector3(), vel: new THREE.Vector3() };
         a.group.add(node);
     }
@@ -370,7 +370,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             focusAid?.(wrap);                      // heads get the photo-focus line like everything else
             headTemplates[k] = wrap;
             console.log(`multiplayer: head model loaded: ${spec.model}`);
-            for (const a of avatars.values()) if (headNo(a) === k) { a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); }
+            for (const a of avatars.values()) if (headNo(a) === k) { a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); a.fadeMats = null; }
             headLoaded?.(k); selfDirty = true;   // swap anyone already here who uses it
         } catch (e) { console.warn(`multiplayer: head model could not be loaded: ${spec.model}`, e); }
     });
@@ -506,6 +506,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'welcome': {
                 connected = true; myId = m.id; joinedAt = performance.now();
                 if (m.sky) { lastSky = m.sky; skyHandler?.(m.sky); }
+                lastRats = m.rats ?? null; ratsHandler?.(lastRats);
                 if (nameAsk) { nameAsk.box.remove(); nameAsk = null; }
                 lastWall = m.wall || []; wallHandler?.set(lastWall);
                 for (const p of m.players) addAvatar(p.id, p.name, p.pose, p.tie ?? -1, p.head ?? -1);
@@ -531,8 +532,9 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'leave': removeAvatar(m.id); sfx.play('player_leave'); break;
             case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
             case 'sky': lastSky = m; skyHandler?.(m); break;
+            case 'rats': lastRats = m.id ? m : null; ratsHandler?.(lastRats); break;
             case 'opok': case 'opno': case 'opforce': case 'opsay': opHandler?.(m); break;
-            case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); } break; }
+            case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); a.fadeMats = null; } break; }
             case 'tie': { const a = avatars.get(m.id); if (a) { a.tie = Number.isInteger(m.i) ? m.i : -1; applyTie(a); } break; }
             case 'pose': { const a = avatars.get(m.id); if (a) { setPose(a, m.p, m.y, m.pt); a.guard = !!m.g; } break; }
             case 'own': {                                          // someone else is driving this object
@@ -692,9 +694,28 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         clearTimeout(img._t); img._t = setTimeout(() => { img.style.opacity = '0'; }, 1800);
     }
 
-    let skyHandler = null, lastSky = null;                      // what the operator set for the weather and time (everyone follows it)
+    let skyHandler = null, lastSky = null, ratsHandler = null, lastRats = null;                      // what the operator set for the weather and time (everyone follows it)
     let opHandler = null, hidden = false;                       // operator mode: what the server tells me, and whether I am invisible to others
     let guard = false;                                        // holding the umbrella out in front of me (the arena)
+    /* A head that comes close to your own (people crowded onto a chair, or somebody standing in your face) turns see-through so it
+       never blocks your view; the closer, the clearer. Each head gets its own copies of the materials the first time it needs them. */
+    let fadeOn = true;
+    const FADE = { from: 1.35, to: 0.4, min: 0.1 };           // metres: starts fading at "from", most see-through at "to"
+    function fadeMaterials(a) {
+        if (a.fadeMats) return a.fadeMats;
+        const list = [];
+        const swap = root => root?.traverse(o => { if (!o.isMesh || !o.material) return; const one = m => { const c = m.clone(); c.userData = { ...c.userData, wasTransparent: !!m.transparent, baseOp: m.opacity }; list.push(c); return c; }; o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); });
+        swap(a.head); swap(a.tieNode);
+        return (a.fadeMats = list);
+    }
+    function fadeNear(a, dt) {
+        let want = 1;
+        if (fadeOn && a.group.visible) { const d = camera.position.distanceTo(a.pos); want = d >= FADE.from ? 1 : d <= FADE.to ? FADE.min : FADE.min + (1 - FADE.min) * ((d - FADE.to) / (FADE.from - FADE.to)); }
+        a.fade = (a.fade ?? 1) + (want - (a.fade ?? 1)) * (1 - Math.exp(-10 * dt));
+        if (a.fade > 0.995 && !a.fadeMats) return;                      // (nothing near: nothing to do, and no copies made)
+        const mats = fadeMaterials(a), opaque = a.fade > 0.995;
+        for (const mt of mats) { mt.transparent = !opaque || mt.userData.wasTransparent; mt.opacity = a.fade * (mt.userData.baseOp ?? 1); mt.depthWrite = opaque || a.fade > 0.6; }
+    }
     function update(dt) {
         updateFlashes(dt); updateReactions(dt);
         // other players glide to where they last said they were
@@ -707,6 +728,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             euler.set(a.pitch, a.yaw, 0);
             a.head.quaternion.setFromEuler(euler);
             if (a.tieNode) updateTie(a, dt);
+            fadeNear(a, dt);
         }
         if (!phys) return;
 
@@ -784,7 +806,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
     nameInput?.addEventListener('change', () => { saveName(); if (connected) send({ t: 'name', name: myName() }); });
 
-    function setTagsVisible(on) { for (const a of avatars.values()) { a.tag.visible = on; if (a.react) a.react.sprite.visible = on; } }
+    function setTagsVisible(on) { fadeOn = on; for (const a of avatars.values()) { a.tag.visible = on; if (a.react) a.react.sprite.visible = on; } }
     /* what hangs over other people's heads right now (name tags and reaction faces), as pictures with a place in the world: a photo can paint them on afterwards */
     function labelSnapshot(selfAt = null) {                 // (selfAt: where your own head is, for a selfie: your name tag goes in the picture too)
         const out = [], v = new THREE.Vector3();
@@ -836,11 +858,11 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         avatarGroup(id) { return avatars.get(id)?.group ?? null; },
         sendPick(iid) { send({ t: 'pvppick', iid }); }, sendRaidHit(rid, n) { send({ t: 'pvpraid', rid, n }); }, sendEat(hid) { send({ t: 'pvpeat', hid }); },
         pvpMode, setHearts, sendFall() { send({ t: 'pvpfall' }); },
-        others() { return [...avatars.values()].filter(a => !a.hp?.dead).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, setPvpHandler(h) { pvpHandler = h; },
+        headsNear(x, y, z, r) { return [...avatars.values()].filter(a => a.group.visible && Math.hypot(a.pos.x - x, a.pos.z - z) < r && Math.abs(a.pos.y - y) < 1.2).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, others() { return [...avatars.values()].filter(a => !a.hp?.dead).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, setPvpHandler(h) { pvpHandler = h; },
         nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },
         setGuard(on) { guard = !!on; },
         setOpHandler(f) { opHandler = f; }, setHidden(on) { hidden = !!on; lastPose = ''; },
-        opAuth(key) { send({ t: 'opauth', key }); }, opMove(id, o) { send({ t: 'opmove', id, ...o }); }, opSay(text) { send({ t: 'opsay', text }); }, opAll(o) { send({ t: 'opall', ...o }); }, opSky(o) { send({ t: 'opsky', ...o }); }, setSkyHandler(f) { skyHandler = f; if (lastSky) f(lastSky); },
+        opAuth(key) { send({ t: 'opauth', key }); }, opMove(id, o) { send({ t: 'opmove', id, ...o }); }, opSay(text) { send({ t: 'opsay', text }); }, opAll(o) { send({ t: 'opall', ...o }); }, opSky(o) { send({ t: 'opsky', ...o }); }, opRats(o) { send({ t: 'oprats', ...o }); }, setRatsHandler(f) { ratsHandler = f; if (lastRats) f(lastRats); }, get myId() { return myId; }, posOf(id) { const a = avatars.get(id); return a ? { x: a.pos.x, y: a.pos.y, z: a.pos.z } : null; }, setSkyHandler(f) { skyHandler = f; if (lastSky) f(lastSky); },
         avatarAim(id) { const a = avatars.get(id); return a ? { yaw: a.yaw, pitch: a.pitch, g: !!a.guard } : null; },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };

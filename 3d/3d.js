@@ -985,6 +985,7 @@ let fish = null, toss = null, wall = null, weather = null, ties = null, mirror =
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let bedroom = null, outside = null;   // the bedroom's things to use (bedroom.js); the view out of its window (outside.js)       // the bedroom's things to use: light, laptop, chairs (bedroom.js)
+let rats = null;
 let operator = null, heldByOp = null;   // operator mode (operator.js); and when the operator has picked ME up: { until, vx.. }
 let mp = null;            // multiplayer (multiplayer.js), or null while no server address is set
 
@@ -1087,12 +1088,13 @@ async function onLoaded(gltf) {
             if (!PVP) try {                                         // operator mode (press 8): fly around and move other visitors (needs the server key)
                 const { createOperator } = await import('./operator.js');
                 operator = createOperator({ THREE, camera, player, mp, keys, toast, onEnter: () => { keys.clear(); slide = null; }, onExit: () => { keys.clear(); phys?.setVy?.(0); } });
+                try { const { createRats } = await import('./rats.js'); rats = createRats({ THREE, scene, loader, phys, mp, player, lite: LITE }); mp.setRatsHandler?.(r => rats.set(r?.id ?? null, r?.n ?? 0, r?.seed ?? 1).catch(() => {})); } catch (e) { console.warn('Rats unavailable:', e); }
                 mp.setOpHandler?.(m => { if (m.t === 'opforce') onOperatorForce(m); else operator.handle(m); });
             } catch (e) { console.warn('Operator mode unavailable:', e); }
         } catch (e) { console.warn('Multiplayer unavailable:', e); }
         if (!IS_MUSEUM) try {                                     // the bedroom: switch the light, use the laptop, sit in the chairs
             const { createBedroom } = await import('./bedroom.js');
-            bedroom = createBedroom({ THREE, scene, root, camera, player, phys, fanLight, isTouch, toast, eyeOffset: () => EYE_HEIGHT + floorY,
+            bedroom = createBedroom({ THREE, scene, root, camera, player, phys, fanLight, isTouch, toast, headsNear: (x, y, z, r) => mp?.headsNear?.(x, y, z, r) ?? [], eyeOffset: () => EYE_HEIGHT + floorY,
                 canAct: () => entered && !modalOpen && !camPanelOpen && !albumOpen && photo.state === 'idle' && !operator?.active,
                 onSit: on => { keys.clear(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; if (on) kneel = 0; },
                 onModal: open => {
@@ -1849,6 +1851,11 @@ async function snapPhoto() {
     } catch (e) { console.warn('snapshot failed', e); toast('Could not save that photo'); }
 }
 
+/* While a photo develops there is a small running game to pass the time (runner.js). */
+let runner = null;
+async function runnerSet(on) {
+    try { if (on) { runner ??= (await import('./runner.js')).createRunner($('photo-panel')); if (photo.state !== 'idle' && photo.state !== 'done') runner.open(); } else runner?.close(); } catch (e) { console.warn('Runner game unavailable:', e); }
+}
 async function takePhoto() {
     setHighlight(null);
     sfx.play('photo_shutter');
@@ -1859,6 +1866,7 @@ async function takePhoto() {
     if (photo.state !== 'idle' || albumOpen || !photosSupported || $('hud').classList.contains('hidden')) return;
     mp?.sendFlash?.();                       // other players see the alert marks around you; you don't
     photo.state = 'preparing';
+    runnerSet(true);
     photo.stop = false;
     photo.batch = 1;
     photo.q = { ...QUALITIES[qualityIndex] };
@@ -1935,7 +1943,7 @@ async function takePhoto() {
         $('photo-btn').disabled = true; $('photo-btn').textContent = 'Photos unavailable';
         setPhotoText('Ray tracing isn’t available on this device.');
         $('photo-back').textContent = 'Back to room';
-        photo.state = 'failed';
+        runnerSet(false); photo.state = 'failed';
         return;
     }
     if (photo.state !== 'preparing') return;
@@ -2009,6 +2017,7 @@ async function finishPhoto() {
     drawPhotoLabels(view);
     applyGrain(view, photo.iso);
     photo.state = 'done'; sfx.play('photo_done');
+    runnerSet(false);
     $('photo-ui').classList.add('done');
     $('photo-card').classList.remove('hidden');
     $('photo-finish').classList.add('hidden');
@@ -2141,6 +2150,7 @@ async function savePhoto() {
 
 function exitPhoto(relock = true) {
     if (photo.state === 'idle') return;
+    runnerSet(false);
     if (tracer) tracer.pausePathTracing = true;
     photo.cancelDenoise?.();
     softenSun(false);
@@ -2475,6 +2485,7 @@ function frame() {
     pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update(); deadHeads?.update(); mp?.setGuard(isGuarding()); pvpItems?.update(dt, entered && !pvpDead && !modalOpen); pvpEatCheck(dt);
     toss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }
     weather?.update(dt);
+    rats?.update(dt);
     ties?.update(dt); mirror?.update();
     flashlights?.update(dt);
     clouds?.update(dt, weather?.cloud ?? 0, weather?.dark ?? 0, weather?.fogK ?? 0, weather?.haze ?? null);

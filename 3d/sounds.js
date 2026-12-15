@@ -30,11 +30,14 @@ export const SOUNDS = {
     arrow_hit:            [0.5,  0.1,  true,  'an arrow sticks into something'],
     egg_crack:            [0.6,  0.1,  true,  'an egg cracks open'],
     water_splash:         [0.5,  0.1,  true,  'water gushes out of the tower'],
-    firework:             [0.7,  0.08, true,  'a firework bursts'],
-    firework_rainbow:     [0.7,  0.05, true,  'the rainbow tie firework bursts'],
+    firework:             [1.0,  0.08, true,  'a firework bursts (they burst high up: raise the number above 1 for even louder)'],
+    firework_rainbow:     [1.0,  0.05, true,  'the rainbow tie firework bursts'],
     // -- weather
     lightning:            [0.7,  0,    false, 'a lightning bolt strikes (the flash)'],
     thunder:              [0.8,  0,    false, 'the thunder that rolls in a moment after the flash'],
+    thunder_2:            [0.8,  0,    false, 'thunder, a second kind (the thunder cycles through every thunder file that has a sound)'],
+    thunder_3:            [0.8,  0,    false, 'thunder, a third kind'],
+    thunder_4:            [0.8,  0,    false, 'thunder, a fourth kind'],
     rain:                 [0.5,  0,    false, 'LOOP: rain falling (gets louder in heavier rain)'],
     wind:                 [0.4,  0,    false, 'LOOP: wind (gets louder in stormy weather)'],
     // -- the bedroom
@@ -80,6 +83,21 @@ export const SOUNDS = {
     music_room:           [0.35, 0,    false, 'LOOP: background music or room sound in the bedroom'],
     music_museum:         [0.35, 0,    false, 'LOOP: background music or sound in the museum'],
     music_pvp:            [0.35, 0,    false, 'LOOP: background music in the PvP arena'],
+    music_room_2:         [0.35, 0,    false, 'MUSIC: song 2 for the bedroom (the songs play one after another, then start over; empty ones are skipped)'],
+    music_room_3:         [0.35, 0,    false, 'MUSIC: song 3 for the bedroom (the songs play one after another, then start over; empty ones are skipped)'],
+    music_room_4:         [0.35, 0,    false, 'MUSIC: song 4 for the bedroom (the songs play one after another, then start over; empty ones are skipped)'],
+    music_room_5:         [0.35, 0,    false, 'MUSIC: song 5 for the bedroom (the songs play one after another, then start over; empty ones are skipped)'],
+    music_room_6:         [0.35, 0,    false, 'MUSIC: song 6 for the bedroom (the songs play one after another, then start over; empty ones are skipped)'],
+    music_museum_2:       [0.35, 0,    false, 'MUSIC: song 2 for the museum (the songs play one after another, then start over; empty ones are skipped)'],
+    music_museum_3:       [0.35, 0,    false, 'MUSIC: song 3 for the museum (the songs play one after another, then start over; empty ones are skipped)'],
+    music_museum_4:       [0.35, 0,    false, 'MUSIC: song 4 for the museum (the songs play one after another, then start over; empty ones are skipped)'],
+    music_museum_5:       [0.35, 0,    false, 'MUSIC: song 5 for the museum (the songs play one after another, then start over; empty ones are skipped)'],
+    music_museum_6:       [0.35, 0,    false, 'MUSIC: song 6 for the museum (the songs play one after another, then start over; empty ones are skipped)'],
+    music_pvp_2:          [0.35, 0,    false, 'MUSIC: song 2 for the PvP arena (the songs play one after another, then start over; empty ones are skipped)'],
+    music_pvp_3:          [0.35, 0,    false, 'MUSIC: song 3 for the PvP arena (the songs play one after another, then start over; empty ones are skipped)'],
+    music_pvp_4:          [0.35, 0,    false, 'MUSIC: song 4 for the PvP arena (the songs play one after another, then start over; empty ones are skipped)'],
+    music_pvp_5:          [0.35, 0,    false, 'MUSIC: song 5 for the PvP arena (the songs play one after another, then start over; empty ones are skipped)'],
+    music_pvp_6:          [0.35, 0,    false, 'MUSIC: song 6 for the PvP arena (the songs play one after another, then start over; empty ones are skipped)'],
 };
 
 const BASE = new URL('./sounds/', import.meta.url).href;
@@ -109,6 +127,39 @@ async function load(name) {
     } catch { return null; }                                            // not a real sound yet: stays silent
 }
 
+/* Sounds with several versions (thunder, thunder_2, thunder_3 ...): each time it plays, the next version that has a real sound in it is used,
+   so the same one never plays twice in a row. A sound with only one version plays as always. */
+const turn = new Map();
+function variantOf(name) {
+    const have = [name, ...[2, 3, 4, 5, 6].map(k => `${name}_${k}`)].filter(n => SOUNDS[n] && buffers.get(n));
+    if (have.length < 2) return have[0] ?? name;
+    const i = ((turn.get(name) ?? -1) + 1) % have.length; turn.set(name, i);
+    return have[i];
+}
+/* Background music: music_room, music_room_2 ... play one after another (the empty ones are skipped) and then start over.
+   One song alone just loops, as before. */
+const lists = new Map();            // name -> { idx, src, gain, want, vol }
+function playlist(self, name, on, volume) {
+    const def = SOUNDS[name]; let L = lists.get(name);
+    if (!L) { L = { idx: -1, src: null, gain: null, want: false, vol: 1 }; lists.set(name, L); }
+    L.want = on; L.vol = volume;
+    if (!ctx) return;
+    const names = [name, ...[2, 3, 4, 5, 6].map(k => `${name}_${k}`)].filter(n => SOUNDS[n]);
+    const target = on && !muted ? def[0] * volume : 0;
+    if (on && !L.src) {
+        const loaded = names.filter(n => buffers.get(n));
+        if (!loaded.length) { if (!L.tried) { L.tried = true; Promise.all(names.map(load)).then(() => { if (L.want && names.some(n => buffers.get(n))) self.loop(name, true, L.vol); }); } return; }      // (no song has any sound in it yet: nothing to play, and no retrying in circles)
+        L.idx = (L.idx + 1) % loaded.length;
+        const src = ctx.createBufferSource(); src.buffer = buffers.get(loaded[L.idx]); src.loop = loaded.length === 1;
+        L.gain ??= Object.assign(ctx.createGain(), {}); if (!L.gainOn) { L.gain.gain.value = 0; L.gain.connect(master); L.gainOn = true; }
+        src.connect(L.gain);
+        src.onended = () => { if (L.src === src) { L.src = null; if (L.want) self.loop(name, true, L.vol); } };      // (the song is over: the next one starts)
+        L.src = src; src.start();
+    }
+    if (L.gain) L.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.25);
+    if (!on && L.src) { const s = L.src; L.src = null; s.onended = null; setTimeout(() => { try { s.stop(); } catch { /* already stopped */ } }, 900); }
+}
+
 export const sfx = {
     SOUNDS,
     /** Call with the camera once, so sounds from a place in the world can be heard from where you are standing. */
@@ -126,6 +177,7 @@ export const sfx = {
     toggleMute() { this.setMuted(!muted); return muted; },
     /** Play a sound once. options: { at: {x,y,z} where it happens, volume: multiplier, rate: pitch multiplier, delay: seconds } */
     play(name, o = {}) {
+        name = variantOf(name);
         const def = SOUNDS[name]; if (!def || !ctx || muted) return;
         const buf = buffers.get(name); if (!buf) { if (!buffers.has(name)) load(name); return; }
         const t0 = ctx.currentTime + (o.delay || 0);
@@ -151,6 +203,7 @@ export const sfx = {
     /** Start or stop a sound that repeats. volume is a 0..1 multiplier you can change while it plays (the rain gets louder in a downpour). */
     loop(name, on, volume = 1) {
         const def = SOUNDS[name]; if (!def) return;
+        if (/^music_/.test(name)) return playlist(this, name, on, volume);
         let l = loops.get(name);
         if (!l) { l = { src: null, gain: null, want: false, vol: 1 }; loops.set(name, l); }
         l.want = on; l.vol = volume;

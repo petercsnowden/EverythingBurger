@@ -88,6 +88,7 @@ export class RoomLogic {
         }
         if (dropped.length) this.#changed();
         if (me.name) this.#broadcast({ t: 'leave', id: conn.id }, conn.id);
+        if (this.rats && this.rats.id === conn.id) { this.rats = null; this.#broadcast({ t: 'rats', id: null }, conn.id); }      // (the followed person left: the rats go home)
         if (this.pvpOn) { if (this.players.size === 0) this.pvp = null; else this.#pvpSend(); }
         if (dropped.length) this.#broadcast({ t: 'rest', list: dropped }, conn.id);
     }
@@ -183,6 +184,15 @@ export class RoomLogic {
                 try { conn.send(JSON.stringify(msg)); } catch { /* gone */ }
                 break;
             }
+            case 'oprats': {                                      // the operator sets a swarm of rats on one visitor (id = null: send them away)
+                if (!me.op || this.pvpOn) return;
+                const target = typeof m.id === 'number' ? this.players.get(m.id) : null;
+                this.rats = target && target.name ? { id: m.id, n: Math.max(1, Math.min(40, Math.round(Number(m.n) || 24))), seed: (Math.random() * 4294967295) >>> 0 } : null;
+                const msg = this.rats ? { t: 'rats', ...this.rats } : { t: 'rats', id: null };
+                this.#broadcast(msg);
+                try { conn.send(JSON.stringify(msg)); } catch { /* gone */ }
+                break;
+            }
             case 'opsay': {                                       // the operator says something to everyone
                 if (!me.op || this.pvpOn || typeof m.text !== 'string') return;
                 const text = m.text.replace(/\s+/g, ' ').trim().slice(0, 140); if (!text) return;
@@ -266,7 +276,7 @@ export class RoomLogic {
         for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose, tie: p.tie ?? -1, head: p.head ?? -1 });
         const owned = [];
         for (const [i, o] of this.owners) owned.push({ i, id: o.id, tf: o.tf });
-        conn.send(JSON.stringify({ t: 'welcome', sky: this.sky ?? null, id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
+        conn.send(JSON.stringify({ t: 'welcome', sky: this.sky ?? null, rats: this.rats ?? null, id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
         this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
         if (this.fish) conn.send(JSON.stringify(this.#fishMsg(this.fish, this.fishMsLeft())));      // joined while a fish round is on
         if (this.pvpOn && this.pvp) { conn.send(JSON.stringify({ t: 'pvp', op: 'board', board: this.topBoard() })); this.#pvpSend(); conn.send(JSON.stringify({ t: 'pvp', op: 'items', list: [...this.items.values()].map(i => ({ iid: i.iid, kind: i.kind, p: i.p, age: this.now() - i.born })) })); }      // (everyone gets the state, so the newcomer's hearts show at once)
