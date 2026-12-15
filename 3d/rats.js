@@ -39,18 +39,21 @@ export function createRats({ THREE, scene, loader, phys, mp, player, lite = fals
         return mp?.posOf?.(target) ?? null;
     }
 
-    function makeRat(i, tp) {
-        const g = new THREE.Group(), down = cloneModel(downSrc), up = cloneModel(upSrc); up.visible = false; g.add(down, up);
+    function spot(tp, rmin, rmax) {                                          // a place rmin..rmax metres from the person, on a floor at their height, with no wall in between (nearer if the space is small)
         const fy0 = floorAt(tp.x, tp.y, tp.z) ?? (tp.y - 1.4);
-        let x = tp.x, z = tp.z, y = fy0;
-        for (let k = 0; k < 14; k++) {                                       // a spot 5-9 m away that is on a floor with no wall in between (nearer if the room is small)
-            const a = rnd() * Math.PI * 2, r = Math.max(1.4, (5 + rnd() * 4) * (1 - k * 0.06));
+        for (let k = 0; k < 16; k++) {
+            const a = rnd() * Math.PI * 2, r = Math.max(1.4, (rmin + rnd() * (rmax - rmin)) * (1 - k * 0.05));
             const cx = tp.x + Math.cos(a) * r, cz = tp.z + Math.sin(a) * r, cy = floorAt(cx, fy0 + 0.8, cz);
             if (cy === null || Math.abs(cy - fy0) > 0.6 || wallAhead(tp.x, fy0, tp.z, Math.cos(a), Math.sin(a), r)) continue;
-            x = cx; z = cz; y = cy; break;
+            return { x: cx, y: cy, z: cz, ok: true };
         }
+        return { x: tp.x, y: fy0, z: tp.z, ok: false };
+    }
+    function makeRat(i, tp) {
+        const g = new THREE.Group(), down = cloneModel(downSrc), up = cloneModel(upSrc); up.visible = false; g.add(down, up);
+        const { x, y, z } = spot(tp, 5, 9);
         g.position.set(x, y, z); g.scale.setScalar(0.01); group.add(g);
-        return { g, down, up, x, y, z, vx: 0, vz: 0, yaw: rnd() * 6.28, sit: false, ph: rnd() * 6.28, born: 0, spd: 2.6 + rnd() * 1.0, ring: 0.5 + rnd() * 0.7, side: rnd() < 0.5 ? -1 : 1 };
+        return { g, down, up, x, y, z, vx: 0, vz: 0, yaw: rnd() * 6.28, sit: false, ph: rnd() * 6.28, born: 0, px: x, pz: z, stuck: 0, lvl: 0, spd: 2.6 + rnd() * 1.0, ring: 0.5 + rnd() * 0.7, side: rnd() < 0.5 ? -1 : 1 };
     }
 
     function clear() { for (const r of rats) group.remove(r.g); rats = []; target = null; }
@@ -67,7 +70,7 @@ export function createRats({ THREE, scene, loader, phys, mp, player, lite = fals
         const tp = targetPos();
         if (!tp) return;                                                     // (the person is not here (yet))
         dt = Math.min(dt, 0.05);
-        const t = performance.now() / 1000;
+        const t = performance.now() / 1000, fyT = floorAt(tp.x, tp.y, tp.z) ?? (tp.y - 1.4);
         for (const r of rats) {
             r.born = Math.min(1, r.born + dt * 2);
             const dx = tp.x - r.x, dz = tp.z - r.z, d = Math.hypot(dx, dz) || 1e-3;
@@ -103,8 +106,12 @@ export function createRats({ THREE, scene, loader, phys, mp, player, lite = fals
             const fy = floorAt(r.x, r.y + 0.6, r.z);
             if (fy !== null) r.y += (fy - r.y) * Math.min(1, dt * 14);
             else { const f2 = floorAt(r.x, tp.y, r.z); if (f2 !== null) r.y += (f2 - r.y) * Math.min(1, dt * 6); }
-            if (d > 25 || r.y < tp.y - 6) {                                    // lost (fell, or got stuck far away): come back near the person
-                const a = rnd() * 6.28, rr = 4 + rnd() * 3; r.x = tp.x + Math.cos(a) * rr; r.z = tp.z + Math.sin(a) * rr; r.y = floorAt(r.x, tp.y, r.z) ?? (tp.y - 1.4); r.vx = r.vz = 0; r.born = 0;
+            const moved = Math.hypot(r.x - r.px, r.z - r.pz) / Math.max(dt, 1e-3); r.px = r.x; r.pz = r.z;
+            r.stuck = (d > 2.5 && moved < 0.35) ? r.stuck + dt : Math.max(0, r.stuck - dt * 2);
+            const lvl = Math.abs(r.y - fyT) > 1.4;                              // on a different floor from the person
+            r.lvl = lvl ? r.lvl + dt : 0;
+            if (d > 18 || r.stuck > 2.5 || r.lvl > 2 || r.y < tp.y - 8) {       // lost, stuck behind something, or on the wrong floor: come back near the person
+                const p = spot(tp, 3.5, 7); if (p.ok) { r.x = p.x; r.y = p.y; r.z = p.z; r.vx = r.vz = 0; r.born = 0; r.stuck = 0; r.lvl = 0; r.px = r.x; r.pz = r.z; }
             }
             // looks: sitting up -> face the person; running -> face where it is going
             let want = r.yaw; const sp2 = Math.hypot(r.vx, r.vz);

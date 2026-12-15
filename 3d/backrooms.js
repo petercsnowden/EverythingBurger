@@ -17,7 +17,9 @@ const lamp = new THREE.PointLight(0xfff0b0, 5, 12, 1.6); scene.add(lamp);
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
-const gltf = await new GLTFLoader().loadAsync('./models/backrooms.glb');
+let gltf;
+try { gltf = await new GLTFLoader().loadAsync('./models/backrooms.glb'); }
+catch (e) { document.body.insertAdjacentHTML('beforeend', '<p style="position:fixed;left:0;right:0;top:45%;text-align:center;font:16px Georgia,serif;color:#2a2610">The backrooms model could not be loaded (models/backrooms.glb).</p>'); throw e; }
 const tile = gltf.scene; tile.scale.y *= HEIGHT_K; tile.updateMatrixWorld(true);
 const box = new THREE.Box3().setFromObject(tile);
 const P = 2 * 11.876;            // the tile's width: the model's cube is 11.876 either side of the middle

@@ -120,6 +120,8 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     const nested = (() => { try { return window.self !== window.top && !!window.parent.document.getElementById('laptop-ui'); } catch { return false; } })();
     if (nested) frameEl.addEventListener('load', () => {
         try {
+            const here = frameEl.contentWindow.location.pathname;
+            if (/\/3d\/(3d|museum)\.html$/.test(here)) { frameEl.contentWindow.location.replace(new URL('backrooms.html', location.href).href); return; }      // (however the page got there, a third room is never loaded)
             const d = frameEl.contentDocument; if (!d || d.__br) return; d.__br = true;
             d.addEventListener('click', e => {
                 const a = e.target?.closest?.('a[href]'); if (!a) return;
