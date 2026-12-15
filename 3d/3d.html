@@ -3,6 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#0d0d0d">
     <title>3D Experience · Everything Burger</title>
     <link rel="icon" type="image/webp" href="../assets/images/favicon 3.webp" sizes="32x32">
     <link rel="stylesheet" href="3d.css">
@@ -51,8 +55,9 @@
             <li><span class="caps"><b>L</b></span><span>Photo album</span></li>
             <li><span class="caps"><b>C</b><b>Esc</b></span><span>Camera settings</span></li>
             <li><span class="caps"><b class="sym">[</b><b class="sym">]</b></span><span>Photo focus</span></li>
-            <li><span class="caps"><b>Space</b></span><span>Pick up an object</span></li>
-            <li><span class="caps"><b>9</b></span><span>Jumping on / off (then Space)</span></li>
+            <li><span class="caps"><b>G</b></span><span>Pick up an object (hold)</span></li>
+            <li><span class="caps"><b>Space</b></span><span>Jump</span></li>
+            <li><span class="caps"><b>9</b></span><span>Jumping on / off</span></li>
             <li><span class="caps"><b>Q</b></span><span>Throw a ball</span></li>
             <li><span class="caps"><b>1</b><b>2</b><b>3</b></span><span>Happy, angry, laughing</span></li>
             <li><span class="caps"><b>Hold click</b></span><span>Draw the bow</span></li>
@@ -84,7 +89,7 @@
     <button id="leave-btn" type="button" class="door-btn hidden">Leave through the door</button>
 
     <div id="cross" aria-hidden="true"></div>
-    <div id="prompt" class="hidden">Hold <b>Space</b> to carry · Click to shove</div>
+    <div id="prompt" class="hidden">Hold <b>G</b> to carry · Click to shove</div>
 
     <div id="stick-l" class="stick hidden"><i></i></div>
     <div id="stick-r" class="stick hidden"><i></i></div>

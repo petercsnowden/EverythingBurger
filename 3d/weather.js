@@ -1,3 +1,4 @@
+import { sfx } from './sounds.js';
 /* Weather for the museum: drizzle, rain, storms, snow and fog, drawn as hand-drawn marker strokes.
    Everyone sees the same weather: it follows the clock (a new spell every few minutes, picked from the time of day),
    so nothing has to be sent between players. Rain and snow stop at roofs, so it stays dry indoors.
@@ -535,6 +536,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     boltOuter.mesh.renderOrder = 6; boltCore.mesh.renderOrder = 7;
     boltOuter.mesh.visible = boltCore.mesh.visible = false;
     group.add(boltOuter.mesh, boltCore.mesh);
+    let sfxRain = -1, sfxWind = -1;
     let boltSeed = -1, boltTick = -1, boltPos = null, flashAmt = 0, boltAng = 0, liveBolt = null;      // liveBolt: where and when the last bolt in the live view struck
     const _w = new THREE.Vector3();
     function strokeBolt(sOut, sCore, lines, dist, tick) {              // draws it twice, a hair apart, like going over a line again
@@ -786,6 +788,9 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         const T = KINDS[target], k = 1 - Math.exp(-dt / (WEATHER.blendSeconds / 3));
         for (const key of ['cloud', 'fog', 'mist', 'dark', 'speed', 'len', 'wind']) cur[key] += (T[key] - cur[key]) * k;
         cur.rainN += (T.rain - cur.rainN) * k; cur.snowN += (T.snow - cur.snowN) * k;
+        { const rv = Math.round(Math.min(1, cur.rainN / 520) * 20) / 20, wv = Math.round(Math.max(0, Math.min(1, (cur.wind - 0.8) / 2.8)) * 20) / 20;          // (the rain and wind loops follow the weather)
+          if (rv !== sfxRain) { sfxRain = rv; sfx.loop('rain', rv > 0.05, rv); }
+          if (wv !== sfxWind) { sfxWind = wv; sfx.loop('wind', wv > 0.05, wv); } }
         for (let i = 0; i < 3; i++) cur.color[i] += (T.color[i] - cur.color[i]) * k;
 
         // lightning (storms only): at times taken from the clock, so everyone sees the same flash
@@ -799,6 +804,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                     boltSeed = win;
                     const ang = hash(win * 3.3) * Math.PI * 2, dist = 170 + hash(win * 5.1) * 140;
                     boltAng = ang;
+                    sfx.play('lightning'); sfx.play('thunder', { delay: 0.5 + dist / 343 });
                     boltPos = { dist, lines: boltLines(THREE, win, camera.position.x + Math.cos(ang) * dist, camera.position.z + Math.sin(ang) * dist, 170, -6, 22) };
                     boltTick = -1;
                 }

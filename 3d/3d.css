@@ -962,3 +962,13 @@ body.help-on #t-rotate { display: none; }
 #fish-tag.hidden, #fish-banner.hidden { display: none; }
 body.photo-on #fish-tag, body.photo-on #fish-banner, body.album-on #fish-tag { display: none; }
 @media (max-width: 700px) { #fish-tag { top: 96px; font-size: 18px; } }
+
+/* the arena's touch buttons: Jump is the big one, Slide/Guard sits above the Ball */
+#touch-ui.pvp #t-jump { width: 88px; height: 88px; background: var(--orange); }
+#touch-ui.pvp #t-jump svg { width: 34px; height: 34px; }
+#touch-ui.pvp .t-big { align-items: flex-end; }
+#touch-ui.pvp #t-slide { width: 62px; height: 62px; background: var(--blue); }
+@media (max-height: 460px) { #touch-ui.pvp #t-jump { width: 76px; height: 76px; } #touch-ui.pvp .t-row { gap: 8px; } }
+
+/* the Jump button is on everywhere now; in the arena it is the biggest one */
+#t-jump { background: var(--orange); }

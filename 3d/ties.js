@@ -1,3 +1,4 @@
+import { sfx } from './sounds.js';
 /* The tie rack: a clothes rail with nine ties hanging along it, the way clothes hang in a shop. Walk up to it and scroll to flip
    through them (the tie you are on turns to face you and its neighbours slide apart to make room), then press E (or the button)
    to put it on. Everyone else sees the tie hanging under your camera head. */
@@ -177,6 +178,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     function wearToggle() {
         worn = worn === sel ? -1 : sel;
         mp?.setMyTie?.(worn);
+        if (worn >= 0) sfx.play('tie_wear');
         flash = worn === sel ? 'put on \u2713' : 'taken off';
         kick(0.4);
         refresh();

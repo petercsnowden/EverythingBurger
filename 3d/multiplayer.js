@@ -1,3 +1,4 @@
+import { sfx } from './sounds.js';
 /* Multiplayer for the bedroom and the museum.
 
    What you see of other visitors: a floating camera "head" that looks where they look, with a name tag above it.
@@ -480,8 +481,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'pvp': pvpHandler?.(m); break;
             case 'taken': askAnotherName(m); break;
             case 'full': pill.textContent = 'This room is full'; pill.className = 'off'; started = false; break;
-            case 'join': addAvatar(m.id, m.name); break;
-            case 'leave': removeAvatar(m.id); break;
+            case 'join': addAvatar(m.id, m.name); sfx.play('player_join'); break;
+            case 'leave': removeAvatar(m.id); sfx.play('player_leave'); break;
             case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
             case 'opok': case 'opno': case 'opforce': case 'opsay': opHandler?.(m); break;
             case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); } break; }
@@ -613,6 +614,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     function showReaction(id, k) {
         if (!(k >= 0 && k <= 2)) return;
         const a = avatars.get(id); if (!a) return;
+        sfx.play('reaction', { at: a.pos });
         if (!faceTex[k]) { const t = new THREE.CanvasTexture(faceCanvas(k)); t.colorSpace = THREE.SRGBColorSpace; faceTex[k] = t; }
         if (a.react) { a.group.remove(a.react.sprite); a.react.sprite.material.dispose(); }
         const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: faceTex[k], transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
@@ -633,6 +635,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     }
     function react(k) {                                                                   // your own face: a quick one in the corner of your screen, and everyone else sees it over your head
         if (!(k >= 0 && k <= 2)) return;
+        sfx.play('reaction');
         send({ t: 'react', k });
         let img = document.getElementById('myReaction');
         if (!img) { img = document.createElement('img'); img.id = 'myReaction'; img.style.cssText = 'position:fixed;right:22px;bottom:90px;width:84px;height:84px;pointer-events:none;z-index:40;transition:opacity .35s,transform .2s;opacity:0'; document.body.appendChild(img); }

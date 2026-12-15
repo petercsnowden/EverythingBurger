@@ -1,0 +1,170 @@
+/* Sound effects for the 3D experience.
+
+   HOW TO ADD A SOUND
+   Every action in the game has a name in the list below. Its sound file lives in the "sounds" folder next to this file and has the
+   same name with .mp3 on the end, for example  sounds/lightning.mp3  plays when lightning strikes.
+   Every one of those files already exists as an empty placeholder. To give an action a sound, just drop your file over its placeholder
+   (any kind of audio file works, wav or ogg too, as long as the file keeps the name  something.mp3 ). An empty placeholder plays nothing.
+   Reload the page and it plays. sounds/_LIST.txt says what each name is for. Short clips work best (under a few seconds),
+   except the ones marked LOOP, which repeat for as long as the thing is going on (rain, sliding...) and can be long.
+
+   TUNING
+   The table below also gives each sound's loudness (volume 0 to 1), and whether its pitch varies a little each time (variety) so
+   repeated sounds like footsteps don't feel robotic. "far" means the sound comes from a place in the world (it gets quieter with
+   distance and moves left and right as you turn); the others play straight into your ears.
+   Press M in the game to mute everything. */
+export const SOUNDS = {
+    // name:              [loudness, pitch variety, from a place in the world, what it is]
+    // -- movement
+    step:                 [0.35, 0.12, false, 'a footstep (plays as you walk)'],
+    jump:                 [0.5,  0.05, false, 'you jump'],
+    land:                 [0.5,  0.08, false, 'you land after a jump or a fall'],
+    slide:                [0.4,  0,    false, 'LOOP: sliding down a rail'],
+    fall:                 [0.6,  0,    false, 'you fall off the edge and respawn'],
+    // -- throwing and shooting
+    ball_throw:           [0.5,  0.1,  true,  'a ball is thrown (by you or anyone near)'],
+    ball_hit_me:          [0.7,  0.08, false, 'a ball hits you and shoves you'],
+    player_hit:           [0.5,  0.08, true,  'somebody gets hit by a ball or an arrow'],
+    bow_draw:             [0.4,  0,    false, 'you start drawing the bow'],
+    arrow_shoot:          [0.5,  0.08, true,  'an arrow is fired (by you or anyone near)'],
+    arrow_hit:            [0.5,  0.1,  true,  'an arrow sticks into something'],
+    egg_crack:            [0.6,  0.1,  true,  'an egg cracks open'],
+    water_splash:         [0.5,  0.1,  true,  'water gushes out of the tower'],
+    firework:             [0.7,  0.08, true,  'a firework bursts'],
+    firework_rainbow:     [0.7,  0.05, true,  'the rainbow tie firework bursts'],
+    // -- weather
+    lightning:            [0.7,  0,    false, 'a lightning bolt strikes (the flash)'],
+    thunder:              [0.8,  0,    false, 'the thunder that rolls in a moment after the flash'],
+    rain:                 [0.5,  0,    false, 'LOOP: rain falling (gets louder in heavier rain)'],
+    wind:                 [0.4,  0,    false, 'LOOP: wind (gets louder in stormy weather)'],
+    // -- the bedroom
+    light_switch:         [0.6,  0,    false, 'the ceiling light is switched on or off'],
+    blinds:               [0.6,  0,    false, 'the blinds go up or down'],
+    laptop_open:          [0.6,  0,    false, 'you open the laptop'],
+    laptop_close:         [0.6,  0,    false, 'you close the laptop'],
+    chair_sit:            [0.6,  0,    false, 'you sit down in a chair'],
+    chair_stand:          [0.6,  0,    false, 'you get up from a chair'],
+    // -- carrying things
+    grab:                 [0.5,  0.05, false, 'you pick something up'],
+    release:              [0.4,  0.05, false, 'you put it down or let go'],
+    // -- photos
+    photo_shutter:        [0.7,  0,    false, 'you take a photo (the click)'],
+    photo_done:           [0.6,  0,    false, 'the photo has finished developing'],
+    album_open:           [0.5,  0,    false, 'you open the photo album'],
+    // -- people
+    tie_wear:             [0.6,  0,    false, 'you put on a tie'],
+    head_change:          [0.6,  0,    false, 'you change your camera head at the mirror'],
+    reaction:             [0.5,  0.05, true,  'somebody shows a face reaction over their head'],
+    player_join:          [0.5,  0,    false, 'somebody joins the room'],
+    player_leave:         [0.4,  0,    false, 'somebody leaves the room'],
+    // -- the fish game
+    fish_hit:             [0.6,  0.08, true,  'you hit a fish in the fish game'],
+    fish_bullseye:        [0.8,  0,    true,  'you hit the bullseye'],
+    // -- the PvP arena
+    pvp_start:            [0.7,  0,    false, 'a round starts ("Go!")'],
+    pvp_end:              [0.7,  0,    false, 'a round ends'],
+    pvp_hurt:             [0.7,  0.05, false, 'you lose some health'],
+    pvp_eliminated:       [0.8,  0,    false, 'you are eliminated'],
+    pvp_kill:             [0.7,  0,    false, 'you eliminate someone'],
+    pvp_other_out:        [0.5,  0.05, false, 'someone else is eliminated'],
+    pvp_pickup:           [0.7,  0,    false, 'you pick up a power-up'],
+    pvp_eat:              [0.7,  0.05, false, 'you eat a dropped head and gain health'],
+    pvp_bomb:             [0.5,  0,    false, 'LOOP: your bomb is ticking'],
+    pvp_boom:             [0.9,  0.05, true,  'a bomb explodes'],
+    pvp_airraid:          [0.8,  0,    false, 'an air raid is called'],
+    // -- the page itself
+    enter:                [0.6,  0,    false, 'you press Enter to start'],
+    door:                 [0.6,  0,    false, 'you leave through a door'],
+    ui_click:             [0.35, 0.05, false, 'you press any button on the screen'],
+    // -- background sound (LOOP, these can be long: music or the sound of the room)
+    music_room:           [0.35, 0,    false, 'LOOP: background music or room sound in the bedroom'],
+    music_museum:         [0.35, 0,    false, 'LOOP: background music or sound in the museum'],
+    music_pvp:            [0.35, 0,    false, 'LOOP: background music in the PvP arena'],
+};
+
+const BASE = new URL('./sounds/', import.meta.url).href;
+let ctx = null, master = null, listener = null, muted = false, started = false, THREE_ = null, ready = false;
+const buffers = new Map();                 // name -> decoded audio, or null (placeholder / missing)
+const loops = new Map();                   // name -> { src, gain }
+try { muted = localStorage.getItem('eb_muted') === '1'; } catch { /* fine */ }
+const _p = [0, 0, 0], _fw = [0, 0, 0];
+
+function ensureCtx() {
+    if (ctx) return ctx;
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    try { ctx = new AC(); } catch { return null; }
+    master = ctx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ctx.destination);
+    return ctx;
+}
+async function load(name) {
+    if (buffers.has(name)) return buffers.get(name);
+    buffers.set(name, null);
+    try {
+        const res = await fetch(`${BASE}${name}.mp3`);
+        if (!res.ok) return null;
+        const data = await res.arrayBuffer();
+        if (data.byteLength < 100) return null;                         // an empty placeholder
+        const buf = await new Promise((ok, no) => ctx.decodeAudioData(data, ok, no));
+        buffers.set(name, buf); return buf;
+    } catch { return null; }                                            // not a real sound yet: stays silent
+}
+
+export const sfx = {
+    SOUNDS,
+    /** Call with the camera once, so sounds from a place in the world can be heard from where you are standing. */
+    setListener(camera, THREE) { listener = camera; THREE_ = THREE; },
+    /** Call from a tap or a key press (browsers only allow sound after one). Starts the sound system and loads every sound. */
+    start() {
+        if (started) return; started = true;
+        if (!ensureCtx()) return;
+        ctx.resume?.();
+        Promise.all(Object.keys(SOUNDS).map(load)).then(() => { ready = true; for (const [n, l] of loops) if (l.want) this.loop(n, true, l.vol); });
+    },
+    get debug() { return { ctx: ctx?.state, started, loaded: [...buffers].filter(([, b]) => b).map(([n]) => n), tried: buffers.size }; },
+    get muted() { return muted; },
+    setMuted(m) { muted = !!m; try { localStorage.setItem('eb_muted', muted ? '1' : '0'); } catch { /* fine */ } if (master) master.gain.value = muted ? 0 : 1; },
+    toggleMute() { this.setMuted(!muted); return muted; },
+    /** Play a sound once. options: { at: {x,y,z} where it happens, volume: multiplier, rate: pitch multiplier, delay: seconds } */
+    play(name, o = {}) {
+        const def = SOUNDS[name]; if (!def || !ctx || muted) return;
+        const buf = buffers.get(name); if (!buf) { if (!buffers.has(name)) load(name); return; }
+        const t0 = ctx.currentTime + (o.delay || 0);
+        const src = ctx.createBufferSource(); src.buffer = buf;
+        src.playbackRate.value = (o.rate || 1) * (1 + (Math.random() * 2 - 1) * def[1]);
+        const g = ctx.createGain(); let vol = def[0] * (o.volume ?? 1);
+        let node = g;
+        const at = o.at;
+        if (at && def[2] && listener) {                                  // from a place in the world: quieter with distance, panned left or right
+            const dx = at.x - listener.position.x, dy = at.y - listener.position.y, dz = at.z - listener.position.z, d = Math.hypot(dx, dy, dz);
+            vol *= 1 / (1 + (d / (o.near ?? 12)) ** 1.5);
+            if (vol < 0.005) return;
+            if (ctx.createStereoPanner) {
+                const e = listener.matrixWorld.elements, rx = e[0], rz = e[2], l = Math.hypot(rx, rz) || 1;      // (the camera's right-hand direction)
+                const pan = d > 0.01 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / l / Math.max(d, 1) * 0.9)) : 0;
+                const p = ctx.createStereoPanner(); p.pan.value = pan; g.connect(p); node = p;
+            }
+        }
+        g.gain.value = vol; src.connect(g); node.connect(master);
+        src.start(t0);
+        return src;
+    },
+    /** Start or stop a sound that repeats. volume is a 0..1 multiplier you can change while it plays (the rain gets louder in a downpour). */
+    loop(name, on, volume = 1) {
+        const def = SOUNDS[name]; if (!def) return;
+        let l = loops.get(name);
+        if (!l) { l = { src: null, gain: null, want: false, vol: 1 }; loops.set(name, l); }
+        l.want = on; l.vol = volume;
+        if (!ctx) return;
+        const target = on && !muted ? def[0] * volume : 0;
+        if (on && !l.src) {
+            const buf = buffers.get(name);
+            if (!buf) { if (!buffers.has(name)) load(name).then(() => { if (l.want) this.loop(name, true, l.vol); }); return; }
+            l.gain = ctx.createGain(); l.gain.gain.value = 0;
+            l.src = ctx.createBufferSource(); l.src.buffer = buf; l.src.loop = true;
+            l.src.connect(l.gain); l.gain.connect(master); l.src.start();
+        }
+        if (l.gain) l.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.25);
+        if (!on && l.src) { const s = l.src; l.src = null; setTimeout(() => { try { s.stop(); } catch { /* already stopped */ } }, 900); }
+    },
+};
+if (typeof window !== 'undefined') window.sfx = sfx;

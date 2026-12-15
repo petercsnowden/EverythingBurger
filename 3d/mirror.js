@@ -1,3 +1,4 @@
+import { sfx } from './sounds.js';
 /* The mirror: a tall mirror leaning on the end of the tie rack. Look into it and you see the room, and yourself (the camera head
    you are wearing, with your tie), as it really is right now. Press E at it to flip through the camera heads and pick one; the choice
    goes with you between the room and the museum, and everyone else sees it on you.
@@ -42,7 +43,9 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
     const vcam = new THREE.PerspectiveCamera();
     const rPos = new THREE.Vector3(), cPos = new THREE.Vector3(), nrm = new THREE.Vector3(), view = new THREE.Vector3(), look = new THREE.Vector3(), tgt = new THREE.Vector3();
     const rot = new THREE.Matrix4(), plane = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4();
+    let every = 1, tickN = 0;                                     // (a slow computer redraws the reflection only every few frames)
     glass.onBeforeRender = function (rdr, scn, cam) {
+        if (every > 1 && (tickN++ % every)) return;
         rPos.setFromMatrixPosition(glass.matrixWorld);
         cPos.setFromMatrixPosition(cam.matrixWorld);
         if (cPos.distanceTo(rPos) > 18) return;                                   // too far to matter: keep the last picture
@@ -124,7 +127,7 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
         [...thumbs.children].forEach((b, i) => { b.title = mp.headName(i); b.classList.toggle('sel', i === sel); b.classList.toggle('on-me', i === cur); });
     }
     const step = d => { const n = count(); if (!n) return; sel = (sel + d + n) % n; refresh(); };
-    function wear() { if (sel === current()) return; mp.setMyHead(sel); refresh(); }
+    function wear() { if (sel === current()) return; mp.setMyHead(sel); sfx.play('head_change'); refresh(); }
     $('.lb-prev').addEventListener('click', () => step(-1));
     $('.lb-next').addEventListener('click', () => step(1));
     $('.lb-x').addEventListener('click', () => closeBox());
@@ -221,6 +224,7 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
                 rt.dispose(); liveGlass.needsUpdate = true; S.markDirty();
             }
         },
+        setEvery(n) { every = Math.max(1, n | 0); },
         get open() { return boxOpen; }, get near() { return near; }, openBox, closeBox,
     };
 }

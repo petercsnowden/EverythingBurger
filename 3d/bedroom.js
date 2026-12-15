@@ -1,3 +1,4 @@
+import { sfx } from './sounds.js';
 /* Things to use in the bedroom (press E at them):
      the ceiling light  - look up at the fixture: switches it on and off
      the laptop         - it stands open on the desk with the website on its screen; E opens the real site in a window
@@ -54,7 +55,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         fanLight.visible = lightOn; fanLight.intensity = lightOn ? lightOnValue : 0;
         for (const g of glow) g.m.emissiveIntensity = lightOn ? g.on : 0.15;
         try { sessionStorage.setItem(KEY, lightOn ? '1' : '0'); } catch { /* fine */ }
-        if (!quiet) toast(lightOn ? 'Light on' : 'Light off', 1200);
+        if (!quiet) { toast(lightOn ? 'Light on' : 'Light off', 1200); sfx.play('light_switch'); }
     }
     try { if (sessionStorage.getItem(KEY) === '0') setLight(false, true); } catch { /* fine */ }
 
@@ -64,7 +65,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     let blindsUp = false, blindK = 1, blindTo = 1;
     const blind0 = blinds ? { top: (blindBox.setFromObject(blinds), blindBox.max.y), sy: blinds.scale.y, py: blinds.position.y } : null;
     function applyBlinds() { if (!blinds) return; blinds.scale.y = blind0.sy * blindK; blinds.position.y = blind0.top + blindK * (blind0.py - blind0.top); blinds.updateMatrixWorld(true); }
-    function setBlinds(up) { blindsUp = !!up; blindTo = blindsUp ? 0.1 : 1; }
+    function setBlinds(up) { blindsUp = !!up; blindTo = blindsUp ? 0.1 : 1; sfx.play('blinds'); }
 
     /* ---------------------------------------------------------------- the laptop, standing open */
     const lap = root.getObjectByName('Laptop');
@@ -116,9 +117,9 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     let lapOpen = false;
     function openLaptop() {
         if (!frameEl.src) frameEl.src = new URL('../', location.href).href;
-        lapOpen = true; ui.classList.add('on'); onModal(true);
+        lapOpen = true; ui.classList.add('on'); onModal(true); sfx.play('laptop_open');
     }
-    function closeLaptop() { if (!lapOpen) return; lapOpen = false; ui.classList.remove('on'); onModal(false); }
+    function closeLaptop() { if (!lapOpen) return; sfx.play('laptop_close'); lapOpen = false; ui.classList.remove('on'); onModal(false); }
     ui.querySelector('.lap-x').addEventListener('click', closeLaptop);
     ui.querySelector('.lap-off').addEventListener('click', closeLaptop);
     const clockEl = ui.querySelector('.lap-clock'); const tick = () => { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }; tick(); setInterval(tick, 20000);
@@ -134,20 +135,24 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         phys.release?.();
         seat = { item, off, yaw: yawOf(item.body.rotation()) };
         phys.setPlayerSolid?.(false);
-        onSit(true); toast('Sitting – E, Space or a move key to get up', 2200);
+        onSit(true); sfx.play('chair_sit'); toast('Sitting – E, Space or a move key to get up', 2200);
         return true;
     }
     function standUp() {
         if (!seat) return;
+        sfx.play('chair_stand');
         const t = seat.item.body.translation(), base = player.yaw;
+        const near = (seat.item.radius ?? 0.4) * 1.5 + 0.25 + 0.15;          // far enough that the body is clear of the chair's legs and arms
         let best = null;
-        for (const a of [Math.PI, Math.PI / 2, -Math.PI / 2, 0, Math.PI * 0.75, -Math.PI * 0.75]) {          // behind you first, then the sides, then in front
-            const ang = base + a, dx = -Math.sin(ang), dz = -Math.cos(ang);
-            _from.x = t.x; _from.y = t.y; _from.z = t.z;
-            const hit = phys.castSurface?.(_from, { x: dx, y: 0, z: dz }, 0.9);
-            if (!hit || hit.dist > 0.85) { best = { x: t.x + dx * 0.7, z: t.z + dz * 0.7 }; break; }
+        search: for (const d of [near, near + 0.25, near + 0.5]) {
+            for (const a of [Math.PI, Math.PI / 2, -Math.PI / 2, 0, Math.PI * 0.75, -Math.PI * 0.75]) {          // behind you first, then the sides, then in front
+                const ang = base + a, dx = -Math.sin(ang), dz = -Math.cos(ang);
+                _from.x = t.x + dx * (near - 0.3); _from.y = t.y + 0.1; _from.z = t.z + dz * (near - 0.3);
+                const hit = phys.castSurface?.(_from, { x: dx, y: 0, z: dz }, d - near + 0.6);
+                if (!hit || hit.dist > d - near + 0.5) { best = { x: t.x + dx * d, z: t.z + dz * d }; break search; }
+            }
         }
-        best ??= { x: t.x, z: t.z };
+        best ??= { x: t.x - Math.sin(base + Math.PI) * near, z: t.z - Math.cos(base + Math.PI) * near };
         phys.setPlayerSolid?.(true);
         phys.teleportPlayer(best.x, best.z, 0);
         player.pos.set(best.x, eyeOffset() + 0, best.z);

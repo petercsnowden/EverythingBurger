@@ -1,3 +1,4 @@
+import { sfx } from './sounds.js';
 /* The fish game. A sketched bullseye on the tower: shoot it with an arrow and doodle fish start flying through the sky for two minutes.
    Shoot fish for points (short 1, long 2, catfish 3, angler 5). When the time is up, the room is told who won.
    With the multiplayer server, the server runs the round (so everybody shares it); offline, the same round runs just for you.
@@ -209,7 +210,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
 
     /* ---------- messages from the server (or from ourselves, when offline) ---------- */
     function onMsg(m) {
-        if (m.op === 'start') { gameOverAt = 0; startRound(m.id, m.seed, m.left ?? DUR * 1000, m.claimed ?? [], m.scores ?? [], !!m.local); }
+        if (m.op === 'start') { sfx.play('fish_bullseye'); gameOverAt = 0; startRound(m.id, m.seed, m.left ?? DUR * 1000, m.claimed ?? [], m.scores ?? [], !!m.local); }
         else if (m.op === 'hit') {
             if (!round || m.id !== round.id) return;
             round.claimed.add(m.i);
@@ -277,6 +278,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         if (f.dying) return;
         f.dying = true; f.gone = true;
         if (fireworks) fireworks(f.pos, fwColors(f)); else explode(f.pos, f.s.size, f.col);
+        sfx.play('fish_hit', { at: f.pos });
         if (mineHit) { navigator.vibrate?.(15); toast?.(`+${v}`); }
     }
 

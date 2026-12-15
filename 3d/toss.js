@@ -1,3 +1,4 @@
+import { sfx } from './sounds.js';
 /* Things to throw: a ball (press Q) and a bow (hold the left mouse button to pull the string back, let go to shoot).
    Everyone sees what anyone throws. A ball you throw is real physics on your computer, so it knocks the objects in the
    room about. When a ball or arrow hits a person, that person's own computer notices and knocks them back a little. */
@@ -254,6 +255,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     const _v = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, 1);
 
     function spawnBall(pos, vel, mine, egg = false) {
+        sfx.play('ball_throw', mine ? {} : { at: pos });
         const mesh = makeBall(egg);
         mesh.position.copy(pos); scene.add(mesh);
         const body = phys.addBall(pos, vel, mine, BALL_R, headHit ? 0.12 : 1);        // (the arena's balls fly almost straight, like bullets)
@@ -335,6 +337,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         patch(pop, at, n, u, v, s.yo.x + yx, s.yo.y + yy, th => s.ry * (1 + 0.08 * Math.sin(2 * th + p1)), 3, 14, splatYolk, 0.0006);
     }
     function crackEgg(at0, n0) {                         // at = where the egg met the surface, n = the way the surface faces
+        sfx.play('egg_crack', { at: at0 });
         const rr = Math.random;
         const at = at0.clone(), n = n0.clone().normalize();
         const h = phys.castSurface(_drO.copy(at).addScaledVector(n, 0.15), _drD.copy(n).negate(), 0.4);        // find the real surface under the egg
@@ -395,6 +398,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         return hit;
     }
     function spawnArrow(pos, vel, mine, tie = mine ? (mp?.myTie ?? -1) : -1) {
+        sfx.play('arrow_shoot', mine ? {} : { at: pos });
         const mesh = makeArrow();
         mesh.position.copy(pos); scene.add(mesh);
         arrows.push({ mesh, p: pos.clone(), v: vel.clone(), stuck: false, age: 0, mine, y0: pos.y, from: pos.clone(), tie });
@@ -456,8 +460,39 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     ];
     /* fireworks: long stringy trails, like the water spilling from the tower - every spark flies out, slows and falls,
        leaving a wobbly marker line behind it that shortens away at the end. */
+    /* the rainbow tie's firework is a rainbow: four bands in the tie's colours sweep out into an arch that faces whoever is looking, hang there, sag a little and fade from both ends */
+    const RB_COLS = [0xd66948, 0xf1c275, 0x74bfbd, 0x1c6d79];            // (outside to inside)
+    const RB_R = 13, RB_N = 34;
+    function rainbowFirework(p) {
+        onFirework?.(p, RB_COLS); sfx.play('firework_rainbow', { at: p });
+        const meshes = RB_COLS.map(c => { const s = strokeMesh(RB_N * 2 + 8, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
+        const toC = V3(p.x - camera.position.x, 0, p.z - camera.position.z); if (toC.lengthSq() < 1e-4) toC.set(0, 0, -1); toC.normalize();
+        bursts.push({ rb: true, meshes, right: V3(toC.z, 0, -toC.x), parts: [], sparks: [], age: 0, life: 3.4, centre: V3(p.x, p.y, p.z), seed: Math.random() * 100 });
+    }
+    const _rbp = new THREE.Vector3();
+    function rainbowDraw(b, r, wob) {
+        const t = b.age, grow = Math.min(1, t / 0.6), ease = 1 - Math.pow(1 - grow, 3), fade = Math.min(1, Math.max(0, (b.life - t) / 1.2));
+        const ext = Math.PI / 2 * ease * fade;                       // how much of the half circle is drawn, out from the top in both directions
+        if (ext < 0.02) return;
+        const R = RB_R * (0.75 + 0.25 * ease), sag = 0.9 * Math.max(0, t - 1) ** 2;
+        b.meshes.forEach((m, k) => {
+            const Rk = R * (1 - k * 0.1);
+            for (let pass = 0; pass < 2; pass++) {
+                const amp = r * (pass ? 0.9 : 0.4), pts = [];
+                for (let i = 0; i <= RB_N; i++) {
+                    const th = Math.PI / 2 - ext + (2 * ext * i) / RB_N, ph = b.seed + k * 5.3 + pass * 7.1 + wob * 3.1 + i * 12.9898;
+                    _rbp.copy(b.centre).addScaledVector(b.right, Math.cos(th) * Rk);
+                    _rbp.y += Math.sin(th) * Rk - R * 0.3 - sag * (1 - Math.abs(Math.cos(th)) * 0.6);
+                    pts.push(_rbp.clone().add(V3(Math.sin(ph) * amp, Math.sin(ph * 1.7 + 2) * amp, Math.sin(ph * 2.3 + 5) * amp)));
+                }
+                m.add(pts, r * (pass ? 2.4 : 3.6), u => Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0.04, u))), 0.45));
+            }
+        });
+    }
     function firework(p, tie = -1, colsOverride = null) {
+        if (tie === 8 && !colsOverride) { rainbowFirework(p); return; }
         const cols = colsOverride || FW_COLORS[tie] || [LINE_ORANGE, 0xffe49f];
+        sfx.play('firework', { at: p });
         onFirework?.(p, cols);
         const meshes = cols.map(c => { const s = strokeMesh(FW_N * 70 + 400, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });
         const parts = [];
@@ -476,6 +511,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             const r = Math.max(0.035, dist * 0.004);          // thick enough to read from far away
             const wob = Math.floor(b.age * 10);
             for (const m of b.meshes) m.begin();
+            if (b.rb) rainbowDraw(b, r, wob);
             for (const [k, s] of b.parts.entries()) {
                 const v = s.v;
                 if (!s.dead) {
@@ -532,6 +568,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
     const WATER_FLOW = 5.5, WATER_LIFE = 9, WATER_DROP_LIFE = 4.5, WATER_RATE = 22, WATER_MAX = 320;
     const _wd = new THREE.Vector3(), _wp = new THREE.Vector3();
     function waterSplash(hit, dir) {
+        sfx.play('water_splash', { at: hit.point });
         const out = V3(-dir.x, 0, -dir.z); if (out.lengthSq() < 1e-6) out.set(1, 0, 0); out.normalize();     // back the way the arrow came
         const streams = [];
         for (let i = 0; i < 4; i++) {
@@ -737,6 +774,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
         hitCool = TOSS.hitCooldown;
         const l = Math.hypot(vx, vz) || 1;
         knockPlayer(vx / l * TOSS.knock * power, vz / l * TOSS.knock * power);
+        sfx.play('ball_hit_me');
         redFlash();
         mp?.sendHit(kind, at, by);
         return true;
@@ -753,7 +791,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             if (m.k === 'ball') spawnBall(pos, vel, false, mp.tieOf?.(m.id) === EGG_TIE); else spawnArrow(pos, vel, false, mp.tieOf?.(m.id) ?? -1);
             const list = m.k === 'ball' ? balls : arrows; if (list.length) list[list.length - 1].owner = m.id;          // (who threw it: the arena counts hits against them)
         },
-        hit(m) { mp.flashAt?.(new THREE.Vector3(m.p[0], m.p[1] + 0.3, m.p[2]), 1, 0xe02b2b); },          // somebody got hit: a red version of the photo flash around the spot
+        hit(m) { sfx.play('player_hit', { at: { x: m.p[0], y: m.p[1], z: m.p[2] } }); mp.flashAt?.(new THREE.Vector3(m.p[0], m.p[1] + 0.3, m.p[2]), 1, 0xe02b2b); },          // somebody got hit: a red version of the photo flash around the spot
     });
 
     /* ------------------------------------------------------------ each frame */
@@ -837,7 +875,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
 
         if (holding) {
             holdT += dt;
-            if (!drawing && holdT > TOSS.tapTime) { drawing = true; drawT = 0; bow.visible = true; meter.classList.remove('hidden'); }
+            if (!drawing && holdT > TOSS.tapTime) { drawing = true; sfx.play('bow_draw'); drawT = 0; bow.visible = true; meter.classList.remove('hidden'); }
             if (drawing) {
                 drawT += dt;
                 const f = Math.min(1, drawT / TOSS.drawTime);
@@ -905,7 +943,7 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
                 if (a.mine && fishGame && !hit.item) safeFish(() => fishGame.surfaceHit(hit.point));          // (stuck in the wall: was that the bullseye?)
                 if (hit.tag === 'tower' && hit.point.y > TOSS.towerBodyY) waterSplash(hit, _d);          // water only comes out of the tank, not its legs
                 a.p.set(hit.point.x, hit.point.y, hit.point.z);
-                a.stuck = true; a.age = 0;
+                a.stuck = true; a.age = 0; sfx.play('arrow_hit', { at: a.p });
                 if (hit.item) {
                     if (a.mine) phys.pushItem(hit.item, _d, Math.min(6, a.v.length() * 0.14), hit.point);
                     a.expires = 0.6;                              // it bounces off things that move

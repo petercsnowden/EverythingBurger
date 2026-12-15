@@ -1,3 +1,4 @@
+import { sfx } from './sounds.js';
 /* The PvP arena: the screen furniture and the rules as the page sees them.
    The server (multiplayer-server/room-logic.js) keeps the score; this file shows it and reacts:
    hearts and a clock at the top, a ranking at the side and the winner announced when a round ends. The all-time leaderboard hangs on the wall (leaderboardwall.js). */
@@ -26,6 +27,13 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
     #pvp-banner small { display: block; margin-top: 6px; font: 18px var(--body, Georgia, serif); }
     #pvp-dead { position: fixed; inset: 0; z-index: 21; display: flex; align-items: center; justify-content: center; background: rgba(160,0,0,.38); color: #fff; font: 400 clamp(26px, 6vw, 56px) var(--display, Georgia, serif); text-shadow: 0 3px 0 #000; text-align: center; pointer-events: none; }
     #intro:not(.hidden) ~ #pvp-top, #intro:not(.hidden) ~ #pvp-side, #intro:not(.hidden) ~ #pvp-feed, #intro:not(.hidden) ~ #pvp-banner, #intro:not(.hidden) ~ #pvp-dead, #intro:not(.hidden) ~ #pvp-bomb-glow, #intro:not(.hidden) ~ #pvp-hint { display: none !important; }
+    body.touch #pvp-side { right: auto; left: max(12px, env(safe-area-inset-left)); top: calc(max(8px, env(safe-area-inset-top)) + 62px); min-width: 0; padding: 4px 8px; font-size: 12px; opacity: .85; }
+    body.touch #pvp-side h4 { font-size: 12px; margin-bottom: 2px; }
+    body.touch #pvp-side .row { gap: 8px; }
+    body.touch #pvp-feed { top: 64px; }
+    body.touch #pvp-feed div { font-size: 13px; padding: 2px 10px; }
+    body.touch #pvp-hearts { font-size: 24px; }
+    body.touch #pvp-hint { bottom: 34%; }
     .hidden { display: none; }`;
     document.head.append(css);
     const mkEl = (tag, id, parent = document.body) => { const e = document.createElement(tag); if (id) e.id = id; parent.append(e); return e; };
@@ -67,6 +75,7 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
                 players = new Map(m.players.map(p => [p.id, p]));
                 for (const p of m.players) {
                     if (p.id === mp.myId) {
+                        if (me && p.h < me.h) sfx.play('pvp_hurt');
                         me = p; bombAt = p.bm ? performance.now() + p.bm : 0;
                         onPowers?.(p);
                         if (p.dead) { deadUntil = performance.now() + p.dead; setDead(true); }
@@ -80,14 +89,15 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
             case 'item': items?.add(m.iid, m.kind, m.p, m.age || 0); break;
             case 'gone':
                 items?.remove(m.iid);
-                if (m.by === mp.myId) { const t = { triple: 'Triple shot! Your arrows fan out until you are eliminated.', umbrella: 'Umbrella! Slower, but you float down gently.', airraid: 'Air raid! Mortars are coming for everyone, you too. Get under cover!', bomb: 'Sparkling bomb! Get close to people: it goes off in 6 seconds.' }[m.kind]; if (t) showBanner(`<small>${t}</small>`, 2800); }
+                if (m.by === mp.myId) { sfx.play('pvp_pickup'); const t = { triple: 'Triple shot! Your arrows fan out until you are eliminated.', umbrella: 'Umbrella! Slower, but you float down gently.', airraid: 'Air raid! Mortars are coming for everyone, you too. Get under cover!', bomb: 'Sparkling bomb! Get close to people: it goes off in 6 seconds.' }[m.kind]; if (t) showBanner(`<small>${t}</small>`, 2800); }
                 break;
-            case 'eaten': onEaten?.(m); if (m.by === mp.myId) say('You ate a head: +\u00bd heart'); break;
-            case 'raid': items?.raid(m); if (m.first) { showBanner('AIR RAID<small>Take cover, or get under an umbrella</small>', 3500); say(`${mp.nameOf(m.by)} called an air raid`); } break;
-            case 'boom': items?.boom(m); say(`${mp.nameOf(m.id)} blew up!`); break;
-            case 'start': items?.clear(); onRound?.(); showBanner('Go!<small>Knock out as many players as you can</small>', 3000); respawnMe(); break;
+            case 'eaten': onEaten?.(m); if (m.by === mp.myId) { sfx.play('pvp_eat'); say('You ate a head: +\u00bd heart'); } break;
+            case 'raid': items?.raid(m); if (m.first) { sfx.play('pvp_airraid'); showBanner('AIR RAID<small>Take cover, or get under an umbrella</small>', 3500); say(`${mp.nameOf(m.by)} called an air raid`); } break;
+            case 'boom': sfx.play('pvp_boom', { at: Array.isArray(m.p) ? { x: m.p[0], y: m.p[1], z: m.p[2] } : undefined }); items?.boom(m); say(`${mp.nameOf(m.id)} blew up!`); break;
+            case 'start': sfx.play('pvp_start'); items?.clear(); onRound?.(); showBanner('Go!<small>Knock out as many players as you can</small>', 3000); respawnMe(); break;
             case 'kill': {
                 onKill?.(m);
+                sfx.play(m.id === mp.myId ? 'pvp_eliminated' : m.by === mp.myId ? 'pvp_kill' : 'pvp_other_out');
                 if (m.runover) say(m.id === mp.myId ? 'You were run over by a sparkler' : `${m.name} was run over by a sparkler`);
                 else if (m.raid) say(m.id === mp.myId ? (m.by >= 0 ? `Air raid got you (${m.byName} gets the point)` : 'The air raid got you') : m.by >= 0 ? `${m.name} was caught in the air raid (${m.byName} gets the point)` : `${m.name} was caught in the air raid`);
                 else if (m.boom) say(m.id === mp.myId ? 'You blew up' : `${m.name} was caught in the blast`);
@@ -97,7 +107,7 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
             }
             case 'respawn': if (m.id === mp.myId) { deadUntil = 0; setDead(false); respawnMe(); } break;
             case 'end': {
-                items?.clear(); onRound?.(); phase = 'break'; endAt = performance.now() + m.left; if (m.board) onBoard?.(m.board);
+                sfx.play('pvp_end'); items?.clear(); onRound?.(); phase = 'break'; endAt = performance.now() + m.left; if (m.board) onBoard?.(m.board);
                 const w = m.winners || [];
                 const line = !w.length ? 'No winner this round' : w.length === 1 ? `${esc(w[0])} wins!` : `${w.map(esc).join(' & ')} tie!`;
                 showBanner(`${line}<small>${w.length ? `${m.best} elimination${m.best === 1 ? '' : 's'}` : 'Nobody got an elimination'} · next round soon</small>`, Math.min(m.left, 9000));
@@ -117,7 +127,7 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
             if (me.um) tags.push('<span>Umbrella</span>');
             if (bombAt) tags.push(`<span class="bomb">BOMB ${Math.max(0, (bombAt - now) / 1000).toFixed(1)}</span>`);
             const html = tags.join(''); if (statusEl._h !== html) { statusEl._h = html; statusEl.innerHTML = html; }
-            glowEl.classList.toggle('hidden', !bombAt);
+            glowEl.classList.toggle('hidden', !bombAt); sfx.loop('pvp_bomb', !!bombAt);
             if (bannerUntil && now > bannerUntil) { bannerUntil = 0; banner.classList.add('hidden'); }
             if (deadUntil) { deadEl.classList.remove('hidden'); deadEl.innerHTML = `Eliminated<br><small style="font-size:.5em">back in ${Math.max(1, Math.ceil((deadUntil - now) / 1000))}</small>`; }
             else deadEl.classList.add('hidden');

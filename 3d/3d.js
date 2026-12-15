@@ -3,6 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { RAIL_PATHS } from './rails.js';
+import { createPerf, TIERS } from './perf.js';
+import { sfx } from './sounds.js';
 
 /* The laptop in the bedroom shows the website, and the website has a link into this 3D page. Run inside that laptop it would be a
    second room, a second physics world and a second visitor inside the first, so it just says so instead. */
@@ -130,6 +132,12 @@ const params = new URLSearchParams(location.search);
 const PVP = IS_MUSEUM && params.has('pvp');            // the PvP arena: a copy of the museum in its own room, with hearts and rounds
 const isTouch = params.has('touch') || matchMedia('(pointer: coarse)').matches;      // (?touch pretends to be a phone, for testing on a computer)
 if (isTouch) document.body.classList.add('touch');
+// Phones and tablets (an iPad can pass for a Mac, so it is spotted by its touch screen) get the "lite" models: the same rooms with smaller pictures on the walls, so they fit in the device's graphics memory.
+const iPadOS = navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);
+const LITE = (isTouch || iPadOS || params.has('lite')) && !params.has('hd');
+const modelUrl = u => LITE ? u.replace(/\.glb$/, '-lite.glb') : u;
+let perfScale = 1;                                  // the automatic quality control (perf.js) lowers this on a slow computer
+const pixelRatio = () => Math.max(0.5, (LITE ? Math.max(1, Math.min(devicePixelRatio, 1.5, Math.sqrt(2.4e6 / Math.max(1, innerWidth * innerHeight)))) : Math.min(devicePixelRatio, 2)) * perfScale);      // (never more than about 2.4 million pixels on a phone or tablet)
 // Touch settings the player can change (the "More" menu): left-handed layout and how fast the right thumb turns the view.
 const touchPrefs = { lefty: false, look: 1 };
 try { Object.assign(touchPrefs, JSON.parse(localStorage.getItem('eb_touch') || '{}')); } catch { /* fine */ }
@@ -231,6 +239,7 @@ function pvpHref(on) {                                    // the museum's addres
     return 'museum.html' + (t ? '?' + t : '');
 }
 function leaveTo(href) {
+    sfx.play('door');
     phys?.release();
     if (document.pointerLockElement) document.exitPointerLock();
     $('fade')?.classList.add('on');
@@ -261,7 +270,8 @@ try {
     fatal('This page needs WebGL2, and your browser could not start it.');
     throw e;
 }
-renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));      // (phones: a lighter picture, far less graphics memory)
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); fatal('The browser ran out of graphics memory and stopped the 3D view. Close other tabs and reload this page.'); });
+renderer.setPixelRatio(pixelRatio());      // (phones and tablets: a lighter picture, far less graphics memory)
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -272,6 +282,7 @@ renderer.shadowMap.type = THREE.PCFShadowMap;      // with shadow.radius below, 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.05, IS_MUSEUM ? MUSEUM.viewDistance : 100);
 camera.rotation.order = 'YXZ';
+sfx.setListener(camera, THREE);
 
 /* ------------------------------------------------------------------ lights */
 RectAreaLightUniformsLib.init();
@@ -301,6 +312,27 @@ const sun = new THREE.DirectionalLight(SUN.color, SUN.intensity);
 }
 if (!IS_MUSEUM) scene.add(sun, sun.target);       // the museum is lit by its own lights and the glowing dome
 
+/* ---- automatic quality (perf.js): lower resolution, shadows refreshed less often, plain glass and a calmer mirror on a slow computer ---- */
+const glassMats = new Set();
+let perfShadowEvery = 1, perfFrame = 0, perfPlainGlass = false;
+function setPlainGlass(on) {                              // real see-through glass makes the scene draw twice: plain transparent glass costs far less
+    for (const m of glassMats) {
+        if (on) { m.transmission = 0; m.transparent = true; m.opacity = Math.min(m.userData.op ?? 1, 0.38); }
+        else { m.transmission = m.userData.tx; m.transparent = m.userData.tr; m.opacity = m.userData.op; }
+        m.needsUpdate = true;
+    }
+}
+const perf = createPerf({
+    renderer, params, toast,
+    startTier: LITE || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4 ? 1 : 0,
+    onTier: tier => {
+        perfScale = tier.scale; perfShadowEvery = tier.shadowEvery; perfPlainGlass = tier.plainGlass;
+        renderer.shadowMap.autoUpdate = tier.shadowEvery === 1;
+        setPlainGlass(perfPlainGlass); mirror?.setEvery?.(tier.mirrorEvery);
+        if (photo.state === 'idle') resize();
+    },
+});
+window.__perf = perf;
 // Faint fill so the live view isn't pitch black where light only arrives by bounce. The path tracer
 // ignores hemisphere lights (it bounces real light instead), so photos are unaffected.
 const fill = new THREE.HemisphereLight(0xfff3df, 0x9a8a78, IS_MUSEUM ? MUSEUM.fill : 0.35);
@@ -394,7 +426,7 @@ function focusDistanceAtCrosshair() {
 
 /* ---- the player's focus control ----
    Auto (the default): a photo focuses on whatever the crosshair points at.
-   Manual: [ and ] (or the Near / Far buttons) set the distance yourself; G or the label goes back to auto.
+   Manual: [ and ] (or the Near / Far buttons) set the distance yourself; V or the label goes back to auto.
    While you adjust it, surfaces at the focus distance glow a faint cyan so you can see what will be sharp. */
 const FOCUS = { min: 0.3, max: IS_MUSEUM ? 150 : 12, step: 1.08, reach: IS_MUSEUM ? 300 : 60, fallback: IS_MUSEUM ? 60 : 6 };   // metres: how far you can set it, how far the crosshair looks, and the distance used when it hits nothing
 const FOCUS_LINE_THICKNESS = 2.3;   // 1 = as before, 2 = twice as thick, 3 = three times, 0.5 = thinner
@@ -886,14 +918,14 @@ let bounds = new THREE.Box3();
 let floorY = 0;
 
 loader.load(
-    MODEL_URL,
-    gltf => onLoaded(gltf).catch(e => { console.error(e); fatal('Something went wrong while setting up the room.'); }),
+    modelUrl(MODEL_URL),
+    gltf => onLoaded(gltf).catch(e => { console.error(e); fatal('Something went wrong while setting up the room.' + (e?.message ? ` (${String(e.message).slice(0, 120)})` : '')); }),
     e => {
         const pct = e.total ? e.loaded / e.total : 0;
         $('bar-fill').style.width = `${Math.round(pct * 100)}%`;
         $('loader-text').textContent = e.total ? `Loading room… ${Math.round(pct * 100)}%` : 'Loading room…';
     },
-    err => { console.error(err); fatal('The room failed to load. Try refreshing the page.'); }
+    err => { console.error(err); fatal('The room failed to load. Try refreshing the page.' + (err?.message ? ` (${String(err.message).slice(0, 120)})` : '')); }
 );
 
 let phys = null;
@@ -918,6 +950,7 @@ async function onLoaded(gltf) {
         if (glass) {
             // Glass: real refraction in the live view; thickness helps three's transmission pass.
             m.thickness = m.thickness || 0.02;
+            m.userData.tx = m.transmission; m.userData.op = m.opacity; m.userData.tr = m.transparent; glassMats.add(m);
             m.envMapIntensity = 1;
         }
         o.castShadow = !glass;          // live-view sun shadows (glass bottles would cast solid ones)
@@ -954,15 +987,21 @@ async function onLoaded(gltf) {
             outOfBounds: PVP && museum.boundary ? (() => { const bb = new THREE.Box3().setFromObject(museum.boundary).expandByScalar(5); return (x, z) => !(x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z); })() : null,      // (and too far from the museum counts as out)
             scenery: [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
             room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - (PVP ? 22 : MUSEUM.fallLimit),
-            respawn: MUSEUM.respawn, onRespawn: () => { if (PVP && mp) { if (pvp?.playing) mp.sendFall(); else respawnInArena(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); },
+            respawn: MUSEUM.respawn, onRespawn: () => { sfx.play('fall'); if (PVP && mp) { if (pvp?.playing) mp.sendFall(); else respawnInArena(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); },
             playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
         };
     } else {
         const chairNodes = CHAIRS.map(c => ({ node: root.getObjectByName(c.name), mass: c.mass })).filter(c => c.node);
         const propNodes = findProps(root);
-        for (const [name, mass, group] of [['sienna_bus', 0.25], ['manequinn_head', 0.9, 'hats'], ['where\'s_waldo_hat', 0.12, 'hats'], ['cap1', 0.15, 'hats'], ['cap2', 0.15, 'hats']]) {      // the toy car, the mannequin head and its hats come off the bookshelf and become loose objects
-            const o = root.getObjectByName(name); if (!o) continue;
-            root.attach(o); propNodes.push({ node: o, mass, group });
+        {   // the toy car comes off the bookshelf as its own prop; the mannequin head and its hats become ONE object (a group, so they move, fall and are thrown together)
+            const car = root.getObjectByName('sienna_bus');
+            if (car) { root.attach(car); propNodes.push({ node: car, mass: 0.25 }); }
+            const parts = ['manequinn_head', 'where\'s_waldo_hat', 'cap1', 'cap2'].map(n => root.getObjectByName(n)).filter(Boolean);
+            if (parts.length) {
+                const grp = new THREE.Group(); grp.name = 'mannequin_set'; root.add(grp); root.updateWorldMatrix(true, true);
+                for (const o of parts) grp.attach(o);
+                propNodes.push({ node: grp, mass: 1.3 });
+            }
         }
         buildObstacles(root, new Set([...chairNodes, ...propNodes].map(c => c.node)));
         console.log(`collision boxes: ${obstacles.length}, chairs: ${chairNodes.length}, props: ${propNodes.length}`);
@@ -1010,7 +1049,7 @@ async function onLoaded(gltf) {
                     else if (!isTouch) relockOnClick = true;
                 } });
         } catch (e) { console.warn('Bedroom extras unavailable:', e); }
-        if (!IS_MUSEUM) import('./outside.js').then(({ createOutside }) => createOutside({ THREE, scene, camera, renderer, loader, wsBase: mp?.wsBase ?? '', roomCode: mp?.roomCode ?? '' })).then(o => { outside = o; }).catch(e => console.warn('The view outside is unavailable:', e));          // (loads in the background)
+        if (!IS_MUSEUM) (LITE ? new Promise(res => { const w = setInterval(() => { if (entered) { clearInterval(w); res(); } }, 500); }) : Promise.resolve()).then(() => import('./outside.js')).then(({ createOutside }) => createOutside({ THREE, scene, camera, renderer, loader, wsBase: mp?.wsBase ?? '', roomCode: mp?.roomCode ?? '', url: modelUrl('./models/museum.glb') })).then(o => { outside = o; }).catch(e => console.warn('The view outside is unavailable:', e));          // (loads in the background)
         // tossables (Q = ball, hold left click = bow)
         try {
             const { createToss } = await import('./toss.js');
@@ -1118,6 +1157,11 @@ async function onLoaded(gltf) {
                 prefs: touchPrefs, savePrefs: saveTouchPrefs, toast,
                 react: mp ? k => mp.react(k) : null, faceUrl: mp ? k => mp.faceUrl(k) : null,
                 has: { toss: () => !!toss, phys: () => !!phys },
+                pvp: PVP,
+                sound: { muted: () => sfx.muted, toggle: () => sfx.toggleMute() },
+                jump: () => { if (phys && entered && !pvpDead && jumpOn && !modalOpen && !camPanelOpen) doJump(); },
+                hold: on => dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code: 'ShiftLeft', key: 'Shift', bubbles: true })),      // (the Slide / Guard button is the Shift key held down)
+                fullscreen: fsSupported ? { active: inFullscreen, toggle: () => goFullscreen(!inFullscreen()) } : null,
                 grab: () => { if (!phys || photo.state !== 'idle') return; camera.getWorldDirection(aim); phys.grab(camera.position, aim); },
                 release: () => phys?.release(),
                 throwBall: () => { if (entered && toss && !modalOpen) toss.throwBall(); },
@@ -1139,6 +1183,7 @@ async function onLoaded(gltf) {
             <li><b>Left thumb</b> drag to walk</li>
             <li><b>Right thumb</b> drag to look</li>
             ${IS_MUSEUM ? '<li><b>Hold</b> on the right side, then let go to shoot the bow</li>' : ''}
+            ${PVP ? '<li><b>Jump</b> and <b>Ball</b> buttons, bottom right; hold <b>Slide</b> on a rail (or to hold your umbrella out)</li>' : ''}
             <li><b>Tap</b> to shove things or open a photo</li>
             <li><b>Carry</b> (hold) and <b>Ball</b> buttons, bottom corner</li>
         </ul>`;
@@ -1148,13 +1193,15 @@ async function onLoaded(gltf) {
     applyQuality();
     refreshAlbumCount();
     if (!photosSupported) { $('photo-btn').disabled = true; $('photo-btn').textContent = 'Photos unavailable'; }
+    if (perfPlainGlass) setPlainGlass(true);
+    perf.init();
     $('bar-fill').style.width = '100%';
     $('loader').classList.add('hidden');
     $('intro').classList.remove('hidden');
     if (params.has('enter')) enter();
     // Quietly fetch the path tracer's code while the visitor reads the intro, so the first photo starts sooner.
     // It also builds the scene's ray-tracing structure then (the slow part of the first photo), while nobody is waiting for it.
-    if (photosSupported && !isTouch && !params.has('nopreload')) setTimeout(async () => {      // (never on phones and tablets: ray-traced photos are off there)
+    if (photosSupported && !isTouch && perf.tier === 0 && !params.has('nopreload')) setTimeout(async () => {      // (never on phones and tablets: ray-traced photos are off there)
         try {
             const t = await getTracer();
             if (photo.state === 'idle') { camera.updateMatrixWorld(true); t.setScene(scene, camera); photo.firstBuild = false; }
@@ -1191,7 +1238,23 @@ function placeStart() {
     }
 }
 
+/* Full screen on phones and tablets (hides the browser's address bar). Works from a tap where the browser allows it: Chrome on Android and iPad Safari do; iPhone browsers don't offer it. */
+const fsEl = document.documentElement;
+const fsSupported = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen);
+const inFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+async function goFullscreen(on = true) {
+    try {
+        if (on && !inFullscreen()) {
+            await (fsEl.requestFullscreen ? fsEl.requestFullscreen({ navigationUI: 'hide' }) : fsEl.webkitRequestFullscreen());
+            try { await screen.orientation?.lock?.('landscape'); } catch { /* not allowed here: fine */ }
+        } else if (!on && inFullscreen()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); try { screen.orientation?.unlock?.(); } catch { /* fine */ } }
+    } catch { /* the browser said no: carry on in the normal view */ }
+}
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { setTimeout(() => dispatchEvent(new Event('resize')), 150); });
 function enter() {
+    if (isTouch && fsSupported && !params.has('nofs')) goFullscreen(true);
+    sfx.start(); sfx.play('enter');
+    sfx.loop(PVP ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);
     $('intro').classList.add('hidden');
     entered = true;
     mp?.start();
@@ -1201,6 +1264,7 @@ function enter() {
     }
 }
 $('enter').addEventListener('click', enter);
+document.addEventListener('click', e => { if (e.target.closest?.('button, .tbtn') && !e.target.closest('#enter')) sfx.play('ui_click'); }, true);      // (every button gets the click sound)
 
 document.addEventListener('pointerlockchange', () => {
     pointerLocked = document.pointerLockElement === canvas;
@@ -1270,7 +1334,8 @@ addEventListener('keydown', e => {
     }
     if (e.code === 'BracketLeft') { if (!e.repeat) focusHoldStart(-1); e.preventDefault(); return; }
     if (e.code === 'BracketRight') { if (!e.repeat) focusHoldStart(1); e.preventDefault(); return; }
-    if (e.code === 'KeyG' && !e.repeat) { toggleFocusAuto(); return; }
+    if (e.code === 'KeyV' && !e.repeat) { toggleFocusAuto(); return; }
+    if (e.code === 'KeyM' && !e.repeat && entered && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { toast(sfx.toggleMute() ? 'Sound off (M)' : 'Sound on (M)', 1400); return; }
     if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen && !pvpDead) { toss.throwBall(); return; }
     if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
     if (e.code === 'KeyE' && !e.repeat && PVP && entered && !modalOpen && pvpEatHead()) return;
@@ -1278,15 +1343,14 @@ addEventListener('keydown', e => {
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && !(PVP && pvpPowers.um) && tryStartSlide()) return;      // (in the arena, Shift with an umbrella holds it out, it does not slide)
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && !pvpPowers.um) startSkid();      // (on a rail, Shift slides instead of kneeling)
     if (e.code === 'Digit9' && !e.repeat && entered && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { jumpOn = !jumpOn; toast(jumpOn ? 'Jumping on (Space)' : 'Jumping off', 1500); return; }
-    if (e.code === 'Space' && !e.repeat && phys && entered) {
+    if (e.code === 'KeyG' && !e.repeat && phys && entered && !modalOpen && !camPanelOpen && photo.state === 'idle' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) {      // G (hold) picks something up
         camera.getWorldDirection(aim);
-        const held = phys.grab(camera.position, aim);
-        if (!held && jumpOn && !modalOpen && !camPanelOpen) doJump();                  // (with jumping on, Space jumps unless there is a block to pick up)
+        if (phys.grab(camera.position, aim)) sfx.play('grab');
     } else if (e.code === 'Space' && !e.repeat && entered && jumpOn && !modalOpen && !camPanelOpen) doJump();
     keys.add(e.code);
     if (e.code.startsWith('Arrow') || e.code === 'Space' || (e.code === 'Tab' && entered)) e.preventDefault();
 });
-addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'BracketLeft') focusHoldEnd(-1, FOCUS.step); if (e.code === 'BracketRight') focusHoldEnd(1, FOCUS.step); if (e.code === 'Space') phys?.release(); });
+addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'BracketLeft') focusHoldEnd(-1, FOCUS.step); if (e.code === 'BracketRight') focusHoldEnd(1, FOCUS.step); if (e.code === 'Space' || e.code === 'KeyG') { if (phys?.grabbed) sfx.play('release'); phys?.release(); } });
 addEventListener('blur', () => { keys.clear(); phys?.release(); toss?.cancel(); });
 const aim = new THREE.Vector3();
 
@@ -1487,7 +1551,7 @@ function tryStartSlide() {
 }
 
 /* ------------------------------------------------------------------ jumping (press 9 to turn it on, then Space) */
-let jumpOn = PVP, jumpY = 0, jumpV = 0, jumpBase = 0;
+let jumpOn = true, jumpY = 0, jumpV = 0, jumpBase = 0;
 function canLetGo() {                                      // letting go of a rail is fine, unless you are looking towards the invisible wall (or already out through it)
     if (!slide) return true;
     if (slide.outside) return false;
@@ -1516,6 +1580,7 @@ function wallJump() {                                      // in the air next to
 }
 function doJump() {
     if (slide && !canLetGo()) return;
+    sfx.play('jump');
     if (slide && PVP && phys?.vertical) {                      // the arena: leap off a rail from any point, carrying on the way you were sliding
         const sp = slide.speed || 5, hx = slide.hx || 0, hz = slide.hz || 0;
         slide = null; hop = null;
@@ -1542,10 +1607,25 @@ function updateKneel(dt) {
     kneel += (want - kneel) * (1 - Math.exp(-9 * dt));
     if (Math.abs(want - kneel) < 0.001) kneel = want;
 }
+const eyeAt = new THREE.Vector3();                // where your eyes are (the camera itself swings round in front of you while Tab is held)
+let selfieLive = false;
 function syncCamera() {
     if (pvpDead && aerial) camera.position.set(aerial.x, aerial.y, aerial.z);
     else { camera.position.copy(player.pos); camera.position.y -= kneel * KNEEL_DROP; }
     camera.rotation.set(player.pitch, player.yaw, 0);
+    eyeAt.copy(camera.position);
+    const want = !isTouch && entered && !pvpDead && !modalOpen && keys.has('Tab');
+    if (want) {                                                      // holding Tab: the camera looks back at you from arm's length, before you take the picture (as in the selfie photo)
+        const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+        let d = 0.95; const hit = phys?.castSurface?.({ x: eyeAt.x, y: eyeAt.y, z: eyeAt.z }, { x: fwd.x, y: 0, z: fwd.z }, d + 0.25); if (hit) d = Math.max(0.4, hit.dist - 0.25);
+        camera.position.copy(eyeAt).addScaledVector(fwd, d);
+        camera.rotation.set(0, player.yaw + Math.PI, 0);
+    }
+    if (want !== selfieLive && photo.state === 'idle') {
+        selfieLive = want;
+        if (!want) mp?.self?.photoShow(false);
+    }
+    if (want && photo.state === 'idle') mp?.self?.photoShow(true, eyeAt, player.yaw, player.pitch, 0);
     camera.updateMatrixWorld();
 }
 
@@ -1680,6 +1760,7 @@ applyQuality();
 
 /* On phones and tablets a photo is just a snapshot of what is on screen: instant, no ray tracing (that kept crashing phones). */
 async function snapPhoto() {
+    sfx.play('photo_shutter');
     if (PVP) return;
     if (photo.state !== 'idle' || albumOpen || modalOpen) return;
     mp?.sendFlash?.();
@@ -1704,6 +1785,7 @@ async function snapPhoto() {
 }
 
 async function takePhoto() {
+    sfx.play('photo_shutter');
     if (PVP) return;                                          // (no photos in the arena)
     photo.tie = ties?.worn ?? -1;
     photo.selfie = !isTouch && keys.has('Tab');                       // (Tab held while you take it: a selfie)
@@ -1749,7 +1831,7 @@ async function takePhoto() {
         // Freeze the room exactly as it is right now and hand it to the path tracer.
         syncCamera();
         camera.updateMatrixWorld(true);
-        const headAt = camera.position.clone();
+        const headAt = eyeAt.clone();
         mp?.self?.photoShow(true, headAt, player.yaw, player.pitch, photo.selfie ? 0 : 0.3);        // your own camera head goes in the picture (a selfie, or the mirror's reflection)
         if (photo.selfie) {                                                  // a selfie: the camera swings round to look back at you from arm's length
             const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
@@ -1759,6 +1841,7 @@ async function takePhoto() {
             camera.updateMatrixWorld(true);
         }
         scene.updateMatrixWorld(true);
+        if (perfPlainGlass) setPlainGlass(false);                          // (a photo shows the real glass)
         museumSky(true);
         toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true); outside?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
@@ -1859,7 +1942,7 @@ async function finishPhoto() {
     try { const fx = await import('./photofx.js'); fx.applyTieFilter(view, photo.tie ?? -1); } catch (e) { console.warn('Tie photo look unavailable:', e); }      // the tie you are wearing can add a look (light leak, halftone, star filter, blue gel)
     drawPhotoLabels(view);
     applyGrain(view, photo.iso);
-    photo.state = 'done';
+    photo.state = 'done'; sfx.play('photo_done');
     $('photo-ui').classList.add('done');
     $('photo-card').classList.remove('hidden');
     $('photo-finish').classList.add('hidden');
@@ -1996,6 +2079,7 @@ function exitPhoto(relock = true) {
     photo.cancelDenoise?.();
     softenSun(false);
     museumSky(false);
+    if (perfPlainGlass) setPlainGlass(true);
     toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); outside?.setPhotoMode(false); fish?.setPhotoMode(false); mirror?.setPhotoMode(false);
     mp?.setTagsVisible(true); mp?.self?.photoShow(false);
     weather?.setVisible(true);
@@ -2059,6 +2143,7 @@ async function refreshAlbumCount() {
 }
 
 async function openAlbum() {
+    sfx.play('album_open');
     if (PVP) return;
     if (albumOpen || photo.state !== 'idle' || $('hud').classList.contains('hidden')) return;
     albumOpen = true;
@@ -2147,7 +2232,7 @@ function closeAlbum() {
 
 /* ------------------------------------------------------------------ resize */
 function resize() {
-    renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
+    renderer.setPixelRatio(pixelRatio());
     renderer.setSize(innerWidth, innerHeight, false);
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
@@ -2163,6 +2248,19 @@ function resize() {
 addEventListener('resize', resize);
 
 /* ------------------------------------------------------------------ main loop */
+let stepDist = 0, wasGrounded = true, airTime = 0, lastPX = 0, lastPZ = 0;
+function audioMove(dt) {                                  // footsteps as you walk, a thump when you land, and the rail-sliding loop
+    const moved = Math.hypot(player.pos.x - lastPX, player.pos.z - lastPZ); lastPX = player.pos.x; lastPZ = player.pos.z;
+    const grounded = phys?.vertical ? !!phys.grounded : (jumpY <= 0 && jumpV === 0);
+    if (!grounded) airTime += dt;
+    else { if (!wasGrounded && airTime > 0.3) sfx.play('land', { volume: Math.min(1.5, 0.6 + airTime) }); airTime = 0; }
+    wasGrounded = grounded;
+    sfx.loop('slide', !!slide && entered);
+    if (grounded && !slide && !pvpDead && entered && moved > 0 && moved < 1.5 && !bedroom?.sitting) {
+        stepDist += moved;
+        if (stepDist > 0.8 - 0.25 * kneel) { stepDist = 0; sfx.play('step', { volume: 1 - 0.5 * kneel }); }
+    }
+}
 const clock = new THREE.Clock();
 const fwd = new THREE.Vector3(), right = new THREE.Vector3();
 const tmp = new THREE.Vector2();
@@ -2296,6 +2394,7 @@ function frame() {
         updateJump(dt);
     }
     if (phys?.grounded) wallUsed.clear();
+    audioMove(dt);
     updateZoom(dt);
     updateFocusAid(dt);
     updateKneel(dt);
@@ -2320,7 +2419,9 @@ function frame() {
     if (mixer) mixer.update(dt);
     updateDoor();
     updateJengaButton();
+    if (perfShadowEvery > 1 && ++perfFrame % perfShadowEvery === 0) renderer.shadowMap.needsUpdate = true;      // (shadows are redrawn every few frames on a slow computer)
     renderer.render(scene, camera);
+    if (entered) perf.tick(now);
 }
 
 // Add ?doordebug to the page address to see why the Leave / Back label is or isn't showing.
@@ -2350,6 +2451,6 @@ function updatePrompt() {
     if (entered && !phys.grabbed) show = !!phys.pickChair(camera.position, aim);
     else if (entered && phys.grabbed) show = false;
     if (show !== promptShown) { promptShown = show; promptEl.classList.toggle('hidden', !show); }
-    touchUI?.update({ canCarry: show, holding: !!phys?.grabbed });
+    touchUI?.update({ canCarry: show, holding: !!phys?.grabbed, umbrella: !!pvpPowers.um });
 }
 frame();
