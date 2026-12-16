@@ -141,13 +141,14 @@ if (isTouch) document.body.classList.add('touch');
 let LOWMEM = false;
 try {
     if (params.has('resetquality')) { localStorage.removeItem('eb_lowmem'); localStorage.removeItem('eb_ultra'); }
-    if (sessionStorage.getItem('eb_open') === '1' && !params.has('hd')) { localStorage.setItem('eb_lowmem', '1'); sessionStorage.setItem('eb_lowmsg', '1'); }      // (last time this tab was still loading when it died)
-    sessionStorage.setItem('eb_open', '1');
+    const lastOpen = +localStorage.getItem('eb_open') || 0;
+    if (lastOpen && Date.now() - lastOpen < 15 * 60 * 1000 && !params.has('hd')) { localStorage.setItem('eb_lowmem', '1'); sessionStorage.setItem('eb_lowmsg', '1'); }      // (the last visit never closed properly a few minutes ago: it was probably killed for running out of memory)
+    localStorage.setItem('eb_open', String(Date.now()));
     LOWMEM = localStorage.getItem('eb_lowmem') === '1';
 } catch { /* storage unavailable: no memory of it */ }
-const clearOpen = () => { try { sessionStorage.removeItem('eb_open'); } catch { /* fine */ } };
+const clearOpen = () => { try { localStorage.removeItem('eb_open'); } catch { /* fine */ } };
 addEventListener('pagehide', clearOpen);
-addEventListener('pageshow', e => { if (e.persisted) { try { sessionStorage.setItem('eb_open', '1'); } catch { /* fine */ } } });
+addEventListener('pageshow', e => { if (e.persisted) { try { localStorage.setItem('eb_open', String(Date.now())); } catch { /* fine */ } } });
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearOpen(); });      // (a tab that is simply put in the background and dropped is not a crash)
 function lowMemory(why) {                     // out of memory: start again, once, in the lightest setting, and remember that on this device
     if (params.has('hd')) return false;
@@ -164,7 +165,7 @@ const XBOX = /xbox/i.test(navigator.userAgent);              // (a games console
 const LITE = (isTouch || iPadOS || insideLaptop || LOWMEM || XBOX || params.has('lite')) && !params.has('hd');
 const LITE_NOW = () => LITE;
 let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
-try { ULTRA = LITE && (params.has('ultra') || LOWMEM || localStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
+try { ULTRA = LITE && (params.has('ultra') || LOWMEM || XBOX || localStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
 const modelUrl = u => LITE ? u.replace(/\.glb$/, ULTRA ? '-ultra.glb' : '-lite.glb') : u;
 if (isTouch || iPadOS) {                                    // no pinch-zoom or double-tap zoom of the whole page (the picture and the buttons together); iPhones and iPads need the gesture events stopped by hand
     for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
@@ -172,7 +173,7 @@ if (isTouch || iPadOS) {                                    // no pinch-zoom or 
     document.documentElement.style.touchAction = 'manipulation';
 }
 let perfScale = 1;                                  // the automatic quality control (perf.js) lowers this on a slow computer
-const pixelRatio = () => insideLaptop ? 0.6 : Math.max(0.5, (LITE ? Math.max(1, Math.min(devicePixelRatio, ULTRA ? 1 : 1.25, Math.sqrt((ULTRA ? 0.9e6 : 1.6e6) / Math.max(1, innerWidth * innerHeight)))) : Math.min(devicePixelRatio, 2)) * perfScale);      // (a phone or tablet never draws more than about 1.6 million pixels; a world on a laptop screen is always drawn small and chunky)      // (never more than about 2.4 million pixels on a phone or tablet)
+const pixelRatio = () => insideLaptop ? 0.6 : Math.max(0.5, (LITE ? (XBOX ? (x => x) : (x => Math.max(1, x)))(Math.min(devicePixelRatio, ULTRA ? 1 : 1.25, Math.sqrt((ULTRA ? 0.9e6 : 1.6e6) / Math.max(1, innerWidth * innerHeight)))) : Math.min(devicePixelRatio, 2)) * perfScale);      // (a phone or tablet never draws more than about 1.6 million pixels; a world on a laptop screen is always drawn small and chunky)      // (never more than about 2.4 million pixels on a phone or tablet)
 // Touch settings the player can change (the "More" menu): left-handed layout and how fast the right thumb turns the view.
 const touchPrefs = { lefty: false, look: 1 };
 try { Object.assign(touchPrefs, JSON.parse(localStorage.getItem('eb_touch') || '{}')); } catch { /* fine */ }
