@@ -1,3 +1,4 @@
+import { createGamepad } from './gamepad.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
@@ -1407,6 +1408,12 @@ document.addEventListener('pointerlockchange', () => {
         const src = $('intro');
         card.innerHTML = '<h1>Controls</h1>';
         for (const sel of ['.keys', '.touch-note']) { const n = src.querySelector(sel); if (n) card.append(n.cloneNode(true)); }
+        const cp = document.createElement('div');
+        cp.innerHTML = '<h2 style="margin:14px 0 6px;font-size:18px">Controller</h2><ul class="keys">' + [
+            ['Left stick', 'Walk'], ['Right stick', 'Look'], ['A', 'Jump'], ['B', 'Kneel (hold)'], ['X', 'Use / sit'], ['Y', 'Pick up (hold)'], ['RT', 'Shove / draw the bow'], ['LT', 'Put the bow away'],
+            ['LB', 'Throw a ball'], ['RB', 'Take a photo'], ['D-pad', 'Left / up / right: happy, angry, laughing'], ['D-pad down', 'This list'], ['View', 'Photo album'], ['Menu', 'Camera settings'], ['L3', 'Egg hot potato'], ['R3', 'Conga line'],
+        ].map(([k, v]) => `<li><span class="caps"><b>${k}</b></span><span>${v}</span></li>`).join('') + '</ul>';
+        card.append(cp);
         const done = document.createElement('button'); done.type = 'button'; done.id = 'help-close'; done.textContent = 'Got it'; done.addEventListener('click', close); card.append(done);
         card.classList.remove('hidden'); document.body.classList.add('help-on'); modalOpen = true; btn.setAttribute('aria-expanded', 'true');
         keys.clear?.(); toss?.cancel?.(); phys?.release?.();
@@ -1560,12 +1567,13 @@ const endPointer = e => {
 canvas.addEventListener('pointerup', endPointer);
 // What a quick click (or tap) does: shove a block / look closer at a wall photo / (mouse only) open the door.
 function tapAction(x, y) {
-    if (!phys || (!pointerLocked && !isTouch)) return;
-    if (pvpBtn && !pvpDead && pvpBtn.pick(pointerLocked ? undefined : x, pointerLocked ? undefined : y)) { pvpBtn.press(); return; }
+    const aimLocked = pointerLocked || (pad?.used ?? false);          // (a controller aims the way a locked mouse does)
+    if (!phys || (!aimLocked && !isTouch)) return;
+    if (pvpBtn && !pvpDead && pvpBtn.pick(aimLocked ? undefined : x, aimLocked ? undefined : y)) { pvpBtn.press(); return; }
     camera.getWorldDirection(aim);
     const near = phys.pickChair(camera.position, aim);
-    if (pointerLocked && doorNear && doorTo && !near) { leaveTo(doorTo.href); return; }
-    const ph = !near && wall && (pointerLocked ? wall.pick() : wall.pick(x, y));
+    if (aimLocked && doorNear && doorTo && !near) { leaveTo(doorTo.href); return; }
+    const ph = !near && wall && (aimLocked ? wall.pick() : wall.pick(x, y));
     if (ph) { wall.open(ph); return; }
     phys.shove(camera.position, aim);
 }
@@ -1591,6 +1599,19 @@ function resetStick(side) {
     el.style.bottom = 'max(28px, env(safe-area-inset-bottom))';
 }
 
+/* a game controller (see gamepad.js): it sends the same key presses as the keyboard, walks with the left stick and looks with the right */
+const pad = createGamepad({
+    menuOpen: () => !entered || modalOpen || albumOpen || camPanelOpen || photo.state !== 'idle' || !!wall?.zoomed,
+    look: (dx, dy) => { if (entered && !modalOpen) look(dx, dy); },
+    fire: down => {
+        if (!entered || modalOpen || photo.state !== 'idle' || albumOpen || camPanelOpen || pvpDead || !phys) return;
+        if (down) { if (toss) toss.pressStart(); else tapAction(); } else if (toss?.holding && toss.pressEnd()) tapAction();
+    },
+    cancelBow: () => toss?.cancel(),
+    openHelp: () => $('help-btn')?.click(),
+    openMenu: () => { if (entered) toggleCameraPanel(true); },
+    toast: (t, ms) => toast(t, ms),
+});
 function look(dx, dy) {
     if (photo.state !== 'idle') return;
     player.yaw -= dx * LOOK_SPEED * lookSens / zoom;
@@ -2410,6 +2431,7 @@ function step(dt) {
     if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) s += 1;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) s -= 1;
+    if (pad.move.f || pad.move.s) { f = THREE.MathUtils.clamp(f + pad.move.f, -1, 1); s = THREE.MathUtils.clamp(s + pad.move.s, -1, 1); }
     const mv = touchState[moveSide()];
     if (pvpDead) { f = 0; s = 0; }
     else if (mv) {
@@ -2511,6 +2533,7 @@ function step(dt) {
 
 function frame() {
     requestAnimationFrame(frame);
+    { const pn = performance.now(); pad.update(Math.min(0.1, (pn - (frame.pt ?? pn)) / 1000)); frame.pt = pn; }          // (before anything that returns early: menus and the album are driven by the controller too)
     if (!insideLaptop && document.getElementById('laptop-ui')?.classList.contains('on')) { clock.getDelta(); return; }      // the laptop is open: the room waits while the world on its screen runs
     const now = performance.now();
 
