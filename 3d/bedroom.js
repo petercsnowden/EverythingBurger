@@ -172,7 +172,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     }
     paintStickers();
 
-    // the window that opens on the laptop: the real website in a frame
+    // the window that opens on the laptop: the site's home page (an offline copy) in a frame
     const ui = document.createElement('div'); ui.id = 'laptop-ui';
     ui.innerHTML = `<div class="lap-frame" role="dialog" aria-label="Laptop">
         <div class="lap-screen-wrap">
@@ -207,7 +207,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         } catch { /* a page we cannot look into: leave it alone */ }
     });
     function openLaptop() {
-        if (!frameEl.src) frameEl.src = new URL('../', location.href).href;
+        if (!frameEl.src) frameEl.src = new URL('laptop-home.html', location.href).href;          // (a copy of the home page kept in the 3d folder: nothing is loaded from the live website)
         lapOpen = true; ui.classList.add('on'); onModal(true); sfx.play('laptop_open');
     }
     function closeLaptop() { if (!lapOpen) return; sfx.play('laptop_close'); lapOpen = false; ui.classList.remove('on'); onModal(false); }
