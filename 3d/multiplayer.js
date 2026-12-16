@@ -795,7 +795,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         if (started) { if (connected) send({ t: 'name', name: myName() }); return; }
         started = true;
         connect();
-        setTimeout(pollCensus, 2500); setInterval(pollCensus, 15000);          // (how many are online in the other rooms too)
+        setTimeout(pollCensus, 1200); setInterval(pollCensus, 6000);          // (how many are online in the other rooms too)
     }
     nameInput?.addEventListener('change', () => { saveName(); if (connected) send({ t: 'name', name: myName() }); });
 

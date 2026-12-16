@@ -33,8 +33,8 @@ export function createSkyFx({ THREE, scene, camera, phys, sfx, music = null, mus
     /* ------------------------------------------------ hot noon */
     const css = document.createElement('style');
     css.textContent = `
-    #hot-noon { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 2.5s; background: radial-gradient(ellipse at 50% 30%, rgba(255,214,120,.30), rgba(255,150,60,.20) 70%); mix-blend-mode: soft-light; }
-    #hot-noon i { position: absolute; left: 0; right: 0; top: 38%; height: 34%; opacity: .55; background: repeating-linear-gradient(to bottom, rgba(255,255,255,.11) 0 2px, transparent 2px 9px); -webkit-mask-image: linear-gradient(transparent, #000 40%, #000 60%, transparent); mask-image: linear-gradient(transparent, #000 40%, #000 60%, transparent); animation: heat 2.6s ease-in-out infinite alternate; }
+    #hot-noon { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 2.5s; background: radial-gradient(ellipse at 50% 22%, rgba(255,200,110,.30), rgba(255,140,50,.50) 78%); mix-blend-mode: multiply; }       /* (multiply: the white stone turns a baked amber, not snowy) */
+    #hot-noon i { position: absolute; left: 0; right: 0; top: 38%; height: 34%; opacity: .55; background: repeating-linear-gradient(to bottom, rgba(255,236,200,.16) 0 2px, transparent 2px 9px); -webkit-mask-image: linear-gradient(transparent, #000 40%, #000 60%, transparent); mask-image: linear-gradient(transparent, #000 40%, #000 60%, transparent); animation: heat 2.6s ease-in-out infinite alternate; }
     @keyframes heat { from { transform: translate(-4px, 0) scaleY(1); } to { transform: translate(5px, -3px) scaleY(1.04); } }`;
     document.head.append(css);
     const heat = document.createElement('div'); heat.id = 'hot-noon'; heat.innerHTML = '<i></i>'; document.body.append(heat);

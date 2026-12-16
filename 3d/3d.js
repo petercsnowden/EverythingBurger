@@ -157,12 +157,11 @@ function toast(text, ms = 2200) {                      // a small message at the
     toastEl.classList.remove('tag'); toastEl.textContent = text; toastEl.classList.add('on');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), ms);
 }
-function toastTag(url, caption, ms = 2400) {          // the toast for a name-tag change: the tag itself, drawn the way it will float above your head
+function toastTag(url, ms = 2400) {          // the toast for a name-tag change: just the tag, drawn the way it will float above your head
     toast('', ms);
     toastEl.classList.add('tag'); toastEl.textContent = '';
-    const img = new Image(); img.src = url; img.alt = caption; img.style.cssText = 'display:block;width:min(300px,70vw);height:auto;margin:0 auto';
-    const cap = document.createElement('div'); cap.textContent = caption; cap.style.cssText = 'font-size:15px;margin-top:3px;font-weight:700';
-    toastEl.append(img, cap);
+    const img = new Image(); img.src = url; img.alt = 'Your name tag'; img.style.cssText = 'display:block;width:min(300px,70vw);height:auto;margin:0 auto';
+    toastEl.append(img);
 }
 
 // The blur / denoise / focus controls are created here if a page's HTML doesn't have them yet, so an older
@@ -1456,7 +1455,7 @@ addEventListener('keydown', e => {
         if (e.code === 'KeyJ' && conga) { conga.toggle(); return; }                       // J: take somebody's hand (a conga line), or let go
         if (e.code === 'KeyH' && potato) { potato.press(); return; }                       // H: start the egg hot potato / pass the egg on
     }
-    if (e.code === 'KeyO' && !e.repeat && entered && !modalOpen && !camPanelOpen && mp && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { const i = mp.setMyTagShape(mp.tagShape + 1); toastTag(mp.tagPreview(i), `${mp.tagShapeName(i)} · press O for the next`, 2400); sfx.play('tag_change'); return; }
+    if (e.code === 'KeyO' && !e.repeat && entered && !modalOpen && !camPanelOpen && mp && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { const i = mp.setMyTagShape(mp.tagShape + 1); toastTag(mp.tagPreview(i), 2400); sfx.play('tag_change'); return; }
     if (e.code === 'KeyE' && !e.repeat && PVP && entered && !modalOpen && pvpEatHead()) return;
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && !(PVP && pvpPowers.um) && tryStartSlide()) return;      // (in the arena, Shift with an umbrella holds it out, it does not slide)

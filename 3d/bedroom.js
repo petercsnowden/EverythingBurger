@@ -229,7 +229,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     /* Two or more people on the bed: everybody lies down with their head on the pillows, side by side along the pillows' length (four fit). */
     const pillowBox = new THREE.Box3(); { const p = root.getObjectByName('Pillows'); if (p) pillowBox.expandByObject(p); }
     const LIE_N = 4, LIE_ORDER = [1, 2, 0, 3];
-    const lieX = k => { const w = pillowBox.isEmpty() ? 0.9 : pillowBox.max.x - pillowBox.min.x, cx = pillowBox.isEmpty() ? 4.15 : (pillowBox.min.x + pillowBox.max.x) / 2, step = (w - 0.3) / (LIE_N - 1); return cx + (k - (LIE_N - 1) / 2) * step; };
+    const lieX = k => { const w = pillowBox.isEmpty() ? 0.9 : pillowBox.max.x - pillowBox.min.x, cx = pillowBox.isEmpty() ? 4.15 : (pillowBox.min.x + pillowBox.max.x) / 2, step = Math.min(0.32, (w - 0.1) / (LIE_N - 1)); return cx + (k - (LIE_N - 1) / 2) * step; };
     const lieZ = () => pillowBox.isEmpty() ? -1.75 : (pillowBox.min.z + pillowBox.max.z) / 2 - 0.08;
     const lieY = () => (pillowBox.isEmpty() ? 0.9 : pillowBox.max.y) + 0.1;
     const onBed = h => { const e = 0.12; return h.x > bedBox.min.x - e && h.x < bedBox.max.x + e && h.z > bedBox.min.z - 0.6 && h.z < bedBox.max.z + e && h.y > 0.75 && h.y < 1.45; };
@@ -297,8 +297,8 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     function seatUpdate(dt = 0.016) {
         if (!seat) return;
         if (seat.bed) {
-            const heads = bedHeads(), want = heads.length >= 1;                       // (anybody else on the bed: lie down)
-            if (want && !seat.lying) { seat.lying = true; seat.slot = null; player.yaw = Math.PI; player.pitch = 0.4; toast('Lying down with everyone – E or a move key to get up', 2400); }
+            const heads = bedHeads(), want = true;                                  // (on the bed you always lie with your head on the pillow)
+            if (want && !seat.lying) { seat.lying = true; seat.slot = null; player.yaw = Math.PI; player.pitch = 0.4; }
             else if (!want && seat.lying) { seat.lying = false; seat.slot = null; }
             let tx = seat.x, ty = bedTop + BED_EYE, tz = seat.z;
             if (seat.lying) {
