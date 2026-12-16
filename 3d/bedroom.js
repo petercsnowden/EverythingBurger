@@ -208,7 +208,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     });
     function openLaptop() {
         if (!frameEl.src) {
-            const copy = new URL('laptop-home.html', location.href).href;          // (a copy of the home page kept in the 3d folder: nothing is loaded from the live website)
+            const copy = new URL(isTouch ? 'laptop-lite.html' : 'laptop-home.html', location.href).href;          // (a phone gets a small, light page: the full home page was too much to hold beside the room)          // (a copy of the home page kept in the 3d folder: nothing is loaded from the live website)
             frameEl.src = 'about:blank';
             fetch(copy, { method: 'HEAD', cache: 'no-store' }).then(r => { frameEl.src = r.ok ? copy : new URL('../', location.href).href; }).catch(() => { frameEl.src = new URL('../', location.href).href; });          // (if the copy is missing, the real home page is shown instead of a blank screen)
         }
