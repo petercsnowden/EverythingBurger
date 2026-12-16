@@ -160,7 +160,8 @@ function lowMemory(why) {                     // out of memory: start again, onc
 const OOM_TEXT = /out of memory|memory allocation|allocation failed|invalid array length|array buffer allocation|insufficient memory/i;
 addEventListener('error', e => { if (OOM_TEXT.test(String(e.message || ''))) lowMemory('error'); });
 addEventListener('unhandledrejection', e => { if (OOM_TEXT.test(String(e.reason?.message ?? e.reason ?? ''))) lowMemory('rejection'); });
-const LITE = (isTouch || iPadOS || insideLaptop || LOWMEM || params.has('lite')) && !params.has('hd');
+const XBOX = /xbox/i.test(navigator.userAgent);              // (a games console browser has little graphics memory to spare: it gets the lite models)
+const LITE = (isTouch || iPadOS || insideLaptop || LOWMEM || XBOX || params.has('lite')) && !params.has('hd');
 const LITE_NOW = () => LITE;
 let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
 try { ULTRA = LITE && (params.has('ultra') || LOWMEM || localStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
@@ -348,11 +349,25 @@ if (PVP) {                                               // the arena's welcome 
 
 /* ------------------------------------------------------------------ renderer */
 let renderer;
-try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: !LITE, powerPreference: 'high-performance' });      // (no smoothing of edges on phones and tablets: it costs a lot of graphics memory)
-} catch (e) {
-    fatal('This page needs WebGL2, and your browser could not start it.');
-    throw e;
+{
+    /* Some browsers (the Xbox one, for instance) refuse the first set of context options, so each of these is tried in turn, from the best looking to the plainest. */
+    const attempts = [
+        { antialias: !LITE, powerPreference: 'high-performance' },
+        { antialias: false, powerPreference: 'default' },
+        { antialias: false, powerPreference: 'low-power', stencil: false, preserveDrawingBuffer: false, failIfMajorPerformanceCaveat: false },
+    ];
+    let lastErr = null;
+    for (const opts of attempts) {
+        try { renderer = new THREE.WebGLRenderer({ canvas, ...opts }); break; }
+        catch (e) { lastErr = e; console.warn('WebGL start failed with', opts, e); }
+    }
+    if (!renderer) {
+        const has2 = typeof WebGL2RenderingContext !== 'undefined';
+        let probe = 'no context';
+        try { probe = document.createElement('canvas').getContext('webgl2') ? 'a test canvas can start WebGL2' : 'a test canvas cannot start WebGL2'; } catch (e) { probe = 'test error: ' + (e.message || e); }
+        fatal(`This page needs WebGL2, and your browser could not start it. (${has2 ? 'WebGL2 is listed' : 'WebGL2 is not listed'}; ${probe}; ${String(lastErr?.message || lastErr || '').slice(0, 120)}.)`);
+        throw lastErr || new Error('no WebGL');
+    }
 }
 canvas.addEventListener('webglcontextlost', e => {          // out of graphics memory: start again, once, in the lightest setting (and remember it on this device)
     e.preventDefault();
