@@ -136,9 +136,34 @@ const iPadOS = navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAg
 const isTouch = params.has('touch') || iPadOS || matchMedia('(pointer: coarse)').matches;      // (?touch pretends to be a phone, for testing on a computer)
 if (isTouch) document.body.classList.add('touch');
 // Phones and tablets (an iPad can pass for a Mac, so it is spotted by its touch screen) get the "lite" models: the same rooms with smaller pictures on the walls, so they fit in the device's graphics memory.
-const LITE = (isTouch || iPadOS || insideLaptop || params.has('lite')) && !params.has('hd');
+/* A device that has run out of memory (the page crashed or reloaded itself while loading, the graphics memory ran out, or the browser threw an out-of-memory error)
+   is remembered, and from then on gets the lightest setting automatically: ?hd ignores that, and ?resetquality forgets it. */
+let LOWMEM = false;
+try {
+    if (params.has('resetquality')) { localStorage.removeItem('eb_lowmem'); localStorage.removeItem('eb_ultra'); }
+    if (sessionStorage.getItem('eb_open') === '1' && !params.has('hd')) { localStorage.setItem('eb_lowmem', '1'); sessionStorage.setItem('eb_lowmsg', '1'); }      // (last time this tab was still loading when it died)
+    sessionStorage.setItem('eb_open', '1');
+    LOWMEM = localStorage.getItem('eb_lowmem') === '1';
+} catch { /* storage unavailable: no memory of it */ }
+const clearOpen = () => { try { sessionStorage.removeItem('eb_open'); } catch { /* fine */ } };
+addEventListener('pagehide', clearOpen);
+addEventListener('pageshow', e => { if (e.persisted) { try { sessionStorage.setItem('eb_open', '1'); } catch { /* fine */ } } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearOpen(); });      // (a tab that is simply put in the background and dropped is not a crash)
+function lowMemory(why) {                     // out of memory: start again, once, in the lightest setting, and remember that on this device
+    if (params.has('hd')) return false;
+    if (LOWMEM && LITE_NOW()) return false;
+    try { localStorage.setItem('eb_lowmem', '1'); localStorage.setItem('eb_ultra', '1'); sessionStorage.setItem('eb_lowmsg', '1'); } catch { /* fine */ }
+    console.warn('low memory (' + why + '): reloading in the lightest setting');
+    setTimeout(() => location.reload(), 400);
+    return true;
+}
+const OOM_TEXT = /out of memory|memory allocation|allocation failed|invalid array length|array buffer allocation|insufficient memory/i;
+addEventListener('error', e => { if (OOM_TEXT.test(String(e.message || ''))) lowMemory('error'); });
+addEventListener('unhandledrejection', e => { if (OOM_TEXT.test(String(e.reason?.message ?? e.reason ?? ''))) lowMemory('rejection'); });
+const LITE = (isTouch || iPadOS || insideLaptop || LOWMEM || params.has('lite')) && !params.has('hd');
+const LITE_NOW = () => LITE;
 let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
-try { ULTRA = LITE && (params.has('ultra') || localStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
+try { ULTRA = LITE && (params.has('ultra') || LOWMEM || localStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
 const modelUrl = u => LITE ? u.replace(/\.glb$/, ULTRA ? '-ultra.glb' : '-lite.glb') : u;
 if (isTouch || iPadOS) {                                    // no pinch-zoom or double-tap zoom of the whole page (the picture and the buttons together); iPhones and iPads need the gesture events stopped by hand
     for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
@@ -331,7 +356,7 @@ try {
 }
 canvas.addEventListener('webglcontextlost', e => {          // out of graphics memory: start again, once, in the lightest setting (and remember it on this device)
     e.preventDefault();
-    if (LITE && !ULTRA) { try { localStorage.setItem('eb_ultra', '1'); } catch { /* fine */ } setTimeout(() => location.reload(), 400); return; }
+    if (!ULTRA && lowMemory('graphics memory')) return;
     fatal('The browser ran out of graphics memory and stopped the 3D view. Close other tabs and reload this page.');
 });
 renderer.setPixelRatio(pixelRatio());      // (phones and tablets: a lighter picture, far less graphics memory)
@@ -1366,6 +1391,8 @@ async function goFullscreen(on = true) {
 }
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { setTimeout(() => dispatchEvent(new Event('resize')), 150); });
 function enter() {
+    setTimeout(clearOpen, 45000);                // (a load that survived this long was not an out-of-memory crash)
+    try { if (sessionStorage.getItem('eb_lowmsg') === '1') { sessionStorage.removeItem('eb_lowmsg'); setTimeout(() => toast('Your device ran low on memory, so this is running in the lightest mode.', 5000), 1500); } } catch { /* fine */ }
     if (isTouch && fsSupported && !params.has('nofs')) goFullscreen(true);
     sfx.start(); sfx.play('enter');
     sfx.loop(PVP ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);
@@ -2533,6 +2560,7 @@ function step(dt) {
 
 function frame() {
     requestAnimationFrame(frame);
+    { const gn = performance.now(); if (gn - (frame.glT ?? 0) > 3000) { frame.glT = gn; try { const gl = renderer.getContext(); if (gl.getError() === gl.OUT_OF_MEMORY && !ULTRA) lowMemory('gl error'); } catch { /* fine */ } } }
     { const pn = performance.now(); pad.update(Math.min(0.1, (pn - (frame.pt ?? pn)) / 1000)); frame.pt = pn; }          // (before anything that returns early: menus and the album are driven by the controller too)
     if (!insideLaptop && document.getElementById('laptop-ui')?.classList.contains('on')) { clock.getDelta(); return; }      // the laptop is open: the room waits while the world on its screen runs
     const now = performance.now();
