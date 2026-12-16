@@ -27,10 +27,11 @@ export function createBedroomFx({ THREE, scene, root, camera, player, phys, bedB
     const texes = [bunnyTexture(THREE, 3), bunnyTexture(THREE, 11), bunnyTexture(THREE, 29)];
     const group = new THREE.Group(); group.name = 'dust_bunnies'; scene.add(group);
     const bunnies = []; let spawnIn = 2, lastP = { x: player.pos.x, z: player.pos.z }, pSpeed = 0;
+    const BUNNIES_ON = false;                  // dust bunnies are switched off for now: set this to true to bring them back
     const MAXB = 3;
     /* A box exactly the size of the bed (and as tall as the space under it) that draws nothing but still hides whatever is behind it. A dust bunny sits
        under the bed and slides out past a corner, so the bed really is in front of it and only the part beyond the corner shows. */
-    if (hasBed) {
+    if (hasBed && BUNNIES_ON) {
         const occ = new THREE.Mesh(new THREE.BoxGeometry(bedBox.max.x - bedBox.min.x, 0.34, bedBox.max.z - bedBox.min.z), new THREE.MeshBasicMaterial({ colorWrite: false }));
         occ.position.set(bedC.x, floorY + 0.17, bedC.z); occ.renderOrder = 50; occ.raycast = () => {}; occ.name = 'bed_occluder'; group.add(occ);
     }
@@ -75,7 +76,7 @@ export function createBedroomFx({ THREE, scene, root, camera, player, phys, bedB
     function update(dt) {
         const px = player.pos.x, pz = player.pos.z, mv = Math.hypot(px - lastP.x, pz - lastP.z) / Math.max(dt, 1e-3);
         pSpeed += (Math.min(mv, 12) - pSpeed) * Math.min(1, dt * 6); lastP = { x: px, z: pz };
-        const active = crowd() <= 2;
+        const active = BUNNIES_ON && crowd() <= 2;
         spawnIn -= dt;
         if (active && spawnIn <= 0) { spawnIn = 4 + Math.random() * 6; if (bunnies.length < MAXB) spawn(); }
         const everyone = [{ x: px, z: pz }, ...others()];

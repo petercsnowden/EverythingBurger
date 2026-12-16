@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <!-- The home page as it appears on the bedroom laptop: a copy of the site's index.html that lives inside the 3d folder, so the laptop never
+         has to load the live website. <base> makes every file below resolve from the site's main folder, exactly as it does for index.html.
+         The one change: the 3D cube leads to the 3D experience (one level deeper; on that room's own laptop it leads to the backrooms). -->
+    <base href="../">
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="nav.css">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Everything Burger</title>
+</head>
+<body>
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu">
+        <img src="assets/images/BurgerIcon.webp" alt="">
+    </button>
+
+    <div class="hero">
+        <img class="burger-text hero-layer" src="assets/images/EverythingBurgerText.svg" alt="Everything Burger">
+        <img class="lazer-baby hero-layer" src="assets/images/LazerBaby.webp" alt="">
+        <img class="paper-star hero-layer" src="assets/images/PaperStar.webp" alt="">
+        <img class="white-star hero-layer" src="assets/images/WhiteStar.webp" alt="">
+        <img class="circle-hashes hero-layer" src="assets/images/CircleHashes.webp" alt="">
+        <img class="circle-hashes-2 hero-layer" src="assets/images/CircleHashes.webp" alt="">
+        <p class="experience-text hero-layer">
+            <span class="experience-text__top">3D</span>
+            <span class="experience-text__bottom">Experience</span>
+        </p>
+
+        <a class="shop-sign hero-layer hero-btn" href="https://everything-burger.petercsnowden.workers.dev/shop/shop.html" aria-label="Shop">
+            <img src="assets/images/ShopSIgn.webp" alt="">
+        </a>
+        <div class="shop-bar hero-layer" aria-hidden="true"></div>
+        <div class="shop-shirt-1 shop-shirt hero-layer">
+            <img class="shop-shirt__img" src="../../assets/shop/white circus back model.webp" alt="">
+        </div>
+        <div class="shop-shirt-2 shop-shirt hero-layer">
+            <img class="shop-shirt__img" src="../../assets/shop/red poser model.webp" alt="">
+        </div>
+        <div class="shop-shirt-3 shop-shirt hero-layer">
+            <img class="shop-shirt__img" src="../../assets/shop/blue stork back model.webp" alt="">
+        </div>
+        <img class="small-paper-star hero-layer" src="assets/images/SmallerPaperStar.webp" alt="">
+        <img class="shadow-star hero-layer" src="assets/images/ShadowStar.webp" alt="">
+        <img class="tree-creature hero-layer" src="assets/images/TreeCreature.webp" alt="">
+        <div class="sharp-explosion hero-layer">
+            <img class="sharp-explosion__img" src="assets/images/SharpExplosion.webp" alt="">
+        </div>
+        <a class="cube hero-layer hero-btn" href="3d/3d.html" aria-label="3D Experience">
+            <img src="assets/images/Cube.webp" alt="">
+        </a>
+        <img class="column-arm hero-layer" src="assets/images/ColumnAndArm.webp" alt="">
+        <img class="foot hero-layer" src="assets/images/Foot.webp" alt="">
+        <img class="checker-board hero-layer" src="assets/images/CheckerBoard.webp" alt="">
+        <img class="headphone-blob hero-layer" src="assets/images/HeadphoneBlob.webp" alt="">
+        <img class="drawing-hand hero-layer" src="assets/images/DrawingHand.webp" alt="">
+        <div class="circle-hand hero-layer">
+            <svg viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg">
+                <ellipse cx="150" cy="150" rx="150" ry="150" fill="#FF6031"/>
+            </svg>
+        </div>
+        <div class="rect-block hero-layer">
+            <svg viewBox="0 0 400 120" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+                <rect width="400" height="120" fill="#FFE5A0"/>
+            </svg>
+        </div>
+        <div class="rect-white hero-layer">
+            <svg viewBox="0 0 400 120" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+                <rect width="400" height="120" fill="#FFFFFF"/>
+            </svg>
+        </div>
+        <div class="burger-wrap hero-layer">
+            <svg viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg">
+                <ellipse cx="150" cy="150" rx="150" ry="150" fill="#FF6031"/>
+            </svg>
+        </div>
+        <div class="circle-blue hero-layer">
+            <svg viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg">
+                <ellipse cx="150" cy="150" rx="150" ry="150" fill="#95D4F0"/>
+            </svg>
+        </div>
+        <a class="about-portrait-btn hero-layer hero-btn" href="about/about.html" aria-label="About me">
+            <img src="assets/images/AboutMePortraitButton.webp" alt="">
+        </a>
+        <a class="about-text-btn hero-layer hero-btn" href="about/about.html">About me</a>
+        <a class="gallery-btn hero-layer hero-btn" href="gallery/gallery.html" aria-label="Gallery">
+            <img src="assets/images/GalleryButton.webp" alt="">
+        </a>
+        <footer class="site-footer">
+            <h2 class="site-footer__title">Contact</h2>
+            <div class="site-footer__info-row">
+                <div class="site-footer__details">
+                    <p>petercsnowden@gmail.com</p>
+                    <p>@peter.c.snowden</p>
+                    <p>(731) 803-8263</p>
+                </div>
+                <div class="site-footer__circles" aria-hidden="true">
+                    <svg viewBox="0 0 120 80" xmlns="http://www.w3.org/2000/svg">
+                        <circle cx="88"  cy="30" r="26" fill="#FF6031"/>
+                        <circle cx="58" cy="40" r="24" fill="#95D4F0"/>
+                        <circle cx="32" cy="50" r="22" fill="#000000"/>
+                    </svg>
+                </div>
+            </div>
+            <a class="site-footer__guestbook" href="https://everythingburger.atabook.org/">Guest Book</a>
+            <div class="site-footer__socials">
+                <a class="social-btn" href="https://instagram.com/peter.c.snowden" target="_blank" rel="noopener">
+                    <img src="assets/images/InstagramIcon.webp" alt="Instagram">
+                </a>
+                <a class="social-btn" href="https://www.youtube.com/@UnstableSmiles" target="_blank" rel="noopener">
+                    <img src="assets/images/YoutubeIcon.webp" alt="YouTube">
+                </a>
+                <a class="social-btn" href="https://letterboxd.com/smilie/" target="_blank" rel="noopener">
+                    <img src="assets/images/LetterBoxdIcon.webp" alt="Letterboxd">
+                </a>
+            </div>
+            <img class="site-footer__brand" src="assets/images/EverythingBurgerText.svg" alt="Everything Burger">
+        </footer>
+    </div>
+    <script src="nav.js?v=20260924b"></script>
+    <script src="shirts.js"></script>
+    <script src="stars.js"></script>
+</body>
+</html>

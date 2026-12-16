@@ -189,7 +189,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     document.body.append(ui);
     const frameEl = ui.querySelector('iframe');
     let lapOpen = false;
-    /* Level 3: when this room is itself on a laptop screen (the second level), the "3D experience" button on ITS laptop's website
+    /* Level 3 (the backrooms): when this room is itself on a laptop screen (the second level), the "3D experience" button on ITS laptop's website
        leads to the backrooms instead of a third room. (Same-origin, so the page in the frame can be watched for that click.) */
     const nested = (() => { try { return window.self !== window.top && !!window.parent.document.getElementById('laptop-ui'); } catch { return false; } })();
     if (nested) frameEl.addEventListener('load', () => {
@@ -207,7 +207,11 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         } catch { /* a page we cannot look into: leave it alone */ }
     });
     function openLaptop() {
-        if (!frameEl.src) frameEl.src = new URL('laptop-home.html', location.href).href;          // (a copy of the home page kept in the 3d folder: nothing is loaded from the live website)
+        if (!frameEl.src) {
+            const copy = new URL('laptop-home.html', location.href).href;          // (a copy of the home page kept in the 3d folder: nothing is loaded from the live website)
+            frameEl.src = 'about:blank';
+            fetch(copy, { method: 'HEAD', cache: 'no-store' }).then(r => { frameEl.src = r.ok ? copy : new URL('../', location.href).href; }).catch(() => { frameEl.src = new URL('../', location.href).href; });          // (if the copy is missing, the real home page is shown instead of a blank screen)
+        }
         lapOpen = true; ui.classList.add('on'); onModal(true); sfx.play('laptop_open');
     }
     function closeLaptop() { if (!lapOpen) return; sfx.play('laptop_close'); lapOpen = false; ui.classList.remove('on'); onModal(false); }
