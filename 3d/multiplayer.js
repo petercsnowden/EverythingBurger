@@ -1,3 +1,4 @@
+import { drawTag, TAG_SHAPES } from './tagshapes.js';
 import { sfx } from './sounds.js';
 /* Multiplayer for the bedroom and the museum.
 
@@ -48,6 +49,12 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const httpBase = base.replace(/^ws/, 'http');                       // the same server answers plain web requests (photo wall pictures)
     const photoUrl = id => `${httpBase}/photo/${world}/${id}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
     let wallHandler = null, lastWall = null, tossHandler = null, pvpHandler = null, lastPvp = [];      // the photo wall and the tossables plug in here
+
+    let congaHandler = null, spudHandler = null, hauntHandler = null, paradeHandler = null, profHandler = null, myConga = null;
+    /* your name-tag shape and the stickers you have earned (kept in this browser) */
+    let myShape = 0; try { const v = parseInt(localStorage.getItem('eb_tagshape'), 10); if (v >= 0 && v < TAG_SHAPES.length) myShape = v; } catch { /* fine */ }
+    let myStickers = []; try { const v = JSON.parse(localStorage.getItem('eb_stickers') || '[]'); if (Array.isArray(v)) myStickers = v.filter(x => Number.isInteger(x) && x >= 0 && x < 12); } catch { /* fine */ }
+    const sendProfile = () => { if (connected && (myShape || myStickers.length)) send({ t: 'prof', tag: myShape, stk: myStickers }); };
 
     const phys = getPhys();
     const items = phys?.chairs || [];
@@ -145,28 +152,12 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         return g;
     }
 
-    function makeTag(text) {
+    function makeTag(text, shape = 0) {
         const W = 512, H = 128;
         const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
         const tex = new THREE.CanvasTexture(cv);
         tex.colorSpace = THREE.SRGBColorSpace;
-        const draw = () => {
-            const c = cv.getContext('2d');
-            c.clearRect(0, 0, W, H);
-            let size = 66;
-            const font = s => `700 ${s}px "Averia Serif Libre", Georgia, serif`;
-            c.font = font(size);
-            while (c.measureText(text).width > W - 70 && size > 22) { size -= 4; c.font = font(size); }
-            const w = Math.min(W - 8, c.measureText(text).width + 56);
-            const x = (W - w) / 2, y = 14, h = H - 28, r = h / 2;
-            c.beginPath(); c.roundRect(x, y, w, h, r);
-            c.fillStyle = '#FFE49F'; c.fill();
-            c.lineWidth = 10; c.strokeStyle = '#000'; c.stroke();
-            c.fillStyle = '#000'; c.textAlign = 'center'; c.textBaseline = 'middle';
-            c.lineJoin = 'round'; c.lineWidth = 3; c.strokeStyle = '#000'; c.strokeText(text, W / 2, H / 2 + 3);      // a thin outline on the letters makes them heavier still
-            c.fillText(text, W / 2, H / 2 + 3);
-            tex.needsUpdate = true;
-        };
+        const draw = () => { drawTag(cv.getContext('2d'), text, shape, W, H); tex.needsUpdate = true; };
         draw();
         document.fonts?.load('700 64px "Averia Serif Libre"').catch(() => {}).then(() => document.fonts?.ready).then(draw);
         const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthTest: false, depthWrite: false });   // depthTest off = the tag shows through walls
@@ -216,18 +207,18 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         a.group.visible = !a.hp.dead;                            // an eliminated player is gone until they come back
     }
 
-    function addAvatar(id, name, pose, tie = -1, headIdx = -1) {
+    function addAvatar(id, name, pose, tie = -1, headIdx = -1, prof = null, conga = null) {
         if (avatars.has(id)) return avatars.get(id);
         const group = new THREE.Group();
         const head = new THREE.Group();
         head.add(headFor(id, headIdx));
         if (pvpMode) head.scale.setScalar(PVP_HEAD_SCALE);
         group.add(head);
-        const tag = makeTag(name || `Guest ${id}`);
+        const tag = makeTag(name || `Guest ${id}`, prof?.tag ?? 0);
         tag.position.y = MULTIPLAYER.tag.height + 0.12 + HEAD_LIFT;
         group.add(tag);
         scene.add(group);
-        const a = { id, group, head, headIdx, tag, name, tie, tieNode: null, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }, fresh: true };
+        const a = { id, group, head, headIdx, tag, name, shape: prof?.tag ?? 0, stk: prof?.stk ?? [], conga: conga ?? null, tie, tieNode: null, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }, fresh: true };
         avatars.set(id, a);
         applyTie(a);
         if (pose) setPose(a, pose.p, pose.y, pose.pt);
@@ -334,7 +325,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         a.name = name;
         const old = a.tag, pos = old.position.clone();
         a.group.remove(old); old.material.map.dispose(); old.material.dispose();
-        a.tag = makeTag(name); a.tag.position.copy(pos); a.group.add(a.tag);
+        a.tag = makeTag(name, a.shape); a.tag.position.copy(pos); a.group.add(a.tag);
     }
 
     // Load the head models listed in MULTIPLAYER.heads. headTemplates[k] is the loaded model k, or null while it's loading / if it's missing.
@@ -504,7 +495,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
                 lastRats = m.rats ?? null; ratsHandler?.(lastRats);
                 if (nameAsk) { nameAsk.box.remove(); nameAsk = null; }
                 lastWall = m.wall || []; wallHandler?.set(lastWall);
-                for (const p of m.players) addAvatar(p.id, p.name, p.pose, p.tie ?? -1, p.head ?? -1);
+                for (const p of m.players) addAvatar(p.id, p.name, p.pose, p.tie ?? -1, p.head ?? -1, p.prof, p.conga);
+                sendProfile(); spudHandler?.(m.spud ? { t: 'spud', op: 'sync', id: m.spud.id } : { t: 'spud', op: 'end' }); hauntHandler?.(m.haunt ?? 0); paradeHandler?.(m.parade ?? null);
                 if (myTie >= 0) send({ t: 'tie', i: myTie });
                 if (myHead >= 0) send({ t: 'head', i: myHead });
                 for (const r of m.rests) applyRest(r[0], r.slice(1));
@@ -528,6 +520,11 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
             case 'sky': lastSky = m; skyHandler?.(m); break;
             case 'rats': lastRats = m.id ? m : null; ratsHandler?.(lastRats); break;
+            case 'prof': { const a = avatars.get(m.id); if (a) { a.stk = Array.isArray(m.stk) ? m.stk : []; if ((m.tag ?? 0) !== a.shape) { a.shape = m.tag ?? 0; const old = a.tag, pos = old.position.clone(); a.group.remove(old); old.material.map.dispose(); old.material.dispose(); a.tag = makeTag(a.name, a.shape); a.tag.position.copy(pos); a.tag.visible = fadeOn; a.group.add(a.tag); } profHandler?.(); } break; }
+            case 'conga': { if (m.id === myId) { myConga = m.to ?? null; } else { const a = avatars.get(m.id); if (a) a.conga = m.to ?? null; } congaHandler?.(m); break; }
+            case 'spud': spudHandler?.(m); break;
+            case 'haunt': hauntHandler?.(m.ms ?? 0); break;
+            case 'parade': paradeHandler?.(m.id ?? null); break;
             case 'opok': case 'opno': case 'opforce': case 'opsay': opHandler?.(m); break;
             case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); a.fadeMats = null; } break; }
             case 'tie': { const a = avatars.get(m.id); if (a) { a.tie = Number.isInteger(m.i) ? m.i : -1; applyTie(a); } break; }
@@ -814,7 +811,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         };
         for (const a of avatars.values()) { if (!a.group.visible) continue; grab(a.tag); if (a.react) grab(a.react.sprite); }
         if (selfAt && !hidden) {
-            const tg = makeTag(myName() || `Guest ${myId ?? ''}`.trim()), img = tg.material.map.image;
+            const tg = makeTag(myName() || `Guest ${myId ?? ''}`.trim(), myShape), img = tg.material.map.image;
             const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
             out.push({ img: c, p: new THREE.Vector3(selfAt.x, selfAt.y + MULTIPLAYER.tag.height + 0.12, selfAt.z), w: tg.scale.x, h: tg.scale.y });
             tg.material.map.dispose(); tg.material.dispose();
@@ -830,6 +827,18 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         get myTie() { return myTie; },
         get avatarTies() { return [...avatars.values()].map(a => ({ id: a.id, tie: a.tie, hasNode: !!a.tieNode, rot: a.tieNode ? [a.tieNode.rotation.x, a.tieNode.rotation.z] : null, top: a.tieNode ? a.tieNode.getWorldPosition(new THREE.Vector3()).toArray() : null, head: a.group.position.toArray() })); },
         get connected() { return connected; },
+        tagPreview(i) { const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128; drawTag(cv.getContext('2d'), myName() || 'Your name', i, 512, 128); return cv.toDataURL(); },
+        get tagShape() { return myShape; }, tagShapeName: i => TAG_SHAPES[i], tagShapeCount: TAG_SHAPES.length,
+        setMyTagShape(i) { myShape = ((i % TAG_SHAPES.length) + TAG_SHAPES.length) % TAG_SHAPES.length; try { localStorage.setItem('eb_tagshape', String(myShape)); } catch { /* fine */ } if (connected) send({ t: 'prof', tag: myShape, stk: myStickers }); return myShape; },
+        get stickers() { return myStickers.slice(); },
+        addSticker(id) { if (myStickers.includes(id)) return false; myStickers = [...myStickers, id]; try { localStorage.setItem('eb_stickers', JSON.stringify(myStickers)); } catch { /* fine */ } if (connected) send({ t: 'prof', tag: myShape, stk: myStickers }); profHandler?.(); return true; },
+        roomStickers() { const all = new Set(myStickers); for (const a of avatars.values()) for (const x of a.stk ?? []) all.add(x); return [...all]; },
+        setProfHandler(h) { profHandler = h; },
+        setCongaHandler(h) { congaHandler = h; }, sendConga(to) { send({ t: 'conga', to }); }, get myConga() { return myConga; },
+        congaLeaderOf(id) { return avatars.get(id)?.conga ?? null; },
+        setSpudHandler(h) { spudHandler = h; }, sendSpud(op, to) { send({ t: 'spud', op, ...(Number.isInteger(to) ? { to } : {}) }); },
+        setHauntHandler(h) { hauntHandler = h; }, opHaunt(on) { send({ t: 'ophaunt', on }); },
+        setParadeHandler(h) { paradeHandler = h; }, opParade(on) { send({ t: 'opparade', on }); },
         get wsBase() { return base; }, get roomCode() { return code; },
         get players() { return [...avatars.values()].map(a => ({ id: a.id, name: a.name, pos: a.pos.clone() })); },
         get states() { return state.slice(); },

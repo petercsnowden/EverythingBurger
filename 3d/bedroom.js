@@ -1,4 +1,5 @@
 import { sfx } from './sounds.js';
+import { createBedroomFx } from './bedroomfx.js';
 /* Things to use in the bedroom (press E at them):
      the ceiling light  - look up at the fixture: switches it on and off
      the laptop         - it stands open on the desk with the website on its screen; E opens the real site in a window
@@ -41,9 +42,10 @@ function drawScreen(cv, done) {
     Promise.allSettled([font.load().then(f => document.fonts.add(f)), ...layers.map(l => l.load)]).then(paint);
 }
 
-export function createBedroom({ THREE, scene, root, camera, player, phys, fanLight, eyeOffset, canAct, onModal, isTouch = false, toast = () => {}, onSit = () => {}, headsNear = () => [] }) {
+export function createBedroom({ THREE, scene, root, camera, player, phys, fanLight, eyeOffset, canAct, onModal, isTouch = false, toast = () => {}, onSit = () => {}, headsNear = () => [], fanSpin = null, getNight = () => 0, crowd = () => 1, others = () => [], stickers = () => [] }) {
     /* ---------------------------------------------------------------- the light */
     const fan = root.getObjectByName('fan_body');
+    if (fan) fan.userData.hlSolid = true;
     const glow = [];
     fan?.traverse(o => { if (o.isMesh && o.material?.name === 'glow') glow.push({ m: o.material, on: o.material.emissiveIntensity }); });
     const fanAt = new THREE.Vector3();
@@ -59,6 +61,51 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     }
     try { if (sessionStorage.getItem(KEY) === '0') setLight(false, true); } catch { /* fine */ }
 
+    /* ---------------------------------------------------------------- the fan: look at the blades (not the light in the middle) to switch it on or off */
+    const fanBlades = root.getObjectByName('fan_blades');
+    let fanR = 0.6;
+    if (fanBlades) { const bb = new THREE.Box3().setFromObject(fanBlades); fanR = Math.max(0.35, Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) / 2 * 0.97); }
+    const setFan = on => { if (!fanSpin) return; fanSpin.set(on); toast(on ? 'Fan on' : 'Fan off', 1200); sfx.play('fan_switch'); };
+
+    /* ---------------------------------------------------------------- the desk radio: three stations (E to turn the dial: off, 1, 2, 3, off) */
+    const STATIONS = ['Station 1: the weather for places that do not exist', 'Station 2: the burger-shop jingle', 'Station 3: static, with a faint tune in it'];
+    let radio = null, radioStation = 0, radioDial = 0;
+    const radioBox = new THREE.Box3();
+    {
+        const shelf = root.getObjectByName('Desk');                           // (the radio sits on the desk, to the right of the laptop)
+        if (shelf) {
+            root.updateMatrixWorld(true);
+            const sb = new THREE.Box3().setFromObject(shelf), c = sb.getCenter(new THREE.Vector3());
+            const g = new THREE.Group(); g.name = 'shelf_radio';
+            const line = new THREE.LineBasicMaterial({ color: 0x000000 });
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.17, 0.1), new THREE.MeshStandardMaterial({ color: 0xff6031, roughness: 0.6 })); body.position.y = 0.085;
+            const edges = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry), line); edges.position.copy(body.position);
+            const grille = new THREE.Mesh(new THREE.CircleGeometry(0.058, 20), new THREE.MeshStandardMaterial({ color: 0xffe49f, roughness: 0.9 })); grille.position.set(-0.07, 0.085, 0.0505);
+            const gl = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.CircleGeometry(0.058, 20)), line); gl.position.copy(grille.position);
+            const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 14), new THREE.MeshStandardMaterial({ color: 0x1c1814, roughness: 0.5 })); dial.rotation.x = Math.PI / 2; dial.position.set(0.085, 0.085, 0.06);
+            const tick = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.026, 0.004), new THREE.MeshBasicMaterial({ color: 0xffe49f })); tick.position.set(0, 0.012, 0.012); dial.add(tick);
+            const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.3, 6), new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.7, roughness: 0.4 })); ant.position.set(0.1, 0.32, -0.02); ant.rotation.z = -0.35;
+            const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.008, 8), new THREE.MeshBasicMaterial({ color: 0x331100 })); lamp.position.set(0.085, 0.145, 0.0506);
+            g.add(body, edges, grille, gl, dial, ant, lamp);
+            g.position.set(sb.max.x - 0.2, sb.max.y, c.z - 0.02);
+            g.lookAt(3.0, sb.max.y, -0.9);                                       // (the front faces the middle of the room)
+            g.rotation.x = 0; g.rotation.z = 0;
+            g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+            scene.add(g); g.updateMatrixWorld(true);
+            radioBox.setFromObject(g); radio = { g, dial, lamp };
+        }
+    }
+    const lapStations = ['radio_1', 'radio_2', 'radio_3'];
+    function setRadio(n) {
+        if (radioStation) sfx.loop(lapStations[radioStation - 1], false);
+        radioStation = n; sfx.play('radio_static');
+        if (n) { sfx.loop(lapStations[n - 1], true, radioVol()); toast(STATIONS[n - 1], 2200); } else toast('Radio off', 1200);
+        sfx.setDuck('radio', n ? 0.35 : 1);
+        if (radio) radio.lamp.material.color.setHex(n ? 0xffb347 : 0x331100);
+    }
+    const radioVol = () => { if (!radio) return 1; const d = camera.position.distanceTo(radio.g.position); return Math.max(0.15, Math.min(1, 1.25 - d / 7)); };
+    let radioVolShown = 1;
+
     /* ---------------------------------------------------------------- the blinds (down, as modelled; E at the window raises them) */
     const blinds = root.getObjectByName('Blinds');
     const blindBox = new THREE.Box3();
@@ -70,7 +117,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     /* ---------------------------------------------------------------- the laptop, standing open */
     const lap = root.getObjectByName('Laptop');
     const lapBox = new THREE.Box3();
-    let screenMat = null;
+    let screenMat = null, deck0 = null;
     if (lap) {
         root.updateMatrixWorld(true);
         lapBox.setFromObject(lap);
@@ -85,6 +132,7 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) k.fillRect(kx + c * cwid + 1.5, ky + r * chei + 1.5, cwid - 3, chei - 3);
         k.fillStyle = '#b3b3b7'; k.fillRect(kc.width * 0.33, kc.height * 0.74, kc.width * 0.34, kc.height * 0.2);      // the trackpad
         const kt = new THREE.CanvasTexture(kc); kt.colorSpace = THREE.SRGBColorSpace; kt.anisotropy = 4;
+        deck0 = { k, kc, kt };
         const deck = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.006, d - 0.006), new THREE.MeshStandardMaterial({ map: kt, roughness: 0.55, metalness: 0.2 }));
         deck.rotation.x = -Math.PI / 2; deck.position.set(cx, top + 0.0015, (lapBox.min.z + lapBox.max.z) / 2); g.add(deck);
         // the lid, hinged along the back edge and leaning back about 20 degrees
@@ -98,6 +146,32 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         const scr = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.016, d - 0.02), screenMat); scr.position.set(0, (d - 0.006) / 2 + 0.002, 0.0041); lid.add(scr);
         g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
     }
+    /* stickers on the laptop: the ones everybody in the room has earned, on either side of the trackpad (id -> where it goes) */
+    const STICKER_NAMES = ['Rat', 'Cake', 'Burger', 'Fish', 'Camera', 'Egg'];
+    const slotAt = i => ({ x: [0.07, 0.16, 0.25, 0.75, 0.84, 0.93][i % 6], y: i < 6 ? 0.80 : 0.93 });
+    function drawSticker(k, id, cx, cy, r) {
+        k.save(); k.translate(cx, cy); k.rotate((id * 0.7) % 0.5 - 0.25);
+        k.fillStyle = '#fff'; k.strokeStyle = '#000'; k.lineWidth = 2; k.beginPath(); k.arc(0, 0, r, 0, 7); k.fill(); k.stroke();
+        const u = r / 18; k.scale(u, u); k.lineWidth = 2 / u; k.lineJoin = 'round';
+        const f = (col) => { k.fillStyle = col; k.fill(); k.stroke(); };
+        if (id === 0) { k.beginPath(); k.ellipse(0, 3, 11, 8, 0, 0, 7); f('#b9b4a8'); for (const sx of [-1, 1]) { k.beginPath(); k.arc(sx * 7, -6, 4.5, 0, 7); f('#e9a3a3'); } k.fillStyle = '#000'; k.beginPath(); k.arc(-4, 1, 1.4, 0, 7); k.fill(); k.beginPath(); k.arc(4, 1, 1.4, 0, 7); k.fill(); }
+        else if (id === 1) { k.beginPath(); k.rect(-10, 0, 20, 10); f('#f4d19b'); k.beginPath(); k.rect(-10, -4, 20, 5); f('#ff8fb8'); k.beginPath(); k.rect(-1.2, -11, 2.4, 7); f('#fff'); k.fillStyle = '#ff6031'; k.beginPath(); k.arc(0, -12, 2, 0, 7); k.fill(); }
+        else if (id === 2) { k.beginPath(); k.ellipse(0, -5, 11, 6, 0, Math.PI, 0); f('#e8a24f'); k.beginPath(); k.rect(-11, -4, 22, 4); f('#4b2a14'); k.beginPath(); k.rect(-11, 0, 22, 3); f('#7bc96f'); k.beginPath(); k.ellipse(0, 6, 11, 4.5, 0, 0, Math.PI); f('#e8a24f'); }
+        else if (id === 3) { k.beginPath(); k.ellipse(-2, 0, 11, 7, 0, 0, 7); f('#7cc6ff'); k.beginPath(); k.moveTo(8, 0); k.lineTo(15, -6); k.lineTo(15, 6); k.closePath(); f('#2d8cff'); k.fillStyle = '#000'; k.beginPath(); k.arc(-7, -1.5, 1.5, 0, 7); k.fill(); }
+        else if (id === 4) { k.beginPath(); k.rect(-12, -7, 24, 15, 3); f('#ff6031'); k.beginPath(); k.arc(0, 1, 5.5, 0, 7); f('#cfe8ff'); k.fillStyle = '#000'; k.beginPath(); k.arc(0, 1, 2.2, 0, 7); k.fill(); }
+        else { k.beginPath(); k.ellipse(0, 1, 9, 12, 0, 0, 7); f('#fff4d6'); k.fillStyle = '#ff6031'; for (const [x, y] of [[-3, -3], [3, 4], [-4, 6]]) { k.beginPath(); k.arc(x, y, 1.8, 0, 7); k.fill(); } }
+        k.restore();
+    }
+    let stickerSig = '';
+    function paintStickers() {
+        if (!deck0) return; const list = stickers(); const sig = list.join(',');
+        if (sig === stickerSig) return; stickerSig = sig;
+        const { k, kc, kt } = deck0, r = kc.width * 0.036;
+        for (const id of list) { if (id >= STICKER_NAMES.length) continue; const p = slotAt(id); drawSticker(k, id, p.x * kc.width, p.y * kc.height, r); }
+        kt.needsUpdate = true;
+    }
+    paintStickers();
+
     // the window that opens on the laptop: the real website in a frame
     const ui = document.createElement('div'); ui.id = 'laptop-ui';
     ui.innerHTML = `<div class="lap-frame" role="dialog" aria-label="Laptop">
@@ -152,6 +226,18 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     const bedBox = new THREE.Box3();
     for (const n of ['Bed', 'Bedframe', 'Sheets', 'Pillows']) { const o = root.getObjectByName(n); if (o) bedBox.expandByObject(o); }
     const bedTop = 0.63;
+    /* Two or more people on the bed: everybody lies down with their head on the pillows, side by side along the pillows' length (four fit). */
+    const pillowBox = new THREE.Box3(); { const p = root.getObjectByName('Pillows'); if (p) pillowBox.expandByObject(p); }
+    const LIE_N = 4, LIE_ORDER = [1, 2, 0, 3];
+    const lieX = k => { const w = pillowBox.isEmpty() ? 0.9 : pillowBox.max.x - pillowBox.min.x, cx = pillowBox.isEmpty() ? 4.15 : (pillowBox.min.x + pillowBox.max.x) / 2, step = (w - 0.3) / (LIE_N - 1); return cx + (k - (LIE_N - 1) / 2) * step; };
+    const lieZ = () => pillowBox.isEmpty() ? -1.75 : (pillowBox.min.z + pillowBox.max.z) / 2 - 0.08;
+    const lieY = () => (pillowBox.isEmpty() ? 0.9 : pillowBox.max.y) + 0.1;
+    const onBed = h => { const e = 0.12; return h.x > bedBox.min.x - e && h.x < bedBox.max.x + e && h.z > bedBox.min.z - 0.6 && h.z < bedBox.max.z + e && h.y > 0.75 && h.y < 1.45; };
+    const bedHeads = () => bedBox.isEmpty() ? [] : headsNear((bedBox.min.x + bedBox.max.x) / 2, 1.1, (bedBox.min.z + bedBox.max.z) / 2, 2.2).filter(onBed);
+    function pickSlot(heads, mine) {
+        for (const k of LIE_ORDER) { if (k === mine) return k; if (!heads.some(h => h.y < 1.2 && Math.hypot(h.x - lieX(k), h.z - lieZ()) < 0.1)) return k; }
+        return null;
+    }
     let seat = null;                                       // { item, off, yaw, slot }  or  { bed: true, x, z }
     const _e = new THREE.Euler(), _q = new THREE.Quaternion(), _d = new THREE.Vector3(), _from = { x: 0, y: 0, z: 0 }, _lat = new THREE.Vector3();
     const yawOf = r => _e.setFromQuaternion(_q.set(r.x, r.y, r.z, r.w), 'YXZ').y;
@@ -167,10 +253,11 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     }
     function sitDown(item) {
         if (item.bed) {                                    // the bed: sit right where you were looking (the springy mattress)
+            if (bedHeads().length >= LIE_N - 1) { toast('The bed is full', 1600); return false; }
             phys.release?.();
-            seat = { bed: true, x: item.x, z: item.z, yaw: 0 };
+            seat = { bed: true, x: item.x, z: item.z, yaw: 0, lying: false, slot: null, cx: item.x, cy: bedTop + BED_EYE, cz: item.z };
             phys.setPlayerSolid?.(false);
-            onSit(true); sfx.play('chair_sit'); toast('Sitting on the bed – E, Space or a move key to get up', 2200);
+            onSit(true); sfx.play('chair_sit'); toast('Sitting on the bed – E, Space or a move key to get up (more people on it: you all lie down)', 2600);
             return true;
         }
         const off = SEAT[item.node.name]; if (off === undefined) return false;
@@ -207,9 +294,21 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         player.pos.set(best.x, eyeOffset() + 0, best.z);
         seat = null; onSit(false);
     }
-    function seatUpdate() {
+    function seatUpdate(dt = 0.016) {
         if (!seat) return;
-        if (seat.bed) { player.pos.set(seat.x, bedTop + BED_EYE, seat.z); phys.placePlayer?.(seat.x, seat.z, bedTop); return; }
+        if (seat.bed) {
+            const heads = bedHeads(), want = heads.length >= 1;                       // (anybody else on the bed: lie down)
+            if (want && !seat.lying) { seat.lying = true; seat.slot = null; player.yaw = Math.PI; player.pitch = 0.4; toast('Lying down with everyone – E or a move key to get up', 2400); }
+            else if (!want && seat.lying) { seat.lying = false; seat.slot = null; }
+            let tx = seat.x, ty = bedTop + BED_EYE, tz = seat.z;
+            if (seat.lying) {
+                seat.slot = pickSlot(heads, seat.slot);
+                if (seat.slot === null) seat.slot = 1;
+                tx = lieX(seat.slot); ty = lieY(); tz = lieZ();
+            }
+            const k = Math.min(1, dt * 5); seat.cx += (tx - seat.cx) * k; seat.cy += (ty - seat.cy) * k; seat.cz += (tz - seat.cz) * k;      // (glide into place)
+            player.pos.set(seat.cx, seat.cy, seat.cz); phys.placePlayer?.(seat.cx, seat.cz, bedTop); return;
+        }
         const b = seat.item.body, t = b.translation(), yaw = yawOf(b.rotation());
         let dy = yaw - seat.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
         player.yaw += dy; seat.yaw = yaw;                  // the chair swivels you with it
@@ -265,6 +364,14 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
             lapHit.copy(lapBox); lapHit.max.y += 0.2; lapHit.min.z -= 0.02; lapHit.expandByScalar(0.03);
             if (ray.intersectBox(lapHit, hitP) && hitP.distanceTo(camera.position) < 2.2) return { kind: 'laptop' };
         }
+        if (radio) {
+            lapHit.copy(radioBox).expandByScalar(0.05);
+            if (ray.intersectBox(lapHit, hitP) && hitP.distanceTo(camera.position) < 3.4) return { kind: 'radio' };
+        }
+        if (fanBlades && fanSpin && dir.y > 0.05) {
+            const t = (fanAt.y - camera.position.y) / dir.y;
+            if (t > 0 && t < 6) { const r = Math.hypot(camera.position.x + dir.x * t - fanAt.x, camera.position.z + dir.z * t - fanAt.z); if (r > 0.3 && r < fanR) return { kind: 'fanspin' }; }
+        }
         if (blinds) {
             lapHit.copy(blindBox).expandByScalar(0.08); lapHit.min.y = Math.min(lapHit.min.y, blind0.top - 1.65);
             if (ray.intersectBox(lapHit, hitP) && hitP.distanceTo(camera.position) < 3.2) return { kind: 'blinds' };
@@ -288,10 +395,13 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         if (!canAct()) return;
         target = aimed();
         if (!target) return;
+        if (!isTouch && (target.kind === 'fanspin' || target.kind === 'light')) return;          // (on a computer these two are lit orange and switched with G)
         if (target.kind === 'laptop') openLaptop();
         else if (target.kind === 'sit') sitDown(target.item);
         else if (target.kind === 'light') setLight(!lightOn);
         else if (target.kind === 'blinds') setBlinds(!blindsUp);
+        else if (target.kind === 'fanspin') setFan(!fanSpin.on);
+        else if (target.kind === 'radio') setRadio((radioStation + 1) % 4);
     }
     const typing = () => /INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '');
     addEventListener('keydown', e => {
@@ -304,20 +414,30 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         if (e.code === 'KeyE' && !e.repeat && canAct()) { act(); }
     }, true);
 
-    let shown = '';
+    const fx = createBedroomFx({ THREE, scene, root, camera, player, phys, bedBox, blindBox, blindsDown: () => !blindsUp && blindK > 0.5, blindK: () => blindK, getNight, crowd, others, floorY: 0, toast });
+    let shown = '', hover = null;
     function update(dt = 0.016) {
         if (blinds && Math.abs(blindK - blindTo) > 0.001) { blindK += (blindTo - blindK) * Math.min(1, dt * 7); if (Math.abs(blindK - blindTo) < 0.004) blindK = blindTo; applyBlinds(); }
         let text = '';
         if (canAct() || seat) {
             target = aimed();
-            if (target) text = target.kind === 'stand' ? (isTouch ? 'Stand up' : 'Press <b>E</b> to stand up') : target.kind === 'laptop' ? (isTouch ? 'Use the <b>laptop</b>' : 'Press <b>E</b> to use the <b>laptop</b>') : target.kind === 'sit' ? (isTouch ? '<b>Sit</b> down' : 'Press <b>E</b> to <b>sit</b>') : target.kind === 'blinds' ? (isTouch ? `Blinds ${blindsUp ? 'down' : 'up'}` : `Press <b>E</b> to pull the blinds <b>${blindsUp ? 'down' : 'up'}</b>`) : (isTouch ? `Light ${lightOn ? 'off' : 'on'}` : `Press <b>E</b> to turn the light <b>${lightOn ? 'off' : 'on'}</b>`);
+            if (target && !isTouch && (target.kind === 'fanspin' || target.kind === 'light')) text = '';
+            else if (target) text = target.kind === 'fanspin' ? (isTouch ? `Fan ${fanSpin?.on ? 'off' : 'on'}` : `Press <b>E</b> to turn the fan <b>${fanSpin?.on ? 'off' : 'on'}</b>`) : target.kind === 'radio' ? (isTouch ? 'Radio' : `Press <b>E</b> to turn the <b>radio</b> dial${radioStation ? ` (now: station ${radioStation})` : ''}`) : target.kind === 'stand' ? (isTouch ? 'Stand up' : 'Press <b>E</b> to stand up') : target.kind === 'laptop' ? (isTouch ? 'Use the <b>laptop</b>' : 'Press <b>E</b> to use the <b>laptop</b>') : target.kind === 'sit' ? (isTouch ? '<b>Sit</b> down' : 'Press <b>E</b> to <b>sit</b>') : target.kind === 'blinds' ? (isTouch ? `Blinds ${blindsUp ? 'down' : 'up'}` : `Press <b>E</b> to pull the blinds <b>${blindsUp ? 'down' : 'up'}</b>`) : (isTouch ? `Light ${lightOn ? 'off' : 'on'}` : `Press <b>E</b> to turn the light <b>${lightOn ? 'off' : 'on'}</b>`);
         }
+        hover = !isTouch && !seat && !lapOpen && target ? (target.kind === 'fanspin' ? fanBlades : target.kind === 'light' ? fan : null) : null;
         if (text !== shown) { shown = text; chip.innerHTML = text; chip.classList.toggle('on', !!text); }
-        if (seat) seatUpdate();
+        if (seat) seatUpdate(dt);
+        if (radio) {
+            radioDial += ((radioStation ? radioStation * 1.1 : 0) - radioDial) * Math.min(1, dt * 8); radio.dial.rotation.y = radioDial;
+            if (radioStation) { const v = Math.round(radioVol() * 10) / 10; if (v !== radioVolShown) { radioVolShown = v; sfx.loop(lapStations[radioStation - 1], true, v); } }
+        }
+        fx?.update(dt); paintStickers();
     }
 
     return {
         update, setLight, standUp, closeLaptop,
-        get sitting() { return !!seat; }, get lightOn() { return lightOn; }, get laptopOpen() { return lapOpen; }, get screenMat() { return screenMat; },
+        get hoverNode() { return hover; },
+        fanAct() { if (!hover || !canAct()) return false; if (hover === fanBlades) setFan(!fanSpin.on); else setLight(!lightOn); return true; },       // G, while the blades or the light glow orange
+        get fx() { return fx; }, get radioObj() { return radio?.g ?? null; }, get sitting() { return !!seat; }, get lying() { return !!seat?.lying; }, get bedSlot() { return seat?.slot ?? null; }, get stickerNames() { return STICKER_NAMES; }, get lightOn() { return lightOn; }, get laptopOpen() { return lapOpen; }, get screenMat() { return screenMat; },
     };
 }

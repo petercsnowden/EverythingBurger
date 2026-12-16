@@ -68,10 +68,20 @@ export class RoomLogic {
         this.heads = new Set(); this.headSeq = 0;      // dropped heads that nobody has eaten yet
         this.board = board.map(e => ({ name: String(e.name), wins: Number(e.wins) || 0 }));      // the leaderboard: { name, wins }, best first
         this.onBoard = onBoard;
+        this.spud = null; this.spudLast = 0;      // the egg hot potato that is going round: { holder, endsAt }
+        this.haunt = null; this.parade = null;    // operator moments: the haunting ({ until }) and the rat parade ({ id: who leads it })
     }
 
     get size() { return this.players.size; }
     census() { return [...this.players.values()].filter(p => p.name && !p.spy && !(p.pose && p.pose.p && p.pose.p[1] < -1000)).map(p => p.name); }          // who is here (visitors only; an operator who has hidden is not listed)
+
+    visitors() { return [...this.players.entries()].filter(([, p]) => p.name && !p.spy && p.pose?.p && p.pose.p[1] > -1000).map(([id, p]) => [id, p.name, ...p.pose.p.map(x => Math.round(x * 10) / 10), Math.round(p.pose.y * 100) / 100]); }      // (for the bedroom window: where the visitors of this room are)
+    spudMsLeft() { return this.spud ? Math.max(0, this.spud.endsAt - this.now()) : null; }
+    spudTick(t = this.now()) {                                    // the egg's fuse ran out: it cracks over whoever is holding it
+        if (!this.spud || t < this.spud.endsAt) return;
+        const id = this.spud.holder; this.spud = null; this.spudLast = t;
+        this.#broadcast({ t: 'spud', op: 'boom', id });
+    }
 
     connect(conn) {
         conn.id = this.nextId++;
@@ -91,6 +101,13 @@ export class RoomLogic {
         }
         if (dropped.length) this.#changed();
         if (me.name) this.#broadcast({ t: 'leave', id: conn.id }, conn.id);
+        for (const [id, p] of this.players) if (p.conga === conn.id) { p.conga = null; this.#broadcast({ t: 'conga', id, to: null }); }
+        if (this.spud && this.spud.holder === conn.id) {
+            const others = [...this.players.entries()].filter(([, p]) => p.name);
+            if (others.length < 2) { this.spud = null; this.#broadcast({ t: 'spud', op: 'end' }); }
+            else { const to = others[Math.floor(Math.random() * others.length)][0]; this.spud.holder = to; this.#broadcast({ t: 'spud', op: 'pass', from: conn.id, to }); }
+        }
+        if (this.parade && this.parade.id === conn.id) { this.parade = null; this.#broadcast({ t: 'parade', id: null }); }
         if (this.rats && this.rats.id === conn.id) { this.rats = null; this.#broadcast({ t: 'rats', id: null }, conn.id); }      // (the followed person left: the rats go home)
         if (this.pvpOn) { if (this.players.size === 0) this.pvp = null; else this.#pvpSend(); }
         if (dropped.length) this.#broadcast({ t: 'rest', list: dropped }, conn.id);
@@ -102,6 +119,8 @@ export class RoomLogic {
         const t = this.now();
         me.seen = t;
         if (this.pvpOn) this.pvpTick();
+        this.spudTick(t);
+        if (t - (this.lastVis ?? 0) > 1500) { this.lastVis = t; const spies = [...this.players.values()].filter(q => q.spy && !q.name); if (spies.length) { const text = JSON.stringify({ t: 'vis', list: this.visitors() }); for (const q of spies) { try { q.conn.send(text); } catch { /* gone */ } } } }
         if (t - (this.lastSweep ?? 0) > 5000) { this.lastSweep = t; this.#sweep(t); }
         me.tokens = Math.min(LIMITS.burst, me.tokens + (t - me.last) / 1000 * LIMITS.perSecond);
         me.last = t;
@@ -143,6 +162,33 @@ export class RoomLogic {
                 this.#broadcast({ t: 'pose', id: conn.id, p: m.p, y: m.y, pt: m.pt, ...(m.g ? { g: 1 } : {}) }, conn.id);
                 break;
             }
+            case 'prof': {                                        // the shape of your name tag and the stickers you have earned
+                const tag = Number.isInteger(m.tag) && m.tag >= 0 && m.tag < 8 ? m.tag : 0;
+                const stk = Array.isArray(m.stk) ? [...new Set(m.stk.filter(x => Number.isInteger(x) && x >= 0 && x < 12))].slice(0, 12) : [];
+                me.prof = { tag, stk };
+                return this.#broadcast({ t: 'prof', id: conn.id, tag, stk }, conn.id);
+            }
+            case 'conga': {                                       // "I am holding on to this person's hand" (null: let go). Nobody can end up leading themselves.
+                let to = Number.isInteger(m.to) ? m.to : null;
+                if (to !== null) {
+                    let cur = this.players.get(to);
+                    if (!cur || !cur.name || to === conn.id) to = null;
+                    for (let i = 0; to !== null && cur && i < 40; i++) { if (cur.conga === conn.id) { to = null; break; } cur = this.players.get(cur.conga); }
+                }
+                me.conga = to;
+                return this.#broadcast({ t: 'conga', id: conn.id, to });
+            }
+            case 'spud': return this.#spud(conn, me, m);
+            case 'ophaunt': {                                     // the operator starts or stops a haunting: lights flicker, a wind rises, footsteps somewhere far off
+                if (!me.op || this.pvpOn) return;
+                this.haunt = m.on === false ? null : { until: this.now() + 45000 };
+                return this.#broadcast(this.haunt ? { t: 'haunt', ms: 45000 } : { t: 'haunt', ms: 0 });
+            }
+            case 'opparade': {                                    // the operator starts or ends a parade of rats that follows them around
+                if (!me.op || this.pvpOn) return;
+                this.parade = m.on === false ? null : { id: conn.id };
+                return this.#broadcast({ t: 'parade', id: this.parade ? conn.id : null });
+            }
             case 'photo': return this.#photo(conn, me, m);
             case 'toss': return this.#toss(conn, m);
             case 'pvpfall': return this.#pvpFall(conn);
@@ -181,7 +227,7 @@ export class RoomLogic {
             }
             case 'opsky': {                                       // the operator sets the weather and the time of day for everybody (null = back to the clock)
                 if (!me.op || this.pvpOn) return;
-                const W = ['clear', 'drizzle', 'rain', 'storm', 'snow', 'fog'];
+                const W = ['clear', 'drizzle', 'rain', 'storm', 'snow', 'fog', 'hotnoon'];
                 this.sky = { weather: W.includes(m.weather) ? m.weather : null, night: typeof m.night === 'number' && m.night >= 0 && m.night <= 1 ? Math.round(m.night * 100) / 100 : null };
                 const msg = { t: 'sky', ...this.sky };
                 this.#broadcast(msg);
@@ -265,6 +311,24 @@ export class RoomLogic {
         }
     }
 
+    #spud(conn, me, m) {                                      // egg hot potato: one egg, passed by throwing; a fuse nobody can see; it cracks over whoever has it
+        const t = this.now(), S = this.spud;
+        if (m.op === 'start') {
+            if (S || this.pvpOn) return;
+            const who = [...this.players.entries()].filter(([, p]) => p.name);
+            if (who.length < 2) { try { conn.send(JSON.stringify({ t: 'spud', op: 'no', why: 'need' })); } catch { /* gone */ } return; }
+            if (t - this.spudLast < 8000) return;
+            const holder = who[Math.floor(Math.random() * who.length)][0];
+            this.spud = { holder, endsAt: t + 14000 + Math.random() * 14000 };
+            this.#broadcast({ t: 'spud', op: 'start', id: holder, by: conn.id });
+        } else if (m.op === 'pass') {
+            if (!S || S.holder !== conn.id || !Number.isInteger(m.to) || m.to === conn.id) return;
+            const to = this.players.get(m.to); if (!to || !to.name) return;
+            S.holder = m.to;
+            this.#broadcast({ t: 'spud', op: 'pass', from: conn.id, to: m.to });
+        }
+    }
+
     #hello(conn, me, m) {
         if (me.name) return;
         if ([...this.players.values()].filter(p => !p.spy).length > LIMITS.maxPlayers) {
@@ -278,10 +342,10 @@ export class RoomLogic {
         if (this.#nameTaken(wanted, conn.id)) { conn.send(JSON.stringify({ t: 'taken', name: wanted })); return; }      // somebody here already has it: the page asks for another and says hello again
         me.name = wanted;
         const players = [];
-        for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose, tie: p.tie ?? -1, head: p.head ?? -1 });
+        for (const [id, p] of this.players) if (id !== conn.id && p.name) players.push({ id, name: p.name, pose: p.pose, tie: p.tie ?? -1, head: p.head ?? -1, prof: p.prof ?? null, conga: p.conga ?? null });
         const owned = [];
         for (const [i, o] of this.owners) owned.push({ i, id: o.id, tf: o.tf });
-        conn.send(JSON.stringify({ t: 'welcome', sky: this.sky ?? null, rats: this.rats ?? null, id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
+        conn.send(JSON.stringify({ t: 'welcome', sky: this.sky ?? null, rats: this.rats ?? null, spud: this.spud ? { id: this.spud.holder } : null, haunt: this.haunt && this.haunt.until > this.now() ? this.haunt.until - this.now() : 0, parade: this.parade?.id ?? null, id: conn.id, name: me.name, wall: this.wall(), players, rests: [...this.rests].map(([i, tf]) => [i, ...tf]), owned }));
         this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
         if (this.fish) conn.send(JSON.stringify(this.#fishMsg(this.fish, this.fishMsLeft())));      // joined while a fish round is on
         if (this.pvpOn && this.pvp) { conn.send(JSON.stringify({ t: 'pvp', op: 'board', board: this.topBoard() })); this.#pvpSend(); conn.send(JSON.stringify({ t: 'pvp', op: 'items', list: [...this.items.values()].map(i => ({ iid: i.iid, kind: i.kind, p: i.p, age: this.now() - i.born })) })); }      // (everyone gets the state, so the newcomer's hearts show at once)

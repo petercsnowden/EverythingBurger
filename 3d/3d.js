@@ -5,6 +5,7 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { RAIL_PATHS } from './rails.js';
 import { createPerf, TIERS } from './perf.js';
 import { sfx } from './sounds.js';
+import { nightAt } from './weather.js';
 
 /* The laptop in the bedroom shows the website, and the website has a link into this 3D page. Run inside that laptop it is a second
    copy of the world: it runs in the light (low-memory) mode, does not join multiplayer, and the room outside pauses while the laptop is open. */
@@ -153,8 +154,15 @@ const saveTouchPrefs = () => { try { localStorage.setItem('eb_touch', JSON.strin
 let toastEl = null, toastTimer = 0;
 function toast(text, ms = 2200) {                      // a small message at the top (read out by screen readers too)
     if (!toastEl) { toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.setAttribute('aria-live', 'polite'); document.body.append(toastEl); }
-    toastEl.textContent = text; toastEl.classList.add('on');
+    toastEl.classList.remove('tag'); toastEl.textContent = text; toastEl.classList.add('on');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), ms);
+}
+function toastTag(url, caption, ms = 2400) {          // the toast for a name-tag change: the tag itself, drawn the way it will float above your head
+    toast('', ms);
+    toastEl.classList.add('tag'); toastEl.textContent = '';
+    const img = new Image(); img.src = url; img.alt = caption; img.style.cssText = 'display:block;width:min(300px,70vw);height:auto;margin:0 auto';
+    const cap = document.createElement('div'); cap.textContent = caption; cap.style.cssText = 'font-size:15px;margin-top:3px;font-weight:700';
+    toastEl.append(img, cap);
 }
 
 // The blur / denoise / focus controls are created here if a page's HTML doesn't have them yet, so an older
@@ -1008,6 +1016,23 @@ let pvpDead = false, pvp = null, pvpBtn = null, deadHeads = null, pvpItems = nul
 let fish = null, toss = null, wall = null, weather = null, ties = null, mirror = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
+let conga = null, potato = null, haunt = null, parade = null, skyfx = null;       // conga lines, egg hot potato, haunting, rat parade, rare skies
+const STICKERS = ['Rat', 'Cake', 'Burger', 'Fish', 'Camera', 'Egg'];
+const localStk = (() => { try { const v = JSON.parse(localStorage.getItem('eb_stickers') || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })();
+function earnSticker(id) {                      // a sticker for the laptop: earned once, kept in this browser
+    let fresh = false;
+    if (mp?.addSticker) fresh = mp.addSticker(id);
+    else if (!localStk.includes(id)) { localStk.push(id); try { localStorage.setItem('eb_stickers', JSON.stringify(localStk)); } catch { /* fine */ } fresh = true; }
+    if (fresh) { toast(`New laptop sticker: ${STICKERS[id]}`, 2600); sfx.play('sticker_earned'); }
+}
+addEventListener('eb-sticker', e => earnSticker(e.detail));
+try {                                          // a sticker for having visited the bedroom, the museum and the arena
+    const key = PVP ? 'pvp' : IS_MUSEUM ? 'museum' : 'room', seen = new Set(JSON.parse(localStorage.getItem('eb_visited') || '[]')); seen.add(key);
+    localStorage.setItem('eb_visited', JSON.stringify([...seen]));
+    if (['room', 'museum', 'pvp'].every(k => seen.has(k))) setTimeout(() => earnSticker(2), 8000);
+} catch { /* fine */ }
+let fanAct = null, fanOn = true; try { fanOn = sessionStorage.getItem('eb_fan') !== '0'; } catch { /* fine */ }
+const fanSpin = { get on() { return fanOn; }, set(on) { fanOn = !!on; try { sessionStorage.setItem('eb_fan', on ? '1' : '0'); } catch { /* fine */ } } };
 let bedroom = null, outside = null;   // the bedroom's things to use (bedroom.js); the view out of its window (outside.js)       // the bedroom's things to use: light, laptop, chairs (bedroom.js)
 let rats = null;
 let operator = null, heldByOp = null;   // operator mode (operator.js); and when the operator has picked ME up: { until, vx.. }
@@ -1051,7 +1076,8 @@ async function onLoaded(gltf) {
     // Animations (fan blades, floating star) run in the live view. A photo freezes them at the moment you press the button.
     if (gltf.animations?.length) {
         mixer = new THREE.AnimationMixer(root);
-        gltf.animations.forEach(c => mixer.clipAction(c).play());
+        gltf.animations.forEach(c => { const a = mixer.clipAction(c); a.play(); if (c.name === 'PlaneAction') fanAct = a; });          // (PlaneAction turns the fan blades: the fan can be switched off)
+        if (fanAct && !fanOn) fanAct.timeScale = 0;
     }
 
     let physicsArgs;
@@ -1114,11 +1140,19 @@ async function onLoaded(gltf) {
                 operator = createOperator({ THREE, camera, player, mp, keys, toast, onEnter: () => { keys.clear(); slide = null; }, onExit: () => { keys.clear(); phys?.setVy?.(0); } });
                 try { const { createRats } = await import('./rats.js'); rats = createRats({ THREE, scene, loader, phys, mp, player, lite: LITE }); mp.setRatsHandler?.(r => rats.set(r?.id ?? null, r?.n ?? 0, r?.seed ?? 1).catch(() => {})); } catch (e) { console.warn('Rats unavailable:', e); }
                 mp.setOpHandler?.(m => { if (m.t === 'opforce') onOperatorForce(m); else operator.handle(m); });
+                try {                                              // together: conga lines, egg hot potato, hauntings and the rat parade
+                    const [cg, pt, hn, pr] = await Promise.all([import('./conga.js'), import('./potato.js'), import('./haunt.js'), import('./parade.js')]);
+                    conga = cg.createConga({ THREE, scene, camera, player, mp, toast, sfx });
+                    potato = pt.createPotato({ THREE, scene, camera, player, mp, toast, sfx }); mp.setSpudHandler(m => potato.handle(m));
+                    haunt = hn.createHaunt({ THREE, scene, sfx }); mp.setHauntHandler(ms => haunt.start(ms));
+                    parade = pr.createParade({ THREE, scene, loader, phys, mp, player, lite: LITE });
+                    mp.setParadeHandler(id => { parade.set(id).catch(() => {}); sfx.loop('parade_music', id != null); });
+                } catch (e) { console.warn('Group extras unavailable:', e); }
             } catch (e) { console.warn('Operator mode unavailable:', e); }
         } catch (e) { console.warn('Multiplayer unavailable:', e); }
         if (!IS_MUSEUM) try {                                     // the bedroom: switch the light, use the laptop, sit in the chairs
             const { createBedroom } = await import('./bedroom.js');
-            bedroom = createBedroom({ THREE, scene, root, camera, player, phys, fanLight, isTouch, toast, headsNear: (x, y, z, r) => mp?.headsNear?.(x, y, z, r) ?? [], eyeOffset: () => EYE_HEIGHT + floorY,
+            bedroom = createBedroom({ THREE, scene, root, camera, player, phys, fanLight, isTouch, toast, fanSpin, getNight: () => params.has('night') ? +params.get('night') || 0 : nightAt(Date.now()), crowd: () => (mp?.players.length ?? 0) + 1, others: () => mp?.players.map(p => ({ x: p.pos.x, z: p.pos.z })) ?? [], stickers: () => mp?.roomStickers?.() ?? localStk, headsNear: (x, y, z, r) => mp?.headsNear?.(x, y, z, r) ?? [], eyeOffset: () => EYE_HEIGHT + floorY,
                 canAct: () => entered && !modalOpen && !camPanelOpen && !albumOpen && photo.state === 'idle' && !operator?.active,
                 onSit: on => { keys.clear(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; if (on) kneel = 0; },
                 onModal: open => {
@@ -1200,6 +1234,7 @@ async function onLoaded(gltf) {
             try {
                 const { createWeather } = await import('./weather.js');
                 weather = createWeather({ THREE, scene, camera, phys, forceNight: PVP ? 1 : null, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d.cloud; weatherDark = d.dark; weatherNight = d.night; applyLights(); } });
+                try { const { createSkyFx } = await import('./skyfx.js'); skyfx = createSkyFx({ THREE, scene, camera, phys, sfx, museum: IS_MUSEUM, params }); } catch (e) { console.warn('Rare skies unavailable:', e); }
                 if (!PVP) mp?.setSkyHandler?.(s => weather.setSky?.(s.weather ?? null, s.night ?? null));      // the operator can set the weather and time of day for everybody
                 weather.setSkyOverlay?.((cv, info) => clouds?.paintSky(cv, info));      // photos: the soft clouds are painted into the sky picture
             } catch (e) { console.warn('Weather unavailable:', e); }
@@ -1226,7 +1261,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { get rats() { return rats; }, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { THREE, camera, get rats() { return rats; }, get conga() { return conga; }, get potato() { return potato; }, get haunt() { return haunt; }, get parade() { return parade; }, get skyfx() { return skyfx; }, get fanSpin() { return fanSpin; }, earnSticker, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1416,7 +1451,12 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyV' && !e.repeat) { toggleFocusAuto(); return; }
     if (e.code === 'KeyM' && !e.repeat && entered && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { toast(sfx.toggleMute() ? 'Sound off (M)' : 'Sound on (M)', 1400); return; }
     if (e.code === 'KeyQ' && !e.repeat && entered && toss && !camPanelOpen && !pvpDead) { toss.throwBall(); return; }
-    if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); return; }      // 1 happy, 2 angry, 3 laughing
+    if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); outside?.wave?.(); return; }      // 1 happy, 2 angry, 3 laughing
+    if (entered && !modalOpen && !camPanelOpen && !e.repeat && !PVP && mp && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) {
+        if (e.code === 'KeyJ' && conga) { conga.toggle(); return; }                       // J: take somebody's hand (a conga line), or let go
+        if (e.code === 'KeyH' && potato) { potato.press(); return; }                       // H: start the egg hot potato / pass the egg on
+    }
+    if (e.code === 'KeyO' && !e.repeat && entered && !modalOpen && !camPanelOpen && mp && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { const i = mp.setMyTagShape(mp.tagShape + 1); toastTag(mp.tagPreview(i), `${mp.tagShapeName(i)} · press O for the next`, 2400); sfx.play('tag_change'); return; }
     if (e.code === 'KeyE' && !e.repeat && PVP && entered && !modalOpen && pvpEatHead()) return;
     if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && !(PVP && pvpPowers.um) && tryStartSlide()) return;      // (in the arena, Shift with an umbrella holds it out, it does not slide)
@@ -1424,7 +1464,7 @@ addEventListener('keydown', e => {
     if (e.code === 'Digit9' && !e.repeat && entered && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { jumpOn = !jumpOn; toast(jumpOn ? 'Jumping on (Space)' : 'Jumping off', 1500); return; }
     if (e.code === 'KeyG' && !e.repeat && phys && entered && !modalOpen && !camPanelOpen && photo.state === 'idle' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) {      // G (hold) picks something up
         camera.getWorldDirection(aim);
-        if (phys.grab(camera.position, aim)) sfx.play('grab');
+        if (bedroom?.fanAct?.()) { /* the fan blades or the fan light: a tap of G switches it */ } else if (phys.grab(camera.position, aim)) sfx.play('grab');
     } else if (e.code === 'Space' && !e.repeat && entered && jumpOn && !modalOpen && !camPanelOpen) doJump();
     keys.add(e.code);
     if (e.code.startsWith('Arrow') || e.code === 'Space' || (e.code === 'Tab' && entered)) e.preventDefault();
@@ -1881,6 +1921,7 @@ async function runnerSet() { /* the little running game is switched off for now 
 async function takePhoto() {
     setHighlight(null);
     sfx.play('photo_shutter');
+    if (!PVP && entered) earnSticker(4);
     if (PVP) return;                                          // (no photos in the arena)
     photo.tie = ties?.worn ?? -1;
     photo.selfie = !isTouch && keys.has('Tab');                       // (Tab held while you take it: a selfie)
@@ -1939,7 +1980,7 @@ async function takePhoto() {
         scene.updateMatrixWorld(true);
         if (perfPlainGlass) setPlainGlass(false);                          // (a photo shows the real glass)
         museumSky(true);
-        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true); outside?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
+        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true); outside?.setPhotoMode(true); skyfx?.setPhotoMode(true); bedroom?.fx?.setPhotoMode(true); parade?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
         weather?.setVisible(false);         // (rain and snow are only for the live view)
         photo.labels = photoLabels ? (mp?.labelSnapshot?.(photo.selfie ? headAt : null) ?? null) : null;      // (name tags and reactions are flat pictures the ray tracer can't draw: they are painted on at the end, if that is switched on)
@@ -2178,7 +2219,7 @@ function exitPhoto(relock = true) {
     softenSun(false);
     museumSky(false);
     if (perfPlainGlass) setPlainGlass(true);
-    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); outside?.setPhotoMode(false); fish?.setPhotoMode(false); mirror?.setPhotoMode(false);
+    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); outside?.setPhotoMode(false); fish?.setPhotoMode(false); mirror?.setPhotoMode(false); skyfx?.setPhotoMode(false); bedroom?.fx?.setPhotoMode(false); parade?.setPhotoMode(false);
     mp?.setTagsVisible(true); mp?.self?.photoShow(false);
     weather?.setVisible(true);
     renderer.toneMappingExposure = 1;
@@ -2447,6 +2488,7 @@ function step(dt) {
             const k = Math.exp(-7 * dt); knock.x *= k; knock.z *= k;
             if (Math.abs(knock.x) + Math.abs(knock.z) < 0.02) knock.x = knock.z = 0;
         }
+        { const cp = conga?.pull(dt); if (cp && !slide) { dx += cp.x * dt; dz += cp.z * dt; } }          // (a conga line tugs you along if you fall behind)
         if (phys) {
             if (dx || dz || phys.vertical) {            // in the museum gravity runs every frame, even when standing still
                 let p;
@@ -2509,6 +2551,9 @@ function frame() {
     weather?.setSprinkles?.(mp?.myTie === 9);          // (tie number 9 is the cake tie: its wearer sees sprinkles instead of rain)
     weather?.update(dt);
     rats?.update(dt);
+    conga?.update(dt); potato?.update(dt); haunt?.update(dt); parade?.update(dt);
+    skyfx?.update(dt, { night: weatherNight, cloud: weather?.cloud ?? 0, kind: weather?.kind ?? 'clear', forced: weather?.forcedNight ?? null, entered });
+    if (mp?.myTie === 9) earnSticker(1);
     ties?.update(dt); mirror?.update();
     flashlights?.update(dt);
     clouds?.update(dt, weather?.cloud ?? 0, weather?.dark ?? 0, weather?.fogK ?? 0, weather?.haze ?? null);
@@ -2518,11 +2563,12 @@ function frame() {
         phys.step(dt, camera.position, aim);
         updatePrompt();
     }
+    if (fanAct) { fanAct.timeScale += ((fanOn ? 1 : 0) - fanAct.timeScale) * Math.min(1, dt * 1.6); if (!IS_MUSEUM) sfx.loop('fan_hum', fanAct.timeScale > 0.05 && entered, Math.min(1, fanAct.timeScale)); }
     if (mixer) mixer.update(dt);
     updateDoor();
     updateJengaButton();
     if (perfShadowEvery > 1 && ++perfFrame % perfShadowEvery === 0) renderer.shadowMap.needsUpdate = true;      // (shadows are redrawn every few frames on a slow computer)
-    renderer.render(scene, camera);
+    haunt?.before(); renderer.render(scene, camera); haunt?.after();
     if (entered) perf.tick(now);
 }
 
@@ -2547,9 +2593,10 @@ function updateDoor() {
     if (near !== doorNear) { doorNear = near; $('leave-btn')?.classList.toggle('hidden', !near); }
 }
 const promptEl = $('prompt');
-let promptShown = false;
+let promptShown = false, promptMsg = '';
 /* Things you can pick up glow a soft orange while the crosshair is on them (a see-through copy of the object drawn on top of it). */
 const hlMat = new THREE.MeshBasicMaterial({ color: 0xffa23a, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false, fog: false });
+const hlSolid = new THREE.MeshBasicMaterial({ color: 0xff8a1f, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false, fog: false });      // (for things already white, where a glow would not show: the fan's light)
 const hlCache = new WeakMap(); let hlNode = null;
 function setHighlight(node) {
     if (node === hlNode) return;
@@ -2559,7 +2606,7 @@ function setHighlight(node) {
     let list = hlCache.get(node);
     if (!list) {
         list = [];
-        node.traverse(o => { if (o.isMesh && !o.userData.hl && o.geometry) { const m = new THREE.Mesh(o.geometry, hlMat); m.userData.hl = true; m.raycast = () => {}; m.renderOrder = 6; m.castShadow = m.receiveShadow = false; o.add(m); list.push(m); } });
+        node.traverse(o => { if (o.isMesh && !o.userData.hl && o.geometry) { const m = new THREE.Mesh(o.geometry, node.userData.hlSolid ? hlSolid : hlMat); m.userData.hl = true; m.raycast = () => {}; m.renderOrder = 6; m.castShadow = m.receiveShadow = false; o.add(m); list.push(m); } });
         hlCache.set(node, list);
     }
     for (const m of list) m.visible = true;
@@ -2567,9 +2614,11 @@ function setHighlight(node) {
 function updatePrompt() {
     let pick = null;
     if (entered && !phys.grabbed && photo.state === 'idle' && !modalOpen) pick = phys.pickChair(camera.position, aim);
-    setHighlight(pick?.chair?.node ?? null);
-    const show = !!pick && !isTouch;                                     // (the small "G" reminder in the corner; on a touch screen the Carry button lights up instead)
+    const fanHover = !pick && entered && !modalOpen && photo.state === 'idle' ? bedroom?.hoverNode ?? null : null;
+    setHighlight(pick?.chair?.node ?? fanHover);
+    const show = (!!pick || !!fanHover) && !isTouch;                                     // (the small "G" reminder in the corner; on a touch screen the Carry button lights up instead)
     if (show !== promptShown) { promptShown = show; promptEl.classList.toggle('hidden', !show); }
+    if (show) { const msg = pick ? '<kbd>G</kbd> hold to carry · click to shove' : '<kbd>G</kbd> switch it on / off'; if (msg !== promptMsg) { promptMsg = msg; promptEl.innerHTML = msg; } }
     touchUI?.update({ canCarry: !!pick, holding: !!phys?.grabbed, umbrella: !!pvpPowers.um });
 }
 frame();

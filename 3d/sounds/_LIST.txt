@@ -21,6 +21,7 @@ firework.mp3              a firework bursts
 firework_rainbow.mp3      the rainbow tie firework bursts
 lightning.mp3             a lightning bolt strikes (the flash)
 thunder.mp3               the thunder that rolls in a moment after the flash
+thunder_2.mp3 .. thunder_4.mp3   more kinds of thunder: each time it thunders, the next one that has a sound in it plays (they cycle)
 rain.mp3                  LOOP: rain falling (gets louder in heavier rain)
 wind.mp3                  LOOP: wind (gets louder in stormy weather)
 light_switch.mp3          the ceiling light is switched on or off
@@ -58,3 +59,54 @@ ui_click.mp3              you press any button on the screen
 music_room.mp3            LOOP: background music or room sound in the bedroom
 music_museum.mp3          LOOP: background music or sound in the museum
 music_pvp.mp3             LOOP: background music in the PvP arena
+
+MORE SOUNDS (empty placeholders):
+rat_squeak.mp3            a rat sits up and looks at someone (the swarm)
+rat_scurry.mp3            rats run past (the swarm arrives)
+sprinkle_rain.mp3         LOOP: the cake tie sprinkles patter down around the wearer (plays while rain is falling)
+backrooms_hum.mp3         LOOP: the fluorescent-light hum in the backrooms
+backrooms_step.mp3        a footstep in the backrooms (damp carpet)
+seat_bed.mp3              you sit or bounce on the bed (springs)
+selfie_shutter.mp3        the selfie camera click
+tie_swoosh.mp3            a tie swooshes when somebody puts one on
+mirror_pop.mp3            you step up to the mirror
+pvp_countdown.mp3         the 3-2-1 beeps before a PvP round
+pvp_heartbeat.mp3         LOOP: heartbeat when your health is low
+pvp_powerup_chime.mp3     a power-up spawns somewhere in the arena
+jenga_knock.mp3           a Jenga block is knocked or set down
+jenga_collapse.mp3        the Jenga tower collapses
+basketball_bounce.mp3     the basketball bounces
+basketball_swish.mp3      a basket is scored
+thud.mp3                  something heavy lands (a thrown object hits the floor)
+album_flip.mp3            you turn a page in the photo album
+wall_pin.mp3              you pin a photo to the wall
+operator_chime.mp3        operator mode turns on or off
+announce.mp3              an operator announcement appears
+whoosh_teleport.mp3       you are moved by the operator or respawn
+crowd_cheer.mp3           a fireworks finale or a big moment (a crowd cheers)
+door_creak.mp3            a door creaks
+fish_splash.mp3           a fish is caught or falls back in the water
+
+FROM THE LATEST IDEAS (empty placeholders):
+conga_join.mp3            you take somebody by the hand in a conga line
+conga_let_go.mp3          you let go of the conga line
+egg_tick.mp3              one tick of the hot egg (they come faster and faster)
+egg_splat.mp3             the hot egg cracks open over somebody
+haunt_wind.mp3            LOOP: a faint eerie wind while the place is haunted
+haunt_steps.mp3           far-off footsteps during a haunting
+haunt_chime.mp3           a haunting begins
+dust_pop.mp3              a dust bunny pops out from under the bed
+dust_squeak.mp3           a dust bunny is startled
+dust_merge.mp3            two dust bunnies roll into one
+cicadas.mp3               LOOP: cicadas on a hot noon
+radio_1.mp3               LOOP: radio station 1 (a calm voice reading made-up weather for places that do not exist)
+radio_2.mp3               LOOP: radio station 2 (a burger-shop jingle that never quite resolves)
+radio_3.mp3               LOOP: radio station 3 (static with a faint tune in it)
+radio_static.mp3          turning the radio dial between stations
+fan_hum.mp3               LOOP: the ceiling fan turning
+fan_switch.mp3            the ceiling fan is switched on or off
+parade_music.mp3          LOOP: a tinny marching tune while the rat parade is on
+sticker_earned.mp3        you earn a laptop sticker
+tag_change.mp3            you change the shape of your name tag
+
+MUSIC: music_room.mp3, music_room_2.mp3 .. music_room_6.mp3 (and the same for music_museum and music_pvp) are songs for that place. They play one after another, then start over. Empty files are skipped, so use as many or as few as you like.

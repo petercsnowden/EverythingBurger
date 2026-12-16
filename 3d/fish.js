@@ -279,7 +279,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         f.dying = true; f.gone = true;
         if (fireworks) fireworks(f.pos, fwColors(f)); else explode(f.pos, f.s.size, f.col);
         sfx.play('fish_hit', { at: f.pos });
-        if (mineHit) { navigator.vibrate?.(15); toast?.(`+${v}`); }
+        if (mineHit) { navigator.vibrate?.(15); toast?.(`+${v}`); try { dispatchEvent(new CustomEvent('eb-sticker', { detail: 3 })); } catch { /* fine */ } }
     }
 
     /* ---------- where a fish swims: it follows its wavy loop, but is steered round the museum (round walls, through doorways) ---------- */

@@ -5,9 +5,11 @@
      right click        bring the visitor under the crosshair to you
      B                  bring everybody to you (they are spread out around you)
      N                  send everybody back to their spawn points      X   send just the visitor under the crosshair back to spawn
-     K                  time of day for everybody: clock -> day -> evening -> night      L   weather for everybody: clock -> clear -> drizzle -> rain -> storm -> snow -> fog
+     K                  time of day for everybody: clock -> day -> evening -> night      L   weather for everybody: clock -> clear -> drizzle -> rain -> storm -> snow -> fog -> hot noon
      R                  a swarm of rats follows the visitor under the crosshair (press R with nobody under it to send the rats away)
      F                  freeze / unfreeze the visitor under the crosshair (they cannot move until you unfreeze)
+     Y                  a haunting for everybody: lights flicker, an eerie wind, far-off footsteps (45 s; Y again ends it)
+     U                  a parade of rats in paper hats follows you around (U again ends it)
      T                  hide yourself from everyone (or show yourself again)
      Enter              say something to everyone      8   leave operator mode */
 
@@ -15,8 +17,8 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
     const KEY = 'eb_opkey';
     let active = false, authed = false, held = null, hidden = false, lastSend = 0, speedMul = 1;
     const frozen = new Set(), trail = [];
-    const TIMES = [['the clock', null], ['day', 0], ['evening', 0.55], ['night', 1]], WEATHERS = ['clock', 'clear', 'drizzle', 'rain', 'storm', 'snow', 'fog'];
-    let timeI = 0, wxI = 0;
+    const TIMES = [['the clock', null], ['day', 0], ['evening', 0.55], ['night', 1]], WEATHERS = ['clock', 'clear', 'drizzle', 'rain', 'storm', 'snow', 'fog', 'hotnoon'];
+    let timeI = 0, wxI = 0, hauntOn = false, paradeOn = false;
     const sendSky = () => mp.opSky({ weather: wxI ? WEATHERS[wxI] : null, night: TIMES[timeI][1] });
     const dir = new THREE.Vector3(), tmp = new THREE.Vector3(), v1 = new THREE.Vector3();
 
@@ -35,7 +37,7 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
     document.head.append(css);
     const mk = (id, cls = '') => { const d = document.createElement('div'); d.id = id; document.body.append(d); return d; };
     const hud = mk('op-hud'), aimEl = mk('op-aim'), sayBox = mk('op-say'), msgEl = mk('op-msg');
-    hud.innerHTML = '<b>OPERATOR</b> &nbsp; WASD fly · Space/E up · Q/Z down · Shift fast · hold click = pick up (wheel: distance) · right click = bring here · F freeze · B bring all · N all to spawn · X one to spawn · K time · L weather · R rats follow one visitor · T hide · Enter announce · 8 leave';
+    hud.innerHTML = '<b>OPERATOR</b> &nbsp; WASD fly · Space/E up · Q/Z down · Shift fast · hold click = pick up (wheel: distance) · right click = bring here · F freeze · B bring all · N all to spawn · X one to spawn · K time · L weather · R rats follow one visitor · Y haunt · U rat parade · T hide · Enter announce · 8 leave';
     const sayIn = document.createElement('input'); sayIn.type = 'text'; sayIn.maxLength = 140; sayIn.placeholder = 'Say it to everyone (Enter to send, Esc to cancel)'; sayBox.append(sayIn);
     let msgTimer = 0;
     function showMessage(text) { msgEl.textContent = text; msgEl.classList.add('on'); clearTimeout(msgTimer); msgTimer = setTimeout(() => msgEl.classList.remove('on'), 6000); }
@@ -136,7 +138,9 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
         else if (e.code === 'KeyX' && !e.repeat) { const t = lookTarget(); if (t) { frozen.delete(t.id); mp.opMove(t.id, { hold: false, spawn: true }); toast(`${t.name || 'They'} sent back to spawn`, 1500); } }
         else if (e.code === 'KeyK' && !e.repeat) { timeI = (timeI + 1) % TIMES.length; sendSky(); toast(`Time for everybody: ${TIMES[timeI][0]}`, 1800); }
         else if (e.code === 'KeyR' && !e.repeat) { const t = lookTarget(); if (t) { mp.opRats({ id: t.id, n: 24 }); toast(`Rats are following ${t.name || 'Guest'}`, 1800); } else { mp.opRats({ id: null }); toast('Rats sent away', 1500); } }
-        else if (e.code === 'KeyL' && !e.repeat) { wxI = (wxI + 1) % WEATHERS.length; sendSky(); toast(`Weather for everybody: ${WEATHERS[wxI] === 'clock' ? 'follows the clock' : WEATHERS[wxI]}`, 1800); }
+        else if (e.code === 'KeyY' && !e.repeat) { hauntOn = !hauntOn; mp.opHaunt(hauntOn); toast(hauntOn ? 'Haunting for everybody (45 s)' : 'Haunting over', 1800); }
+        else if (e.code === 'KeyU' && !e.repeat) { paradeOn = !paradeOn; mp.opParade(paradeOn); toast(paradeOn ? 'Rat parade: they follow you (walk, don\'t fly)' : 'Rat parade over', 2200); }
+        else if (e.code === 'KeyL' && !e.repeat) { wxI = (wxI + 1) % WEATHERS.length; sendSky(); toast(`Weather for everybody: ${WEATHERS[wxI] === 'clock' ? 'follows the clock' : WEATHERS[wxI] === 'hotnoon' ? 'hot noon' : WEATHERS[wxI]}`, 1800); }
         else if (e.code === 'KeyF' && !e.repeat) {
             const t = lookTarget();
             if (t) { if (frozen.has(t.id)) { frozen.delete(t.id); mp.opMove(t.id, { hold: false }); toast(`${t.name || 'They'} can move again`, 1500); } else { frozen.add(t.id); sendHold(t.id); toast(`${t.name || 'They'} frozen`, 1500); } }

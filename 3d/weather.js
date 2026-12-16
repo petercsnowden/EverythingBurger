@@ -914,11 +914,12 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         set(k) { kind = KINDS[k] ? k : null; },
         setSky(w, n) { kind = KINDS[w] ? w : urlKind; forcedNight = typeof n === 'number' ? n : urlNight; },      // the operator's choice for everybody (null = back to the clock, or to what the page address says)                 // force a kind (null/'auto' goes back to the clock)
         get kind() { return target; },
+        get forcedNight() { return forcedNight; },          // (null: the clock decides)
         get cloud() { return cur.cloud; },
         get fogK() { return Math.min(1, cur.fog / 0.004); },      // 0 clear .. 1 thick fog
         get haze() { return haze; },                               // the colour of distance (linear rgb)
         get drizzling() { return target === 'drizzle' && cur.rainN > 60; },          // a light drizzle (the only weather the fish game shows in)
-        setSprinkles(on) { sprinkles = !!on; },
+        setSprinkles(on) { on = !!on; if (on !== sprinkles) { sprinkles = on; sfx.loop('sprinkle_rain', on, 1); } },
         get raining() { return cur.rainN > 60; },          // is it properly raining right now (drizzle, rain or storm)? the fish game only shows then
         get dark() { return cur.dark; },                 // 0 calm .. 1 full storm
         glow(p, colors) {                                // a firework went off: it lights the rain nearby

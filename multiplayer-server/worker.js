@@ -59,8 +59,8 @@ export class Room {
 
     #nextAlarm() {                                        // every 20 s, or sooner when a fish round is about to end
         if (this.logic.size <= 0) return;
-        const left = this.logic.fishMsLeft(), pv = this.logic.pvpMsLeft();
-        const wait = Math.min(left == null ? 20000 : Math.min(20000, left + 100), pv == null ? 20000 : pv + 100);
+        const left = this.logic.fishMsLeft(), pv = this.logic.pvpMsLeft(), sp = this.logic.spudMsLeft();
+        const wait = Math.min(left == null ? 20000 : Math.min(20000, left + 100), pv == null ? 20000 : pv + 100, sp == null ? 20000 : sp + 100);
         return this.state.storage.setAlarm(Date.now() + wait).catch(() => {});
     }
 
@@ -69,6 +69,7 @@ export class Room {
         this.logic.sweepIdle();
         this.logic.fishTick();
         this.logic.pvpTick();
+        this.logic.spudTick();
         this.#nextAlarm();
     }
 
@@ -92,9 +93,9 @@ export class Room {
         this.logic.connect(conn);
         this.state.storage.setAlarm(Date.now() + 20000).catch(() => {});          // start checking for silent connections
         server.addEventListener('message', e => {
-            const had = this.logic.fishMsLeft() != null, hadPvp = this.logic.pvpMsLeft() != null;
+            const had = this.logic.fishMsLeft() != null, hadPvp = this.logic.pvpMsLeft() != null, hadSpud = this.logic.spudMsLeft() != null;
             this.logic.message(conn, typeof e.data === 'string' ? e.data : '');
-            if ((!had && this.logic.fishMsLeft() != null) || (!hadPvp && this.logic.pvpMsLeft() != null)) this.#nextAlarm();                // a round just started: wake up when it ends
+            if ((!had && this.logic.fishMsLeft() != null) || (!hadPvp && this.logic.pvpMsLeft() != null) || (!hadSpud && this.logic.spudMsLeft() != null)) this.#nextAlarm();                // a round just started: wake up when it ends
         });
         const gone = () => this.logic.disconnect(conn);
         server.addEventListener('close', gone);

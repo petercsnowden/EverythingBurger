@@ -79,6 +79,53 @@ export const SOUNDS = {
     enter:                [0.6,  0,    false, 'you press Enter to start'],
     door:                 [0.6,  0,    false, 'you leave through a door'],
     ui_click:             [0.35, 0.05, false, 'you press any button on the screen'],
+    // -- more sounds (added as empty placeholders: some are already hooked up, the rest are ready for when the thing they belong to is made)
+    rat_squeak:           [0.5, 0.15, true, 'a rat sits up and looks at someone (the swarm)'],
+    rat_scurry:           [0.3, 0.1, true, 'rats run past (the swarm arrives)'],
+    sprinkle_rain:        [0.45, 0, false, 'LOOP: the cake tie sprinkles patter down around the wearer (plays while rain is falling)'],
+    backrooms_hum:        [0.5, 0, false, 'LOOP: the fluorescent-light hum in the backrooms'],
+    backrooms_step:       [0.35, 0.1, false, 'a footstep in the backrooms (damp carpet)'],
+    seat_bed:             [0.5, 0.05, false, 'you sit or bounce on the bed (springs)'],
+    selfie_shutter:       [0.7, 0, false, 'the selfie camera click'],
+    tie_swoosh:           [0.5, 0.08, true, 'a tie swooshes when somebody puts one on'],
+    mirror_pop:           [0.5, 0, false, 'you step up to the mirror'],
+    pvp_countdown:        [0.7, 0, false, 'the 3-2-1 beeps before a PvP round'],
+    pvp_heartbeat:        [0.6, 0, false, 'LOOP: heartbeat when your health is low'],
+    pvp_powerup_chime:    [0.6, 0, false, 'a power-up spawns somewhere in the arena'],
+    jenga_knock:          [0.5, 0.1, true, 'a Jenga block is knocked or set down'],
+    jenga_collapse:       [0.7, 0.05, true, 'the Jenga tower collapses'],
+    basketball_bounce:    [0.5, 0.1, true, 'the basketball bounces'],
+    basketball_swish:     [0.7, 0.05, true, 'a basket is scored'],
+    thud:                 [0.5, 0.12, true, 'something heavy lands (a thrown object hits the floor)'],
+    album_flip:           [0.4, 0.05, false, 'you turn a page in the photo album'],
+    wall_pin:             [0.5, 0.05, false, 'you pin a photo to the wall'],
+    operator_chime:       [0.5, 0, false, 'operator mode turns on or off'],
+    announce:             [0.6, 0, false, 'an operator announcement appears'],
+    whoosh_teleport:      [0.6, 0, false, 'you are moved by the operator or respawn'],
+    crowd_cheer:          [0.6, 0, false, 'a fireworks finale or a big moment (a crowd cheers)'],
+    door_creak:           [0.5, 0.08, true, 'a door creaks'],
+    fish_splash:          [0.5, 0.1, true, 'a fish is caught or falls back in the water'],
+    // -- from the latest batch of ideas
+    conga_join:           [0.5, 0, false, 'you take somebody by the hand in a conga line'],
+    conga_let_go:         [0.4, 0, false, 'you let go of the conga line'],
+    egg_tick:             [0.45, 0, true, 'one tick of the hot egg (they come faster and faster)'],
+    egg_splat:            [0.7, 0.05, true, 'the hot egg cracks open over somebody'],
+    haunt_wind:           [0.45, 0, false, 'LOOP: a faint eerie wind while the place is haunted'],
+    haunt_steps:          [0.5, 0.1, false, 'far-off footsteps during a haunting'],
+    haunt_chime:          [0.5, 0, false, 'a haunting begins'],
+    dust_pop:             [0.4, 0.1, true, 'a dust bunny pops out from under the bed'],
+    dust_squeak:          [0.4, 0.15, true, 'a dust bunny is startled'],
+    dust_merge:           [0.4, 0.1, true, 'two dust bunnies roll into one'],
+    cicadas:              [0.5, 0, false, 'LOOP: cicadas on a hot noon'],
+    radio_1:              [0.6, 0, false, 'LOOP: radio station 1 (a calm voice reading made-up weather for places that do not exist)'],
+    radio_2:              [0.6, 0, false, 'LOOP: radio station 2 (a burger-shop jingle that never quite resolves)'],
+    radio_3:              [0.6, 0, false, 'LOOP: radio station 3 (static with a faint tune in it)'],
+    radio_static:         [0.5, 0, false, 'turning the radio dial between stations'],
+    fan_hum:              [0.3, 0, false, 'LOOP: the ceiling fan turning'],
+    fan_switch:           [0.5, 0, false, 'the ceiling fan is switched on or off'],
+    parade_music:         [0.5, 0, false, 'LOOP: a tinny marching tune while the rat parade is on'],
+    sticker_earned:       [0.6, 0, false, 'you earn a laptop sticker'],
+    tag_change:           [0.4, 0, false, 'you change the shape of your name tag'],
     // -- background sound (LOOP, these can be long: music or the sound of the room)
     music_room:           [0.35, 0,    false, 'LOOP: background music or room sound in the bedroom'],
     music_museum:         [0.35, 0,    false, 'LOOP: background music or sound in the museum'],
@@ -139,13 +186,15 @@ function variantOf(name) {
 /* Background music: music_room, music_room_2 ... play one after another (the empty ones are skipped) and then start over.
    One song alone just loops, as before. */
 const lists = new Map();            // name -> { idx, src, gain, want, vol }
+const ducks = new Map();            // why the music is quieter right now (a radio playing, an aurora) -> a number between 0 and 1
+const duckMul = () => { let m = 1; for (const v of ducks.values()) m *= v; return m; };
 function playlist(self, name, on, volume) {
     const def = SOUNDS[name]; let L = lists.get(name);
     if (!L) { L = { idx: -1, src: null, gain: null, want: false, vol: 1 }; lists.set(name, L); }
     L.want = on; L.vol = volume;
     if (!ctx) return;
     const names = [name, ...[2, 3, 4, 5, 6].map(k => `${name}_${k}`)].filter(n => SOUNDS[n]);
-    const target = on && !muted ? def[0] * volume : 0;
+    const target = on && !muted ? def[0] * volume * duckMul() : 0;
     if (on && !L.src) {
         const loaded = names.filter(n => buffers.get(n));
         if (!loaded.length) { if (!L.tried) { L.tried = true; Promise.all(names.map(load)).then(() => { if (L.want && names.some(n => buffers.get(n))) self.loop(name, true, L.vol); }); } return; }      // (no song has any sound in it yet: nothing to play, and no retrying in circles)
@@ -170,6 +219,11 @@ export const sfx = {
         if (!ensureCtx()) return;
         ctx.resume?.();
         Promise.all(Object.keys(SOUNDS).map(load)).then(() => { ready = true; for (const [n, l] of loops) if (l.want) this.loop(n, true, l.vol); });
+    },
+    /** Make the background music quieter (1 = normal, 0.3 = much quieter) for a reason of your own, like 'radio'. Set it back to 1 when the reason is over. */
+    setDuck(key, mult) {
+        if (mult >= 0.999) ducks.delete(key); else ducks.set(key, Math.max(0, mult));
+        if (ctx) for (const [n, L] of lists) if (L.gain && L.want && !muted) L.gain.gain.setTargetAtTime(SOUNDS[n][0] * L.vol * duckMul(), ctx.currentTime, 0.4);
     },
     get debug() { return { ctx: ctx?.state, started, loaded: [...buffers].filter(([, b]) => b).map(([n]) => n), tried: buffers.size }; },
     get muted() { return muted; },

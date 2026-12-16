@@ -5,6 +5,8 @@
    The copy is one group with a scale and a turn, and the fireworks live inside that group in the museum's own coordinates,
    so a burst appears over the same spot of the little museum as it does over the real one. */
 
+import { drawTag } from './tagshapes.js';
+
 export const OUTSIDE = {
     // The bedroom is the room inside the museum's west gable tower (the one over the "My bedroom" door), and its window is that tower's
     // east window. The museum is therefore drawn full size with that window sitting exactly where the bedroom's window is, turned half a
@@ -162,13 +164,39 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
         }
     }
 
+    /* ---------------------------------------------------------------- the museum's visitors, seen from the window */
+    // The quiet connection hears where everybody in the real museum is (about every second and a half); each one is drawn as a little camera head with a name tag,
+    // in the museum's own coordinates, gliding between the positions it is told. Waving (a reaction face) makes them all look up at the window.
+    const folk = new Map(); let waveUntil = 0;
+    const headGeo = new THREE.BoxGeometry(0.3, 0.2, 0.2), lensGeo = new THREE.CylinderGeometry(0.07, 0.08, 0.1, 14);
+    const headMat = new THREE.MeshBasicMaterial({ color: 0x1c1814 }), lensMat = new THREE.MeshBasicMaterial({ color: 0x9fd6ff });
+    function tagSprite(name) {
+        const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128; drawTag(cv.getContext('2d'), name, 0, 512, 128);
+        const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthWrite: false })); sp.scale.set(1.5, 0.375, 1); sp.position.y = 0.55; sp.raycast = () => {}; return sp;
+    }
+    function setVisitors(list) {
+        const seen = new Set();
+        for (const [id, name, x, y, z, yaw] of list) {
+            seen.add(id); let f = folk.get(id);
+            if (!f) {
+                const g = new THREE.Group(), head = new THREE.Mesh(headGeo, headMat), lens = new THREE.Mesh(lensGeo, lensMat); lens.rotation.x = Math.PI / 2; lens.position.z = -0.14;
+                head.raycast = lens.raycast = () => {}; g.add(head, lens, tagSprite(name)); g.position.set(x, y, z); view.add(g);
+                folk.set(id, f = { g, to: new THREE.Vector3(x, y, z), yaw, name });
+            }
+            f.to.set(x, y, z); f.yaw = yaw;
+        }
+        for (const [id, f] of folk) if (!seen.has(id)) { view.remove(f.g); f.g.traverse(o => { o.material?.map?.dispose?.(); }); folk.delete(id); }
+    }
+    const _cp = new THREE.Vector3(), _ie = new THREE.Euler(0, -OUTSIDE.yaw, 0);
+
     /* ---------------------------------------------------------------- the quiet connection */
     let ws = null, keep = 0, retry = 4000, stopped = false, hidden = false;
     function connect() {
         if (!wsBase || stopped) return;
         try { ws = new WebSocket(`${wsBase}/ws/museum${roomCode ? `?room=${encodeURIComponent(roomCode)}` : ''}`); } catch { return; }
         ws.onopen = () => { retry = 4000; ws.send(JSON.stringify({ t: 'spy' })); clearInterval(keep); keep = setInterval(() => { try { ws.send(JSON.stringify({ t: 'spy' })); } catch { /* closed */ } }, 15000); };
-        ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.t === 'toss' && m.k === 'arrow' && !hidden && Array.isArray(m.p) && Array.isArray(m.v)) arrow(m.p, m.v); } catch { /* ignore */ } };
+        ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.t === 'toss' && m.k === 'arrow' && !hidden && Array.isArray(m.p) && Array.isArray(m.v)) arrow(m.p, m.v); else if (m.t === 'vis' && Array.isArray(m.list) && !hidden) setVisitors(m.list.slice(0, 40)); } catch { /* ignore */ } };
         ws.onclose = () => { clearInterval(keep); ws = null; if (!stopped) setTimeout(connect, retry = Math.min(30000, retry * 1.6)); };
         ws.onerror = () => { try { ws.close(); } catch { /* fine */ } };
     }
@@ -179,8 +207,17 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
         view,
         burst: (x, y, z) => burst(x, y, z),
         arrow,                                                          // (for trying it out: arrow([x,y,z], [vx,vy,vz]) in the museum's coordinates)
+        wave() { waveUntil = performance.now() / 1000 + 2.5; },
+        get visitors() { return folk.size; },
         update(dt) {
-            const now = performance.now() / 1000;
+            const now = performance.now() / 1000, up = now < waveUntil;
+            for (const f of folk.values()) {
+                const k = 1 - Math.exp(-dt * 3.5); f.g.position.lerp(f.to, k);
+                let dy = f.yaw - f.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); f.g.rotation.y += dy * k;
+                f.g.rotation.x += ((up ? 0.7 : 0) - f.g.rotation.x) * Math.min(1, dt * 6);
+                const dist = f.g.position.distanceTo(_cp.copy(camera.position).sub(view.position).applyEuler(_ie));            // (far-off people are drawn larger so they still read as people from the window)
+                f.g.scale.setScalar(Math.min(6, Math.max(1, dist / 9)));
+            }
             for (let i = pending.length - 1; i >= 0; i--) if (pending[i].at <= now) { const p = pending[i]; pending.splice(i, 1); burst(p.x, p.y, p.z); }
             if (bursts.length) { const rs = renderer?.getDrawingBufferSize(sizeVec); if (rs) ribbonMat.uniforms.res.value.copy(rs); }
             for (let i = bursts.length - 1; i >= 0; i--) {

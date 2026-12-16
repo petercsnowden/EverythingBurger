@@ -489,9 +489,12 @@ export function createToss({ THREE, scene, camera, player, phys, mp, knockPlayer
             }
         });
     }
+    /* the cake tie's fireworks are one solid colour each, a different one every time (picked from where it bursts, so everybody sees the same colour) */
+    const CAKE_COLORS = [0xe02b2b, 0x98e6c0, 0x2d8cff, 0xff8fb8, 0xffd23f, 0xa77bff, 0xff8a3d, 0x3fd0c9, 0xa8e05f, 0xff5fa2];
+    const cakeColor = p => { let h = Math.imul(Math.round(p.x * 10) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(Math.round(p.y * 10) ^ 0x7f4a7c15, 0xc2b2ae35) ^ Math.imul(Math.round(p.z * 10) | 1, 0x27d4eb2f); h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 13; return CAKE_COLORS[(h >>> 0) % CAKE_COLORS.length]; };
     function firework(p, tie = -1, colsOverride = null) {
         if (tie === 8 && !colsOverride) { rainbowFirework(p); return; }
-        const cols = colsOverride || FW_COLORS[tie] || [LINE_ORANGE, 0xffe49f];
+        const cols = colsOverride || (tie === 9 ? [cakeColor(p)] : FW_COLORS[tie]) || [LINE_ORANGE, 0xffe49f];
         sfx.play('firework', { at: p, near: 60 });
         onFirework?.(p, cols);
         const meshes = cols.map(c => { const s = strokeMesh(FW_N * 70 + 400, fwMat(c)); s.mesh.renderOrder = 997; s.mesh.raycast = () => {}; scene.add(s.mesh); return s; });

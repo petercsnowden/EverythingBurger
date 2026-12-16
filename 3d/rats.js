@@ -5,7 +5,7 @@
 export function createRats({ THREE, scene, loader, phys, mp, player, lite = false }) {
     const MAX = lite ? 14 : 40, SCALE = 0.13, R = 0.18;
     const group = new THREE.Group(); group.name = 'rats'; scene.add(group);
-    let downSrc = null, upSrc = null, loading = null, rats = [], target = null, seed = 1;
+    let lastSqueak = 0, downSrc = null, upSrc = null, loading = null, rats = [], target = null, seed = 1;
     const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 
     function prep(gltf) {
@@ -74,7 +74,10 @@ export function createRats({ THREE, scene, loader, phys, mp, player, lite = fals
         for (const r of rats) {
             r.born = Math.min(1, r.born + dt * 2);
             const dx = tp.x - r.x, dz = tp.z - r.z, d = Math.hypot(dx, dz) || 1e-3;
+            const wasSit = r.sit;
             r.sit = r.sit ? d < 1.9 : d < 1.3;
+            if (r.sit && !wasSit && target === mp?.myId) { try { dispatchEvent(new CustomEvent('eb-sticker', { detail: 0 })); } catch { /* fine */ } }
+            if (r.sit && !wasSit && t - lastSqueak > 0.35) { lastSqueak = t; try { window.sfx?.play('rat_squeak', { at: { x: r.x, y: r.y, z: r.z } }); } catch { /* fine */ } }
             let ax = 0, az = 0;
             if (d > r.ring) {                                                 // run at them (and a bit sideways, so they come in from different angles)
                 const sp = Math.min(r.spd * (d > 6 ? 1.8 : 1), (d - r.ring) * 6);
