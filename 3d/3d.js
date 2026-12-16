@@ -140,20 +140,14 @@ if (isTouch) document.body.classList.add('touch');
    is remembered, and from then on gets the lightest setting automatically: ?hd ignores that, and ?resetquality forgets it. */
 let LOWMEM = false;
 try {
-    if (params.has('resetquality')) { localStorage.removeItem('eb_lowmem'); localStorage.removeItem('eb_ultra'); }
-    const lastOpen = +localStorage.getItem('eb_open') || 0;
-    if (lastOpen && Date.now() - lastOpen < 15 * 60 * 1000 && !params.has('hd')) { localStorage.setItem('eb_lowmem', '1'); sessionStorage.setItem('eb_lowmsg', '1'); }      // (the last visit never closed properly a few minutes ago: it was probably killed for running out of memory)
-    localStorage.setItem('eb_open', String(Date.now()));
-    LOWMEM = localStorage.getItem('eb_lowmem') === '1';
+    for (const k of ['eb_lowmem', 'eb_ultra', 'eb_open']) localStorage.removeItem(k);      // (older versions remembered this for good, and the guess could be wrong: it is now only remembered for this tab)
+    if (params.has('resetquality')) { sessionStorage.removeItem('eb_lowmem'); sessionStorage.removeItem('eb_ultra'); }
+    LOWMEM = sessionStorage.getItem('eb_lowmem') === '1';
 } catch { /* storage unavailable: no memory of it */ }
-const clearOpen = () => { try { localStorage.removeItem('eb_open'); } catch { /* fine */ } };
-addEventListener('pagehide', clearOpen);
-addEventListener('pageshow', e => { if (e.persisted) { try { localStorage.setItem('eb_open', String(Date.now())); } catch { /* fine */ } } });
-document.addEventListener('visibilitychange', () => { if (document.hidden) clearOpen(); });      // (a tab that is simply put in the background and dropped is not a crash)
 function lowMemory(why) {                     // out of memory: start again, once, in the lightest setting, and remember that on this device
     if (params.has('hd')) return false;
     if (LOWMEM && LITE_NOW()) return false;
-    try { localStorage.setItem('eb_lowmem', '1'); localStorage.setItem('eb_ultra', '1'); sessionStorage.setItem('eb_lowmsg', '1'); } catch { /* fine */ }
+    try { sessionStorage.setItem('eb_lowmem', '1'); sessionStorage.setItem('eb_ultra', '1'); sessionStorage.setItem('eb_lowmsg', '1'); } catch { /* fine */ }
     console.warn('low memory (' + why + '): reloading in the lightest setting');
     setTimeout(() => location.reload(), 400);
     return true;
@@ -161,11 +155,10 @@ function lowMemory(why) {                     // out of memory: start again, onc
 const OOM_TEXT = /out of memory|memory allocation|allocation failed|invalid array length|array buffer allocation|insufficient memory/i;
 addEventListener('error', e => { if (OOM_TEXT.test(String(e.message || ''))) lowMemory('error'); });
 addEventListener('unhandledrejection', e => { if (OOM_TEXT.test(String(e.reason?.message ?? e.reason ?? ''))) lowMemory('rejection'); });
-const XBOX = /xbox/i.test(navigator.userAgent);              // (a games console browser has little graphics memory to spare: it gets the lite models)
-const LITE = (isTouch || iPadOS || insideLaptop || LOWMEM || XBOX || params.has('lite')) && !params.has('hd');
+const LITE = (isTouch || iPadOS || insideLaptop || LOWMEM || params.has('lite')) && !params.has('hd');
 const LITE_NOW = () => LITE;
 let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
-try { ULTRA = LITE && (params.has('ultra') || LOWMEM || XBOX || localStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
+try { ULTRA = LITE && (params.has('ultra') || LOWMEM || sessionStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
 const modelUrl = u => LITE ? u.replace(/\.glb$/, ULTRA ? '-ultra.glb' : '-lite.glb') : u;
 if (isTouch || iPadOS) {                                    // no pinch-zoom or double-tap zoom of the whole page (the picture and the buttons together); iPhones and iPads need the gesture events stopped by hand
     for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
@@ -173,7 +166,7 @@ if (isTouch || iPadOS) {                                    // no pinch-zoom or 
     document.documentElement.style.touchAction = 'manipulation';
 }
 let perfScale = 1;                                  // the automatic quality control (perf.js) lowers this on a slow computer
-const pixelRatio = () => insideLaptop ? 0.6 : Math.max(0.5, (LITE ? (XBOX ? (x => x) : (x => Math.max(1, x)))(Math.min(devicePixelRatio, ULTRA ? 1 : 1.25, Math.sqrt((ULTRA ? 0.9e6 : 1.6e6) / Math.max(1, innerWidth * innerHeight)))) : Math.min(devicePixelRatio, 2)) * perfScale);      // (a phone or tablet never draws more than about 1.6 million pixels; a world on a laptop screen is always drawn small and chunky)      // (never more than about 2.4 million pixels on a phone or tablet)
+const pixelRatio = () => insideLaptop ? 0.6 : Math.max(0.5, (LITE ? Math.max(1, Math.min(devicePixelRatio, ULTRA ? 1 : 1.25, Math.sqrt((ULTRA ? 0.9e6 : 1.6e6) / Math.max(1, innerWidth * innerHeight)))) : Math.min(devicePixelRatio, 2)) * perfScale);      // (a phone or tablet never draws more than about 1.6 million pixels; a world on a laptop screen is always drawn small and chunky)      // (never more than about 2.4 million pixels on a phone or tablet)
 // Touch settings the player can change (the "More" menu): left-handed layout and how fast the right thumb turns the view.
 const touchPrefs = { lefty: false, look: 1 };
 try { Object.assign(touchPrefs, JSON.parse(localStorage.getItem('eb_touch') || '{}')); } catch { /* fine */ }
@@ -351,24 +344,8 @@ if (PVP) {                                               // the arena's welcome 
 /* ------------------------------------------------------------------ renderer */
 let renderer;
 {
-    /* Some browsers (the Xbox one, for instance) refuse the first set of context options, so each of these is tried in turn, from the best looking to the plainest. */
-    const attempts = [
-        { antialias: !LITE, powerPreference: 'high-performance' },
-        { antialias: false, powerPreference: 'default' },
-        { antialias: false, powerPreference: 'low-power', stencil: false, preserveDrawingBuffer: false, failIfMajorPerformanceCaveat: false },
-    ];
-    let lastErr = null;
-    for (const opts of attempts) {
-        try { renderer = new THREE.WebGLRenderer({ canvas, ...opts }); break; }
-        catch (e) { lastErr = e; console.warn('WebGL start failed with', opts, e); }
-    }
-    if (!renderer) {
-        const has2 = typeof WebGL2RenderingContext !== 'undefined';
-        let probe = 'no context';
-        try { probe = document.createElement('canvas').getContext('webgl2') ? 'a test canvas can start WebGL2' : 'a test canvas cannot start WebGL2'; } catch (e) { probe = 'test error: ' + (e.message || e); }
-        fatal(`This page needs WebGL2, and your browser could not start it. (${has2 ? 'WebGL2 is listed' : 'WebGL2 is not listed'}; ${probe}; ${String(lastErr?.message || lastErr || '').slice(0, 120)}.)`);
-        throw lastErr || new Error('no WebGL');
-    }
+    try { renderer = new THREE.WebGLRenderer({ canvas, antialias: !LITE, powerPreference: 'high-performance' }); }
+    catch (e) { fatal('This page needs WebGL2, and your browser could not start it.'); throw e; }
 }
 canvas.addEventListener('webglcontextlost', e => {          // out of graphics memory: start again, once, in the lightest setting (and remember it on this device)
     e.preventDefault();
@@ -1407,7 +1384,6 @@ async function goFullscreen(on = true) {
 }
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { setTimeout(() => dispatchEvent(new Event('resize')), 150); });
 function enter() {
-    setTimeout(clearOpen, 45000);                // (a load that survived this long was not an out-of-memory crash)
     try { if (sessionStorage.getItem('eb_lowmsg') === '1') { sessionStorage.removeItem('eb_lowmsg'); setTimeout(() => toast('Your device ran low on memory, so this is running in the lightest mode.', 5000), 1500); } } catch { /* fine */ }
     if (isTouch && fsSupported && !params.has('nofs')) goFullscreen(true);
     sfx.start(); sfx.play('enter');
