@@ -1,5 +1,6 @@
 import { sfx } from './sounds.js';
 import { createBedroomFx } from './bedroomfx.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 /* Things to use in the bedroom (press E at them):
      the ceiling light  - look up at the fixture: switches it on and off
      the laptop         - it stands open on the desk with the website on its screen; E opens the real site in a window
@@ -42,7 +43,7 @@ function drawScreen(cv, done) {
     Promise.allSettled([font.load().then(f => document.fonts.add(f)), ...layers.map(l => l.load)]).then(paint);
 }
 
-export function createBedroom({ THREE, scene, root, camera, player, phys, fanLight, eyeOffset, canAct, onModal, isTouch = false, toast = () => {}, onSit = () => {}, headsNear = () => [], fanSpin = null, getNight = () => 0, crowd = () => 1, others = () => [], stickers = () => [] }) {
+export function createBedroom({ focusAid = null, THREE, scene, root, camera, player, phys, fanLight, eyeOffset, canAct, onModal, isTouch = false, toast = () => {}, onSit = () => {}, headsNear = () => [], fanSpin = null, getNight = () => 0, crowd = () => 1, others = () => [], stickers = () => [] }) {
     /* ---------------------------------------------------------------- the light */
     const fan = root.getObjectByName('fan_body');
     if (fan) fan.userData.hlSolid = true;
@@ -67,44 +68,135 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
     if (fanBlades) { const bb = new THREE.Box3().setFromObject(fanBlades); fanR = Math.max(0.35, Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) / 2 * 0.97); }
     const setFan = on => { if (!fanSpin) return; fanSpin.set(on); toast(on ? 'Fan on' : 'Fan off', 1200); sfx.play('fan_switch'); };
 
-    /* ---------------------------------------------------------------- the desk radio: three stations (E to turn the dial: off, 1, 2, 3, off) */
+    /* ---------------------------------------------------------------- the desk record player (E on the dial turns it: off, three radio stations, the record; E on a record in the crate puts it on) */
     const STATIONS = ['Station 1: the weather for places that do not exist', 'Station 2: the burger-shop jingle', 'Station 3: static, with a faint tune in it'];
-    let radio = null, radioStation = 0, radioDial = 0;
+    /* THE RECORD COLLECTION. Add a line for every record you make:
+         title - shown when it is put on        sound - the song's name in sounds.js (drop sounds/<sound>.mp3 in to hear it)
+         model - the record's .glb in models/ (every record can have its own label)       tint - colours the placeholder label (leave out for a real label) */
+    const RECORDS = [
+        { title: 'Test Pressing A', sound: 'record_1', model: 'record-1.glb' },
+        { title: 'Test Pressing B', sound: 'record_2', model: 'record-1.glb', tint: 0xffa890 },
+        { title: 'Test Pressing C', sound: 'record_3', model: 'record-1.glb', tint: 0x9cc8ff },
+        { title: 'Test Pressing D', sound: 'record_4', model: 'record-1.glb', tint: 0xa8e8a0 },
+    ];
+    const PLACEHOLDER_SECONDS = 60;                    // (how long the needle takes when a song has no sound file yet)
+    const DIAL_STOPS = [{ name: 'Off', a: 0.8 }, { name: 'Station 1', a: 0.4 }, { name: 'Station 2', a: 0 }, { name: 'Station 3', a: -0.4 }, { name: 'Record', a: -0.8 }];
+    let radio = null, radioStation = 0, dialAngle = DIAL_STOPS[0].a;
     const radioBox = new THREE.Box3();
+    const PLAYER_SCALE = 0.72;                         // (the model is life size: smaller, so it fits on the desk beside the laptop)
+    const dialBox = new THREE.Box3(), slotBox = new THREE.Box3();
+    const rec = { playing: false, t: 0, dur: PLACEHOLDER_SECONDS, spin: 0, spinSpeed: 0, land: 0, swap: [] };      // (onDeck = which record is on the turntable)
+    const loader = new GLTFLoader();
+    const modelUrl = f => new URL('./models/' + f, import.meta.url).href;
     {
-        const shelf = root.getObjectByName('Desk');                           // (the radio sits on the desk, to the right of the laptop)
-        if (shelf) {
+        const shelf = root.getObjectByName('Desk');                           // (the player sits on the desk, to the right of the laptop)
+        if (shelf) Promise.all([loader.loadAsync(modelUrl('record-player.glb')), loader.loadAsync(modelUrl('record-case.glb')), ...[...new Set(RECORDS.map(r => r.model))].map(f => loader.loadAsync(modelUrl(f)).then(g => [f, g]))]).then(([pl, caseGltf, ...models]) => {
+            const byFile = new Map(models);
             root.updateMatrixWorld(true);
             const sb = new THREE.Box3().setFromObject(shelf), c = sb.getCenter(new THREE.Vector3());
-            const g = new THREE.Group(); g.name = 'shelf_radio';
-            const line = new THREE.LineBasicMaterial({ color: 0x000000 });
-            const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.17, 0.1), new THREE.MeshStandardMaterial({ color: 0xff6031, roughness: 0.6 })); body.position.y = 0.085;
-            const edges = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry), line); edges.position.copy(body.position);
-            const grille = new THREE.Mesh(new THREE.CircleGeometry(0.058, 20), new THREE.MeshStandardMaterial({ color: 0xffe49f, roughness: 0.9 })); grille.position.set(-0.07, 0.085, 0.0505);
-            const gl = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.CircleGeometry(0.058, 20)), line); gl.position.copy(grille.position);
-            const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 14), new THREE.MeshStandardMaterial({ color: 0x1c1814, roughness: 0.5 })); dial.rotation.x = Math.PI / 2; dial.position.set(0.085, 0.085, 0.06);
-            const tick = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.026, 0.004), new THREE.MeshBasicMaterial({ color: 0xffe49f })); tick.position.set(0, 0.012, 0.012); dial.add(tick);
-            const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.3, 6), new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.7, roughness: 0.4 })); ant.position.set(0.1, 0.32, -0.02); ant.rotation.z = -0.35;
-            const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.008, 8), new THREE.MeshBasicMaterial({ color: 0x331100 })); lamp.position.set(0.085, 0.145, 0.0506);
-            g.add(body, edges, grille, gl, dial, ant, lamp);
-            g.position.set(sb.max.x - 0.2, sb.max.y, c.z - 0.02);
+            const g = new THREE.Group(); g.name = 'desk_record_player';
+            const body = pl.scene; g.add(body);
+            const pointer = body.getObjectByName('Cube002'), arm = body.getObjectByName('Plane'), dialFace = body.getObjectByName('Cube001_1'), wood = body.getObjectByName('Cube001');
+            body.updateMatrixWorld(true);
+            const armHome = { y: arm.position.y, r: arm.rotation.y };
+            /* where the needle is: the point of the arm farthest from its pivot; and its distance from the record's middle for any swing of the arm */
+            const piv = arm.position.clone(), tip = new THREE.Vector3(), tmpv = new THREE.Vector3(); let far = 0;
+            arm.traverse(o => { if (o.isMesh) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) { tmpv.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); const d = Math.hypot(tmpv.x - piv.x, tmpv.z - piv.z); if (d > far) { far = d; tip.copy(tmpv); } } } });
+            const vx = tip.x - piv.x, vz = tip.z - piv.z;
+            const radiusAt = th => { const x = piv.x + vx * Math.cos(th) + vz * Math.sin(th), z = piv.z - vx * Math.sin(th) + vz * Math.cos(th); return Math.hypot(x, z); };
+            let thMin = 0, rMin = 9; for (let th = -1.4; th <= 0.8; th += 0.005) { const r = radiusAt(th); if (r < rMin) { rMin = r; thMin = th; } }
+            const swingFor = r => { let lo = thMin, hi = 0.8; if (r <= rMin) return thMin; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (radiusAt(m) < r) lo = m; else hi = m; } return (lo + hi) / 2; };      // (radius grows as the arm swings out)
+            const thStart = swingFor(0.138), thEnd = swingFor(0.062), thRest = swingFor(0.2);
+            const deckY = wood ? new THREE.Box3().setFromObject(wood).max.y + 0.003 : 0.175;
+            const deck = new THREE.Group(); deck.position.set(0, deckY, 0); g.add(deck);          // (the turntable: the record on it spins)
+            /* a record: the model's disc, centred on its own middle so it can be turned and moved */
+            const makeRecord = r => {
+                const src = byFile.get(r.model); const pivot = new THREE.Group(); pivot.userData.record = r;
+                const m = src.scene.clone(true); m.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); if (r.tint != null) o.material.color.setHex(r.tint); o.castShadow = true; o.receiveShadow = true; } });
+                const disc = m.children[0] ?? m; disc.position.set(0, 0, 0);
+                pivot.add(m); return pivot;
+            };
+            /* the crate beside the player: the records stand in it, side on, with their tops showing */
+            const rack = new THREE.Group(); rack.name = 'record_crate'; scene.add(rack);
+            const slotGap = 0.03, crateL = 0.142, crateW = 0.31, floorY = 0.003;
+            const caseM = caseGltf.scene; caseM.position.set(0.3652, 0, 0.003); const cg = new THREE.Group(); cg.add(caseM); cg.rotation.y = Math.PI / 2; rack.add(cg);          // (the case model is centred, and turned so that its long side runs along the desk)
+            const LEAN = 0.2, standRx = Math.PI / 2 - LEAN;          // (the records lean a little, like in a record shop, so each one shows)
+            const slotPos = i => new THREE.Vector3(0, floorY + 0.15 * Math.cos(LEAN), (i - (RECORDS.length - 1) / 2) * slotGap - 0.15 * Math.sin(LEAN));          // (the bottom edges stand inside the case, the tops lean back)
+            const pivots = RECORDS.map(makeRecord);
+            rec.slotPos = slotPos; rec.deck = deck; rec.standRx = standRx;
+            rec.slotContent = pivots.map((p, i) => i === 0 ? null : p);                 // (what waits in each slot: record 0 starts on the turntable, so its slot is empty)
+            pivots.forEach((p, i) => { if (i === 0) { deck.add(p); rec.deckPivot = p; } else { p.rotation.x = standRx; p.position.copy(slotPos(i)); rack.add(p); } });
+            const S = PLAYER_SCALE, lb = lap ? new THREE.Box3().setFromObject(lap) : new THREE.Box3(new THREE.Vector3(c.x - 0.15, 0, c.z), new THREE.Vector3(c.x + 0.15, 0, c.z));
+            g.scale.setScalar(S); rack.scale.setScalar(S);
+            g.position.set((sb.min.x + lb.min.x) / 2 + 0.01, sb.max.y, c.z - 0.02);                 // (the player stands left of the laptop, the crate of records to its right)
             g.lookAt(3.0, sb.max.y, -0.9);                                       // (the front faces the middle of the room)
             g.rotation.x = 0; g.rotation.z = 0;
+            rack.position.set(Math.min(sb.max.x - crateW * S / 2 - 0.015, lb.max.x + 0.03 + crateW * S / 2), sb.max.y, c.z - 0.02); rack.rotation.y = g.rotation.y;
             g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-            scene.add(g); g.updateMatrixWorld(true);
-            radioBox.setFromObject(g); radio = { g, dial, lamp };
-        }
+            scene.add(g); g.updateMatrixWorld(true); rack.updateMatrixWorld(true); focusAid?.(g); focusAid?.(rack);          // (so the orange focus line crosses them too)
+            radioBox.setFromObject(g);
+            const needle = new THREE.Group(); needle.position.copy(pointer.position); needle.position.z = 0.1735; body.add(needle);          // (a thin red needle on the gauge: the knob itself is round, so turning it would not show)
+            const nb = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.046, 0.0012), new THREE.MeshBasicMaterial({ color: 0xc2260e })); nb.position.y = 0.021; needle.add(nb);
+            radio = { g, body, pointer, needle, pointerX: pointer.position.x, arm, armHome, thStart, thEnd, thRest, swingFor, dialFace, rack };
+            setDial(dialStop, true);
+        }).catch(e => console.warn('record player did not load', e));
     }
+    let dialStop = 0;
     const lapStations = ['radio_1', 'radio_2', 'radio_3'];
-    function setRadio(n) {
-        if (radioStation) sfx.loop(lapStations[radioStation - 1], false);
-        radioStation = n; sfx.play('radio_static');
-        if (n) { sfx.loop(lapStations[n - 1], true, radioVol()); toast(STATIONS[n - 1], 2200); } else toast('Radio off', 1200);
-        sfx.setDuck('radio', n ? 0.35 : 1);
-        if (radio) radio.lamp.material.color.setHex(n ? 0xffb347 : 0x331100);
-    }
     const radioVol = () => { if (!radio) return 1; const d = camera.position.distanceTo(radio.g.position); return Math.max(0.15, Math.min(1, 1.25 - d / 7)); };
     let radioVolShown = 1;
+    function stopRecord(quiet) {
+        if (!rec.playing) return;
+        rec.playing = false; const r = RECORDS[deckIndex()]; if (r) sfx.song(r.sound, false);
+    }
+    function startRecord() {
+        const r = RECORDS[deckIndex()]; if (!r) return;
+        rec.playing = true; rec.t = 0;
+        const d = sfx.duration(r.sound); rec.dur = d > 1 ? d : PLACEHOLDER_SECONDS;
+        sfx.song(r.sound, true, radioVol());
+        toast('Now playing: ' + r.title, 2400);
+    }
+    function setDial(n, quiet) {              // 0 off, 1-3 the radio stations, 4 the record
+        if (radioStation >= 1 && radioStation <= 3) sfx.loop(lapStations[radioStation - 1], false);
+        if (rec.playing) stopRecord();
+        dialStop = n; radioStation = n;
+        if (!quiet) sfx.play('radio_static');
+        if (n >= 1 && n <= 3) { if (!quiet) { sfx.loop(lapStations[n - 1], true, radioVol()); toast(STATIONS[n - 1], 2200); } }
+        else if (n === 4) { if (!quiet) startRecord(); }
+        else if (!quiet) toast('Off', 1200);
+        sfx.setDuck('radio', n >= 1 ? 0.35 : 1);
+    }
+    const setRadio = setDial;
+    /* putting a record on: the one that is on the turntable goes back into the slot the new one comes from */
+    const deckIndex = () => RECORDS.indexOf(rec.deckPivot?.userData.record);
+    function swapRecord(i) {
+        if (!radio || rec.swap.length) return;
+        const incoming = rec.slotContent[i], outgoing = rec.deckPivot; if (!incoming || !outgoing) return;
+        if (rec.playing) stopRecord();
+        const wasOnRecord = dialStop === 4;
+        for (const [obj, dest, pos, rx] of [[incoming, rec.deck, new THREE.Vector3(), 0], [outgoing, radio.rack, rec.slotPos(i), rec.standRx]]) {
+            scene.attach(obj); rec.swap.push({ obj, from: obj.position.clone(), fromQ: obj.quaternion.clone(), dest, pos, rx, t: 0 });
+        }
+        rec.slotContent[i] = outgoing; rec.deckPivot = incoming;
+        rec.after = () => { if (wasOnRecord && dialStop === 4) startRecord(); };
+        toast('Put on: ' + incoming.userData.record.title, 1800); sfx.play('radio_static', { volume: 0.5 });
+    }
+    const _rc = new THREE.Vector3(), _rn = new THREE.Vector3(), _ru = new THREE.Vector3(), _rt = new THREE.Vector3();
+    const _rq = new THREE.Quaternion(), _re = new THREE.Euler(), _rwp = new THREE.Vector3();
+    function swapUpdate(dt) {
+        if (!rec.swap.length) return;
+        for (const s of rec.swap) {
+            s.t = Math.min(1, s.t + dt / 0.55); const k = s.t * s.t * (3 - 2 * s.t);
+            s.dest.updateWorldMatrix(true, false); _rwp.copy(s.pos).applyMatrix4(s.dest.matrixWorld);
+            s.dest.getWorldQuaternion(_rq); _rq.multiply(new THREE.Quaternion().setFromEuler(_re.set(s.rx, 0, 0)));
+            s.obj.position.lerpVectors(s.from, _rwp, k); s.obj.position.y += Math.sin(Math.PI * k) * 0.2;
+            s.obj.quaternion.slerpQuaternions(s.fromQ, _rq, k);
+        }
+        if (rec.swap.every(s => s.t >= 1)) {
+            for (const s of rec.swap) { s.dest.attach(s.obj); s.obj.position.copy(s.pos); s.obj.rotation.set(s.rx, 0, 0); }
+            rec.swap.length = 0; rec.after?.(); rec.after = null;
+        }
+    }
 
     /* ---------------------------------------------------------------- the blinds (down, as modelled; E at the window raises them) */
     const blinds = root.getObjectByName('Blinds');
@@ -368,9 +460,18 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
             lapHit.copy(lapBox); lapHit.max.y += 0.2; lapHit.min.z -= 0.02; lapHit.expandByScalar(0.03);
             if (ray.intersectBox(lapHit, hitP) && hitP.distanceTo(camera.position) < 2.2) return { kind: 'laptop' };
         }
-        if (radio) {
-            lapHit.copy(radioBox).expandByScalar(0.05);
-            if (ray.intersectBox(lapHit, hitP) && hitP.distanceTo(camera.position) < 3.4) return { kind: 'radio' };
+        if (radio && camera.position.distanceTo(radio.g.position) < 3.6) {                  // the record player: the dial first, then the records in the crate
+            dialBox.setFromObject(radio.dialFace).union(slotBox.setFromObject(radio.pointer)).expandByScalar(0.025);
+            if (ray.intersectBox(dialBox, hitP) && hitP.distanceTo(camera.position) < 3.4) return { kind: 'radio' };
+            let best = null, bd = 0.045;
+            rec.slotContent?.forEach((p, i) => {                                   // (the record whose upper edge the crosshair passes closest to; they overlap, so a box or a face would pick the wrong one)
+                if (!p) return; p.updateWorldMatrix(true, false); p.getWorldPosition(_rc); _rn.set(0, 1, 0).transformDirection(p.matrixWorld);
+                _ru.set(0, 1, 0).addScaledVector(_rn, -_rn.y).normalize();               // (the way "up" runs along the leaning disc)
+                _rt.copy(_rc).addScaledVector(_ru, 0.15 * PLAYER_SCALE * 0.75);
+                const along = tmp.copy(_rt).sub(camera.position).dot(dir); if (along < 0.1 || along > 3.4) return;
+                const d = tmp.copy(_rt).sub(camera.position).addScaledVector(dir, -along).length(); if (d < bd) { bd = d; best = i; }
+            });
+            if (best !== null) return { kind: 'record', i: best };
         }
         if (fanBlades && fanSpin && dir.y > 0.05) {
             const t = (fanAt.y - camera.position.y) / dir.y;
@@ -405,7 +506,8 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         else if (target.kind === 'light') setLight(!lightOn);
         else if (target.kind === 'blinds') setBlinds(!blindsUp);
         else if (target.kind === 'fanspin') setFan(!fanSpin.on);
-        else if (target.kind === 'radio') setRadio((radioStation + 1) % 4);
+        else if (target.kind === 'radio') setDial((dialStop + 1) % DIAL_STOPS.length);
+        else if (target.kind === 'record') swapRecord(target.i);
     }
     const typing = () => /INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '');
     addEventListener('keydown', e => {
@@ -426,14 +528,23 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         if (canAct() || seat) {
             target = aimed();
             if (target && !isTouch && (target.kind === 'fanspin' || target.kind === 'light')) text = '';
-            else if (target) text = target.kind === 'fanspin' ? (isTouch ? `Fan ${fanSpin?.on ? 'off' : 'on'}` : `Press <b>E</b> to turn the fan <b>${fanSpin?.on ? 'off' : 'on'}</b>`) : target.kind === 'radio' ? (isTouch ? 'Radio' : `Press <b>E</b> to turn the <b>radio</b> dial${radioStation ? ` (now: station ${radioStation})` : ''}`) : target.kind === 'stand' ? (isTouch ? 'Stand up' : 'Press <b>E</b> to stand up') : target.kind === 'laptop' ? (isTouch ? 'Use the <b>laptop</b>' : 'Press <b>E</b> to use the <b>laptop</b>') : target.kind === 'sit' ? (isTouch ? '<b>Sit</b> down' : 'Press <b>E</b> to <b>sit</b>') : target.kind === 'blinds' ? (isTouch ? `Blinds ${blindsUp ? 'down' : 'up'}` : `Press <b>E</b> to pull the blinds <b>${blindsUp ? 'down' : 'up'}</b>`) : (isTouch ? `Light ${lightOn ? 'off' : 'on'}` : `Press <b>E</b> to turn the light <b>${lightOn ? 'off' : 'on'}</b>`);
+            else if (target) text = target.kind === 'fanspin' ? (isTouch ? `Fan ${fanSpin?.on ? 'off' : 'on'}` : `Press <b>E</b> to turn the fan <b>${fanSpin?.on ? 'off' : 'on'}</b>`) : target.kind === 'radio' ? (isTouch ? 'Dial' : `Press <b>E</b> to turn the <b>dial</b> (now: ${DIAL_STOPS[dialStop].name})`) : target.kind === 'record' ? (isTouch ? 'Put on a record' : `Press <b>E</b> to put on <b>${rec.slotContent[target.i].userData.record.title}</b>`) : target.kind === 'stand' ? (isTouch ? 'Stand up' : 'Press <b>E</b> to stand up') : target.kind === 'laptop' ? (isTouch ? 'Use the <b>laptop</b>' : 'Press <b>E</b> to use the <b>laptop</b>') : target.kind === 'sit' ? (isTouch ? '<b>Sit</b> down' : 'Press <b>E</b> to <b>sit</b>') : target.kind === 'blinds' ? (isTouch ? `Blinds ${blindsUp ? 'down' : 'up'}` : `Press <b>E</b> to pull the blinds <b>${blindsUp ? 'down' : 'up'}</b>`) : (isTouch ? `Light ${lightOn ? 'off' : 'on'}` : `Press <b>E</b> to turn the light <b>${lightOn ? 'off' : 'on'}</b>`);
         }
         hover = !isTouch && !seat && !lapOpen && target ? (target.kind === 'fanspin' ? fanBlades : target.kind === 'light' ? fan : null) : null;
         if (text !== shown) { shown = text; chip.innerHTML = text; chip.classList.toggle('on', !!text); }
         if (seat) seatUpdate(dt);
         if (radio) {
-            radioDial += ((radioStation ? radioStation * 1.1 : 0) - radioDial) * Math.min(1, dt * 8); radio.dial.rotation.y = radioDial;
-            if (radioStation) { const v = Math.round(radioVol() * 10) / 10; if (v !== radioVolShown) { radioVolShown = v; sfx.loop(lapStations[radioStation - 1], true, v); } }
+            swapUpdate(dt);
+            dialAngle += (DIAL_STOPS[dialStop].a - dialAngle) * Math.min(1, dt * 7); radio.pointer.rotation.z = dialAngle * 1.3; radio.needle.rotation.z = dialAngle * 1.2;          // (the knob and its needle turn: off at the left, the record at the right)
+            const cur = RECORDS[deckIndex()];
+            if (rec.playing) { rec.t += dt; if (rec.t >= rec.dur) { rec.playing = false; if (cur) sfx.song(cur.sound, false); toast('End of the record', 1800); } }
+            rec.land += ((rec.playing ? 1 : 0) - rec.land) * Math.min(1, dt * 2.2);
+            rec.spinSpeed += ((rec.playing ? 3.49 : 0) - rec.spinSpeed) * Math.min(1, dt * (rec.playing ? 1.5 : 0.8));
+            rec.deck.rotation.y -= rec.spinSpeed * dt;
+            const prog = Math.min(1, rec.t / rec.dur), ease = Math.min(1, rec.land) ** 2 * (3 - 2 * Math.min(1, rec.land)), drop = Math.max(0, Math.min(1, (rec.land - 0.55) / 0.45));
+            radio.arm.rotation.y = radio.armHome.r + radio.thRest + (radio.swingFor(0.138 - (0.138 - 0.062) * prog) - radio.thRest) * ease;
+            radio.arm.position.y = radio.armHome.y + 0.022 * (1 - drop * drop * (3 - 2 * drop));          // (the arm is modelled with the needle just touching: raised until it lands)
+            if (radioStation >= 1 && radioStation <= 3 || rec.playing) { const v = Math.round(radioVol() * 10) / 10; if (v !== radioVolShown) { radioVolShown = v; if (rec.playing && cur) sfx.song(cur.sound, true, v); else sfx.loop(lapStations[radioStation - 1], true, v); } }
         }
         fx?.update(dt); paintStickers();
     }
@@ -442,6 +553,6 @@ export function createBedroom({ THREE, scene, root, camera, player, phys, fanLig
         update, setLight, standUp, closeLaptop,
         get hoverNode() { return hover; },
         fanAct() { if (!hover || !canAct()) return false; if (hover === fanBlades) setFan(!fanSpin.on); else setLight(!lightOn); return true; },       // G, while the blades or the light glow orange
-        get fx() { return fx; }, get radioObj() { return radio?.g ?? null; }, get sitting() { return !!seat; }, get lying() { return !!seat?.lying; }, get bedSlot() { return seat?.slot ?? null; }, get stickerNames() { return STICKER_NAMES; }, get lightOn() { return lightOn; }, get laptopOpen() { return lapOpen; }, get screenMat() { return screenMat; },
+        get fx() { return fx; }, get rec() { return rec; }, get target() { return target; }, get radioParts() { return radio; }, get radioObj() { return radio?.g ?? null; }, get sitting() { return !!seat; }, get lying() { return !!seat?.lying; }, get bedSlot() { return seat?.slot ?? null; }, get stickerNames() { return STICKER_NAMES; }, get lightOn() { return lightOn; }, get laptopOpen() { return lapOpen; }, get screenMat() { return screenMat; },
     };
 }

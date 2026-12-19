@@ -120,7 +120,11 @@ export const SOUNDS = {
     radio_1:              [0.6, 0, false, 'LOOP: radio station 1 (a calm voice reading made-up weather for places that do not exist)'],
     radio_2:              [0.6, 0, false, 'LOOP: radio station 2 (a burger-shop jingle that never quite resolves)'],
     radio_3:              [0.6, 0, false, 'LOOP: radio station 3 (static with a faint tune in it)'],
-    radio_static:         [0.5, 0, false, 'turning the radio dial between stations'],
+    radio_static:         [0.5, 0, false, 'turning the record player dial between stations (and putting a record on)'],
+    record_1:             [0.6, 0, false, 'SONG: record 1 on the record player (plays once; the needle crosses the record while it plays)'],
+    record_2:             [0.6, 0, false, 'SONG: record 2 on the record player'],
+    record_3:             [0.6, 0, false, 'SONG: record 3 on the record player'],
+    record_4:             [0.6, 0, false, 'SONG: record 4 on the record player'],
     fan_hum:              [0.3, 0, false, 'LOOP: the ceiling fan turning'],
     fan_switch:           [0.5, 0, false, 'the ceiling fan is switched on or off'],
     parade_music:         [0.5, 0, false, 'LOOP: a tinny marching tune while the rat parade is on'],
@@ -150,7 +154,8 @@ export const SOUNDS = {
 const BASE = new URL('./sounds/', import.meta.url).href;
 let ctx = null, master = null, listener = null, muted = false, started = false, THREE_ = null, ready = false;
 const buffers = new Map();                 // name -> decoded audio, or null (placeholder / missing)
-const loops = new Map();                   // name -> { src, gain }
+const loops = new Map();
+const songs = new Map();                   // name -> { src, gain }  (a record that is playing)                   // name -> { src, gain }
 try { muted = localStorage.getItem('eb_muted') === '1'; } catch { /* fine */ }
 const _p = [0, 0, 0], _fw = [0, 0, 0];
 
@@ -253,6 +258,22 @@ export const sfx = {
         g.gain.value = vol; src.connect(g); node.connect(master);
         src.start(t0);
         return src;
+    },
+    /** How long a loaded song lasts, in seconds (0 if it has no sound file yet). */
+    duration(name) { return buffers.get(name)?.duration ?? 0; },
+    /** Play a long sound once from its start (a record), or stop it. volume is a 0..1 multiplier you can change while it plays. */
+    song(name, on, volume = 1) {
+        const def = SOUNDS[name]; if (!def || !ctx) return;
+        let s = songs.get(name); if (!s) { s = { src: null, gain: null, want: false, vol: 1 }; songs.set(name, s); }
+        s.want = on; s.vol = volume;
+        if (!on) { if (s.src) { const x = s.src, g = s.gain; s.src = null; x.onended = null; g.gain.setTargetAtTime(0, ctx.currentTime, 0.08); setTimeout(() => { try { x.stop(); } catch { /* already stopped */ } }, 400); } return; }
+        if (!s.src) {
+            const buf = buffers.get(name);
+            if (!buf) { if (!buffers.has(name)) load(name).then(() => { if (s.want) this.song(name, true, s.vol); }); return; }
+            s.gain = ctx.createGain(); s.gain.gain.value = 0; const src = ctx.createBufferSource(); src.buffer = buf;
+            src.connect(s.gain); s.gain.connect(master); s.src = src; src.onended = () => { if (s.src === src) s.src = null; }; src.start();
+        }
+        s.gain.gain.setTargetAtTime(muted ? 0 : def[0] * volume, ctx.currentTime, 0.1);
     },
     /** Start or stop a sound that repeats. volume is a 0..1 multiplier you can change while it plays (the rain gets louder in a downpour). */
     loop(name, on, volume = 1) {

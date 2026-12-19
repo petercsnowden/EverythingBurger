@@ -1170,7 +1170,7 @@ async function onLoaded(gltf) {
         } catch (e) { console.warn('Multiplayer unavailable:', e); }
         if (!IS_MUSEUM) try {                                     // the bedroom: switch the light, use the laptop, sit in the chairs
             const { createBedroom } = await import('./bedroom.js');
-            bedroom = createBedroom({ THREE, scene, root, camera, player, phys, fanLight, isTouch, toast, fanSpin, getNight: () => params.has('night') ? +params.get('night') || 0 : nightAt(Date.now()), crowd: () => (mp?.players.length ?? 0) + 1, others: () => mp?.players.map(p => ({ x: p.pos.x, z: p.pos.z })) ?? [], stickers: () => mp?.roomStickers?.() ?? localStk, headsNear: (x, y, z, r) => mp?.headsNear?.(x, y, z, r) ?? [], eyeOffset: () => EYE_HEIGHT + floorY,
+            bedroom = createBedroom({ focusAid: installFocusAid, THREE, scene, root, camera, player, phys, fanLight, isTouch, toast, fanSpin, getNight: () => params.has('night') ? +params.get('night') || 0 : nightAt(Date.now()), crowd: () => (mp?.players.length ?? 0) + 1, others: () => mp?.players.map(p => ({ x: p.pos.x, z: p.pos.z })) ?? [], stickers: () => mp?.roomStickers?.() ?? localStk, headsNear: (x, y, z, r) => mp?.headsNear?.(x, y, z, r) ?? [], eyeOffset: () => EYE_HEIGHT + floorY,
                 canAct: () => entered && !modalOpen && !camPanelOpen && !albumOpen && photo.state === 'idle' && !operator?.active,
                 onSit: on => { keys.clear(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; if (on) kneel = 0; },
                 onModal: open => {
