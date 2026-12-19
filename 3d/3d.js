@@ -1170,7 +1170,7 @@ async function onLoaded(gltf) {
         } catch (e) { console.warn('Multiplayer unavailable:', e); }
         if (!IS_MUSEUM) try {                                     // the bedroom: switch the light, use the laptop, sit in the chairs
             const { createBedroom } = await import('./bedroom.js');
-            bedroom = createBedroom({ focusAid: installFocusAid, THREE, scene, root, camera, player, phys, fanLight, isTouch, toast, fanSpin, getNight: () => params.has('night') ? +params.get('night') || 0 : nightAt(Date.now()), crowd: () => (mp?.players.length ?? 0) + 1, others: () => mp?.players.map(p => ({ x: p.pos.x, z: p.pos.z })) ?? [], stickers: () => mp?.roomStickers?.() ?? localStk, headsNear: (x, y, z, r) => mp?.headsNear?.(x, y, z, r) ?? [], eyeOffset: () => EYE_HEIGHT + floorY,
+            bedroom = createBedroom({ focusAid: installFocusAid, THREE, scene, root, camera, player, phys, fanLight, isTouch, toast, fanSpin, getNight: () => params.has('night') ? +params.get('night') || 0 : (outside?.skyNight ?? nightAt(Date.now())), crowd: () => (mp?.players.length ?? 0) + 1, others: () => mp?.players.map(p => ({ x: p.pos.x, z: p.pos.z })) ?? [], stickers: () => mp?.roomStickers?.() ?? localStk, headsNear: (x, y, z, r) => mp?.headsNear?.(x, y, z, r) ?? [], eyeOffset: () => EYE_HEIGHT + floorY,
                 canAct: () => entered && !modalOpen && !camPanelOpen && !albumOpen && photo.state === 'idle' && !operator?.active,
                 onSit: on => { keys.clear(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; if (on) kneel = 0; },
                 onModal: open => {
@@ -1179,7 +1179,7 @@ async function onLoaded(gltf) {
                     else if (!isTouch) relockOnClick = true;
                 } });
         } catch (e) { console.warn('Bedroom extras unavailable:', e); }
-        if (!IS_MUSEUM && !ULTRA) (LITE ? new Promise(res => { const w = setInterval(() => { if (entered) { clearInterval(w); res(); } }, 500); }) : Promise.resolve()).then(() => import('./outside.js')).then(({ createOutside }) => createOutside({ THREE, scene, camera, renderer, loader, wsBase: mp?.wsBase ?? '', roomCode: mp?.roomCode ?? '', url: LITE ? './models/museum-ultra.glb' : './models/museum.glb' })).then(o => { outside = o; }).catch(e => console.warn('The view outside is unavailable:', e));          // (loads in the background)
+        if (!IS_MUSEUM && !ULTRA) (LITE ? new Promise(res => { const w = setInterval(() => { if (entered) { clearInterval(w); res(); } }, 500); }) : Promise.resolve()).then(() => import('./outside.js')).then(({ createOutside }) => createOutside({ THREE, scene, camera, renderer, loader, sfx, lite: LITE, wsBase: mp?.wsBase ?? '', roomCode: mp?.roomCode ?? '', url: LITE ? './models/museum-ultra.glb' : './models/museum.glb' })).then(o => { outside = o; }).catch(e => console.warn('The view outside is unavailable:', e));          // (loads in the background)
         // tossables (Q = ball, hold left click = bow)
         try {
             const { createToss } = await import('./toss.js');
@@ -1279,7 +1279,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { THREE, camera, get rats() { return rats; }, get conga() { return conga; }, get potato() { return potato; }, get haunt() { return haunt; }, get parade() { return parade; }, get skyfx() { return skyfx; }, get fanSpin() { return fanSpin; }, earnSticker, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { THREE, camera, get rats() { return rats; }, get conga() { return conga; }, get potato() { return potato; }, get haunt() { return haunt; }, get parade() { return parade; }, get skyfx() { return skyfx; }, get fanSpin() { return fanSpin; }, earnSticker, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get skid() { return skid; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1489,7 +1489,7 @@ addEventListener('keydown', e => {
     if (e.code === 'Digit9' && !e.repeat && entered && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { jumpOn = !jumpOn; toast(jumpOn ? 'Jumping on (Space)' : 'Jumping off', 1500); return; }
     if (e.code === 'KeyG' && !e.repeat && phys && entered && !modalOpen && !camPanelOpen && photo.state === 'idle' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) {      // G (hold) picks something up
         camera.getWorldDirection(aim);
-        if (bedroom?.fanAct?.()) { /* the fan blades or the fan light: a tap of G switches it */ } else if (phys.grab(camera.position, aim)) sfx.play('grab');
+        if (bedroom?.fanAct?.()) { /* the fan, laptop, dial or a record glowing orange: a tap of G uses it */ } else if (ties?.near && !ties.open && !isTouch && ties.openBox && !phys.pickChair(camera.position, aim)) ties.openBox(); else if (phys.grab(camera.position, aim)) sfx.play('grab');
     } else if (e.code === 'Space' && !e.repeat && entered && jumpOn && !modalOpen && !camPanelOpen) doJump();
     keys.add(e.code);
     if (e.code.startsWith('Arrow') || e.code === 'Space' || (e.code === 'Tab' && entered)) e.preventDefault();
@@ -1643,16 +1643,17 @@ let slide = null;
 const drift = { x: 0, z: 0, t: 0 };
 const skid = { x: 0, z: 0, at: -9 };                      // the Shift slide in the arena (and when it last began)
 const isGuarding = () => PVP && !!pvpPowers.um && !pvpDead && (keys.has('ShiftLeft') || keys.has('ShiftRight'));      // the umbrella held out in front
-function startSkid() {
+let skidAirT = 0, skidAirShift = false;                    // how long you have been in the air, and whether Shift was down during it
+function startSkid(landing = false) {                      // landing: you came down from a jump with Shift down; that is the only slide that speeds you up
     const now = performance.now();
-    if (!PVP || !entered || pvpDead || pvpPowers.um || slide || !phys?.grounded || now - skid.at < 900) return;
+    if (!PVP || !entered || pvpDead || pvpPowers.um || slide || !phys?.grounded || (!landing && now - skid.at < 900)) return;
     let f = 0, s = 0;
     if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1; if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) s += 1; if (keys.has('KeyA') || keys.has('ArrowLeft')) s -= 1;
     if (!f && !s) f = 1;                                   // standing still: slide the way you are facing
     const l = Math.hypot(f, s);
     f /= l; s /= l;
-    const sp = 11;
+    const sp = landing ? 13 : 3.5;                         // (landing into a slide: a big burst; sliding on flat ground: only a short glide, no speed-up)
     skid.x = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * s) * sp;
     skid.z = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * s) * sp;
     skid.at = now;
@@ -2513,6 +2514,10 @@ function step(dt) {
             dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
             dz = (fwd.z * tmp.y + right.z * tmp.x) * speed * dt;
         }
+        if (PVP && entered && phys) {                   // jumping into a slide: Shift down in the air, and the burst comes when you land
+            if (!phys.grounded) { skidAirT += dt; if (keys.has('ShiftLeft') || keys.has('ShiftRight')) skidAirShift = true; }
+            else { if (skidAirT > 0.12 && (skidAirShift || keys.has('ShiftLeft') || keys.has('ShiftRight'))) startSkid(true); skidAirT = 0; skidAirShift = false; }
+        }
         if (skid.x || skid.z) {                         // the arena's Shift slide: a burst along the floor that fades quickly
             dx += skid.x * dt; dz += skid.z * dt;
             const k = Math.exp(-2.6 * dt); skid.x *= k; skid.z *= k;
@@ -2656,11 +2661,12 @@ function setHighlight(node) {
 function updatePrompt() {
     let pick = null;
     if (entered && !phys.grabbed && photo.state === 'idle' && !modalOpen) pick = phys.pickChair(camera.position, aim);
-    const fanHover = !pick && entered && !modalOpen && photo.state === 'idle' ? bedroom?.hoverNode ?? null : null;
+    const tieHover = !pick && ties?.near && !ties.open && !isTouch && entered && !modalOpen && photo.state === 'idle' ? ties.group : null;
+    const fanHover = !pick && entered && !modalOpen && photo.state === 'idle' ? bedroom?.hoverNode ?? tieHover : null;
     setHighlight(pick?.chair?.node ?? fanHover);
     const show = (!!pick || !!fanHover) && !isTouch;                                     // (the small "G" reminder in the corner; on a touch screen the Carry button lights up instead)
     if (show !== promptShown) { promptShown = show; promptEl.classList.toggle('hidden', !show); }
-    if (show) { const msg = pick ? '<kbd>G</kbd> hold to carry · click to shove' : '<kbd>G</kbd> switch it on / off'; if (msg !== promptMsg) { promptMsg = msg; promptEl.innerHTML = msg; } }
+    if (show) { const msg = pick ? '<kbd>G</kbd> hold to carry · click to shove' : `<kbd>G</kbd> ${bedroom?.hoverHint || (tieHover ? 'browse the ties' : 'switch it on / off')}`; if (msg !== promptMsg) { promptMsg = msg; promptEl.innerHTML = msg; } }
     touchUI?.update({ canCarry: !!pick, holding: !!phys?.grabbed, umbrella: !!pvpPowers.um });
 }
 frame();

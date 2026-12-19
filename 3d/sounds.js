@@ -155,6 +155,8 @@ const BASE = new URL('./sounds/', import.meta.url).href;
 let ctx = null, master = null, listener = null, muted = false, started = false, THREE_ = null, ready = false;
 const buffers = new Map();                 // name -> decoded audio, or null (placeholder / missing)
 const loops = new Map();
+const muffles = new Map();                // name -> how muffled it is heard (0..1)
+const muffleHz = a => 18000 * Math.pow(0.028, a);      // the low-pass cut-off: 18 kHz (clear) down to about 500 Hz (heard through a wall)
 const songs = new Map();                   // name -> { src, gain }  (a record that is playing)                   // name -> { src, gain }
 try { muted = localStorage.getItem('eb_muted') === '1'; } catch { /* fine */ }
 const _p = [0, 0, 0], _fw = [0, 0, 0];
@@ -255,6 +257,8 @@ export const sfx = {
                 const p = ctx.createStereoPanner(); p.pan.value = pan; g.connect(p); node = p;
             }
         }
+        const mf = o.muffle ?? muffles.get(name) ?? 0;
+        if (mf > 0.01) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 0.4; f.frequency.value = muffleHz(mf); node.connect(f); node = f; vol *= 1 - 0.4 * mf; }
         g.gain.value = vol; src.connect(g); node.connect(master);
         src.start(t0);
         return src;
@@ -275,6 +279,11 @@ export const sfx = {
         }
         s.gain.gain.setTargetAtTime(muted ? 0 : def[0] * volume, ctx.currentTime, 0.1);
     },
+    /** Muffle a sound, like hearing it from inside a room: 0 = clear, 1 = dull and quiet (a low-pass filter takes the highs away, so it needs no extra sound files). Works on loops and on the sounds played after the call. */
+    muffle(name, amt = 0) {
+        amt = Math.max(0, Math.min(1, amt)); if (Math.abs((muffles.get(name) || 0) - amt) < 0.01) return; muffles.set(name, amt);
+        const l = loops.get(name); if (l?.filter && ctx) { l.filter.frequency.setTargetAtTime(muffleHz(amt), ctx.currentTime, 0.4); if (l.want && l.gain && !muted) l.gain.gain.setTargetAtTime((SOUNDS[name]?.[0] ?? 1) * l.vol * (1 - 0.4 * amt), ctx.currentTime, 0.4); }
+    },
     /** Start or stop a sound that repeats. volume is a 0..1 multiplier you can change while it plays (the rain gets louder in a downpour). */
     loop(name, on, volume = 1) {
         const def = SOUNDS[name]; if (!def) return;
@@ -289,9 +298,10 @@ export const sfx = {
             if (!buf) { if (!buffers.has(name)) load(name).then(() => { if (l.want) this.loop(name, true, l.vol); }); return; }
             l.gain = ctx.createGain(); l.gain.gain.value = 0;
             l.src = ctx.createBufferSource(); l.src.buffer = buf; l.src.loop = true;
-            l.src.connect(l.gain); l.gain.connect(master); l.src.start();
+            l.filter = ctx.createBiquadFilter(); l.filter.type = 'lowpass'; l.filter.Q.value = 0.4; l.filter.frequency.value = muffleHz(muffles.get(name) || 0);
+            l.src.connect(l.gain); l.gain.connect(l.filter); l.filter.connect(master); l.src.start();
         }
-        if (l.gain) l.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.25);
+        if (l.gain) l.gain.gain.setTargetAtTime(target * (1 - 0.4 * (muffles.get(name) || 0)), ctx.currentTime, 0.25);
         if (!on && l.src) { const s = l.src; l.src = null; setTimeout(() => { try { s.stop(); } catch { /* already stopped */ } }, 900); }
     },
 };

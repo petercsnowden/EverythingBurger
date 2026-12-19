@@ -6,6 +6,7 @@
    so a burst appears over the same spot of the little museum as it does over the real one. */
 
 import { drawTag } from './tagshapes.js';
+import { weatherAt } from './weather.js';
 
 export const OUTSIDE = {
     // The bedroom is the room inside the museum's west gable tower (the one over the "My bedroom" door), and its window is that tower's
@@ -23,7 +24,7 @@ const MUSEUM_BOX = { minX: -59.8, maxX: -18.6, minZ: -76.4, maxZ: 7.1 };    // o
 const ARROW = { gravity: 6, rise: 15, riseOver: 30, range: 320 };           // the same numbers toss.js uses
 const SPARKS = 64, LIFE = 2.8;
 
-export async function createOutside({ THREE, scene, camera, renderer = null, loader, wsBase = '', roomCode = '', url = './models/museum.glb' }) {
+export async function createOutside({ THREE, scene, camera, renderer = null, loader, wsBase = '', roomCode = '', url = './models/museum.glb', sfx = null, lite = false }) {
     const gltf = await loader.loadAsync(url);
     const view = new THREE.Group(); view.name = 'outside_museum';
     gltf.scene.updateMatrixWorld(true);
@@ -190,13 +191,117 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
     }
     const _cp = new THREE.Vector3(), _ie = new THREE.Euler(0, -OUTSIDE.yaw, 0);
 
+    /* ---------------------------------------------------------------- the weather outside the window
+       It is the museum's own weather: the same clock picks it (weatherAt), and when an operator sets the weather the quiet connection hears it too.
+       It is kept cheap: the rain or snow is one small set of points that falls inside the graphics card (nothing is moved by the page frame by frame),
+       it is only drawn while it is raining or snowing, and the grey haze for cloud and mist is a single flat sheet. */
+    const WX = {                                               // rain, snow, cloud (grey sky), dark (storm), haze (mist), speed of fall
+        clear: [0, 0, 0, 0, 0], hotnoon: [0, 0, 0, 0, 0], drizzle: [0.4, 0, 0.35, 0.08, 0.12], rain: [0.85, 0, 0.65, 0.3, 0.22],
+        storm: [1, 0, 1, 1, 0.3], snow: [0, 1, 0.45, 0.1, 0.25], fog: [0, 0, 0.4, 0.12, 0.85],
+    };
+    let skyOver = null;                                        // {weather, night} when an operator has set the sky (null = follow the clock)
+    const wxNow = [0, 0, 0, 0, 0], wxGoal = [0, 0, 0, 0, 0], wxKind = { name: 'clear', t: -9 }; let flash = 0, nextBolt = 0, rainVol = -1, windVol = -1;
+    const NP = lite ? 150 : 320, HX = 8, HY = 4.2, HZ0 = -4.6, HZ1 = 1.9, X0 = 0.9;           // the box the weather falls in: out of the window (to the west), across the part of the sky you can see
+    const wp = new Float32Array(NP * 3), wr = new Float32Array(NP);
+    for (let i = 0; i < NP; i++) { wp[i * 3] = Math.random(); wp[i * 3 + 1] = Math.random(); wp[i * 3 + 2] = Math.random(); wr[i] = Math.random(); }
+    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.BufferAttribute(wp, 3)); wg.setAttribute('rnd', new THREE.BufferAttribute(wr, 1));
+    wg.boundingSphere = new THREE.Sphere(new THREE.Vector3(X0 - HX / 2, HY / 2 - 0.4, (HZ0 + HZ1) / 2), Math.hypot(HX, HY, HZ1 - HZ0));
+    const wU = { uT: { value: 0 }, uRain: { value: 0 }, uSnow: { value: 0 }, uPx: { value: 1 }, uWind: { value: 0.6 } };
+    const wMat = new THREE.ShaderMaterial({
+        uniforms: wU, transparent: true, depthWrite: false, fog: false,
+        vertexShader: `attribute float rnd; uniform float uT, uRain, uSnow, uPx, uWind; varying float vK; varying float vA;
+            void main() {
+                float snow = step(0.5, uSnow) * step(uRain, uSnow);
+                float v = mix(9.0, 0.9, snow) * (0.85 + 0.3 * rnd);
+                vec3 p = vec3(${X0.toFixed(2)} - position.x * ${HX.toFixed(1)}, position.y * ${HY.toFixed(1)}, ${HZ0.toFixed(1)} + position.z * ${(HZ1 - HZ0).toFixed(1)});
+                p.y = mod(position.y * ${HY.toFixed(1)} - uT * v, ${HY.toFixed(1)}) - 0.4;
+                p.x += sin(uT * 0.7 + rnd * 40.0) * 0.25 * snow;
+                p.z += sin(uT * 0.9 + rnd * 17.0) * 0.3 * snow;
+                vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv;
+                float amt = max(uRain, uSnow);
+                vA = step(rnd, amt) * step(1.6, -mv.z);                       // (a lighter shower draws only some of the points; none right in front of you, so nothing seems to come in through the window)
+                gl_PointSize = min(40.0, vA * uPx * mix(90.0, 26.0, snow) / max(0.5, -mv.z) * (0.7 + 0.6 * rnd));
+                vK = snow;
+            }`,
+        fragmentShader: `varying float vK; varying float vA;
+            void main() {
+                if (vA < 0.5) discard;
+                vec2 c = gl_PointCoord - 0.5;
+                if (vK < 0.5) { if (abs(c.x) > 0.06 || abs(c.y) > 0.5) discard; gl_FragColor = vec4(0.42, 0.48, 0.56, 0.5); }          // (a light marker stroke)
+                else { float d = length(c); if (d > 0.5) discard; gl_FragColor = vec4(0.96, 0.97, 1.0, smoothstep(0.5, 0.18, d) * 0.95); }      // (a soft white flake, no outline)
+            }`,
+    });
+    const wx = new THREE.Points(wg, wMat); wx.name = 'window_weather'; wx.visible = false; wx.renderOrder = 6; wx.raycast = () => {}; scene.add(wx);
+    const hazeMat = new THREE.MeshBasicMaterial({ color: 0xb8bcc4, transparent: true, opacity: 0, depthWrite: false, fog: false });
+    const haze = new THREE.Mesh(new THREE.PlaneGeometry(HZ1 - HZ0 + 6, 9), hazeMat); haze.name = 'window_haze'; haze.visible = false; haze.raycast = () => {};
+    haze.position.set(0.7, 1.1, (HZ0 + HZ1) / 2); haze.rotation.y = Math.PI / 2; haze.renderOrder = 4; scene.add(haze);     // (a flat veil just outside the window: cloud, mist and storm gloom)
+    const HAZE_COL = new THREE.Color(0xb8bcc4), STORM_COL = new THREE.Color(0x3a3f4a), tmpC = new THREE.Color();
+    const testKind = new URLSearchParams(location.search).get('weather');                 // (?weather=rain and so on works for the window too)
+    function skyKind() { return WX[testKind] ? testKind : (skyOver?.weather ?? weatherAt(Date.now())); }
+    function wxUpdate(dt, now) {
+        if (now - wxKind.t > 1) { wxKind.t = now; const k = skyKind(); if (k !== wxKind.name) { wxKind.name = k; } const g = WX[k] ?? WX.clear; for (let i = 0; i < 5; i++) wxGoal[i] = g[i]; }
+        const kb = wxFirst ? 1 : Math.min(1, dt / 8); wxFirst = false;                          // (about eight seconds to turn from one weather into the next)
+        let still = true; for (let i = 0; i < 5; i++) { const d = wxGoal[i] - wxNow[i]; if (Math.abs(d) > 0.002) { wxNow[i] += d * kb; still = false; } else wxNow[i] = wxGoal[i]; }
+        const [rain, snow, cloud, dark, mist] = wxNow;
+        if (domeLive) { const g = 1 - 0.38 * cloud - 0.34 * dark; domeLive.color.setRGB(g * (1 - 0.06 * cloud), g * (1 - 0.03 * cloud), g); if (domeGlow) domeGlow.emissiveIntensity = g; }
+        const hz = Math.min(0.75, mist * 0.62 + cloud * 0.22 + dark * 0.2);
+        haze.visible = hz > 0.01 && !photoOn; if (haze.visible) { hazeMat.color.copy(HAZE_COL).lerp(STORM_COL, dark * 0.8); hazeMat.opacity = Math.min(0.9, hz + flash * 0.5); if (flash > 0) hazeMat.color.lerp(tmpC.setRGB(1, 1, 1), flash); }
+        const on = (rain > 0.02 || snow > 0.02) && !photoOn; wx.visible = on;
+        if (on) { wU.uT.value = now; wU.uRain.value = rain; wU.uSnow.value = snow; wU.uWind.value = 0.4 + dark * 2; wU.uPx.value = (renderer?.getDrawingBufferSize(sizeVec).y ?? 600) / 600; }
+        /* lightning: in a storm every so often, a flash in the haze and the thunder a moment later */
+        if (flash > 0) flash = Math.max(0, flash - dt * 4);
+        if (dark > 0.7 && !hidden && !photoOn) { if (!nextBolt) nextBolt = now + 4 + Math.random() * 9; if (now > nextBolt) { nextBolt = now + 7 + Math.random() * 14; flash = 1; sfx?.play?.('thunder', { delay: 0.6 + Math.random() * 1.8, volume: 0.6, muffle: 0.8 }); } } else nextBolt = 0;
+        if (sfx) { const rv = Math.round(Math.max(rain * 0.5, snow * 0.0) * 12) / 12; if (rv !== rainVol && !(rainVol < 0 && rv === 0)) { rainVol = rv; sfx.loop('rain', rv > 0.02, rv * 0.9); }
+            sfx.muffle('rain', 0.82);                          // (heard from inside: dull, with the highs filtered away)
+            const wv = Math.round(Math.max(0, dark - 0.3) * 8) / 8; if (wv !== windVol) { windVol = wv; sfx.loop('wind', wv > 0.02, wv * 0.8); sfx.muffle('wind', 0.85); } }
+    }
+    let photoOn = false, wxFirst = true, wxPhoto = null;
+    /* for a ray-traced photo: the same rain, snow and haze as real geometry (the points above can't be traced) */
+    function photoWeather(on) {
+        if (wxPhoto) { for (const o of wxPhoto) { scene.remove(o); o.geometry.dispose(); o.material.dispose(); } wxPhoto = null; }
+        if (!on) return;
+        const [rain, snow, cloud, dark, mist] = wxNow, made = [], cam = camera.position, up = new THREE.Vector3(0, 1, 0), fw = new THREE.Vector3(); camera.getWorldDirection(fw);
+        const rt = new THREE.Vector3().crossVectors(fw, up).normalize(), v = new THREE.Vector3(), h = new THREE.Vector3();
+        const pick = () => [X0 - Math.random() * HX, Math.random() * HY - 0.4, HZ0 + Math.random() * (HZ1 - HZ0)];
+        const nRain = Math.round(rain * 460), nSnow = Math.round(snow * 320);
+        if (nRain > 8) {
+            const pos = new Float32Array(nRain * 12), idx = new Uint32Array(nRain * 6); let n = 0;
+            for (let t = 0; n < nRain && t < nRain * 3; t++) {
+                const [x, y, z] = pick(); v.set(x - cam.x, y - cam.y, z - cam.z); const d = v.length(); if (d < 1.6) continue;
+                h.crossVectors(v, up).normalize().multiplyScalar(0.004 + 0.0011 * d); const L = 0.45 + Math.random() * 0.4 + d * 0.01;
+                pos.set([x - h.x, y, z - h.z, x + h.x, y, z + h.z, x + h.x, y - L, z + h.z, x - h.x, y - L, z - h.z], n * 12); idx.set([n * 4, n * 4 + 1, n * 4 + 2, n * 4, n * 4 + 2, n * 4 + 3], n * 6); n++;
+            }
+            const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, n * 12), 3)); g.setIndex(new THREE.BufferAttribute(idx.subarray(0, n * 6), 1)); g.computeVertexNormals();
+            made.push(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xcfdcec, emissive: 0x9fb4cc, emissiveIntensity: 0.25, transparent: true, opacity: 0.4, side: THREE.DoubleSide, roughness: 0.1 })));
+        }
+        if (nSnow > 8) {
+            const pos = new Float32Array(nSnow * 36), idx = new Uint32Array(nSnow * 18); let n = 0;
+            for (let t = 0; n < nSnow && t < nSnow * 3; t++) {
+                const [x, y, z] = pick(); const d = Math.hypot(x - cam.x, y - cam.y, z - cam.z); if (d < 1.6) continue;
+                const sz = 0.03 + 0.0022 * d, w = sz * 0.22, rot = Math.random() * 3.14;
+                for (let a = 0; a < 3; a++) {
+                    const an = rot + a * Math.PI / 3, ex = Math.cos(an) * sz, ey = Math.sin(an) * sz, px = -Math.sin(an) * w, py = Math.cos(an) * w, o = (n * 3 + a) * 12, q = (n * 3 + a) * 4;
+                    const P = (u, vv) => [x + rt.x * u, y + vv, z + rt.z * u];
+                    pos.set([...P(ex - px, ey - py), ...P(ex + px, ey + py), ...P(-ex + px, -ey + py), ...P(-ex - px, -ey - py)], o); idx.set([q, q + 1, q + 2, q, q + 2, q + 3], (n * 3 + a) * 6);
+                }
+                n++;
+            }
+            const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, n * 36), 3)); g.setIndex(new THREE.BufferAttribute(idx.subarray(0, n * 18), 1)); g.computeVertexNormals();
+            made.push(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfffaf0, emissiveIntensity: 0.55, side: THREE.DoubleSide, roughness: 0.9 })));
+        }
+        const hz = Math.min(0.75, mist * 0.62 + cloud * 0.22 + dark * 0.2);
+        if (hz > 0.03) { const pm = new THREE.Mesh(new THREE.PlaneGeometry(HZ1 - HZ0 + 6, 9), new THREE.MeshStandardMaterial({ color: 0xb8bcc4, emissive: 0xb8bcc4, emissiveIntensity: 0.45 * (1 - dark * 0.7), transparent: true, opacity: Math.min(0.85, hz), side: THREE.DoubleSide, depthWrite: false })); pm.position.copy(haze.position); pm.rotation.copy(haze.rotation); made.push(pm); }
+        for (const o of made) { o.raycast = () => {}; scene.add(o); }
+        wxPhoto = made;
+    }
+
     /* ---------------------------------------------------------------- the quiet connection */
     let ws = null, keep = 0, retry = 4000, stopped = false, hidden = false;
     function connect() {
         if (!wsBase || stopped) return;
         try { ws = new WebSocket(`${wsBase}/ws/museum${roomCode ? `?room=${encodeURIComponent(roomCode)}` : ''}`); } catch { return; }
         ws.onopen = () => { retry = 4000; ws.send(JSON.stringify({ t: 'spy' })); clearInterval(keep); keep = setInterval(() => { try { ws.send(JSON.stringify({ t: 'spy' })); } catch { /* closed */ } }, 15000); };
-        ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.t === 'toss' && m.k === 'arrow' && !hidden && Array.isArray(m.p) && Array.isArray(m.v)) arrow(m.p, m.v); else if (m.t === 'vis' && Array.isArray(m.list) && !hidden) setVisitors(m.list.slice(0, 40)); } catch { /* ignore */ } };
+        ws.onmessage = e => { try { const m = JSON.parse(e.data); if (m.t === 'sky' || (m.t === 'welcome' && 'sky' in m)) { const k = m.t === 'sky' ? m : m.sky; skyOver = k && (k.weather || typeof k.night === 'number') ? { weather: k.weather ?? null, night: typeof k.night === 'number' ? k.night : null } : null; wxKind.t = -9; } else if (m.t === 'toss' && m.k === 'arrow' && !hidden && Array.isArray(m.p) && Array.isArray(m.v)) arrow(m.p, m.v); else if (m.t === 'vis' && Array.isArray(m.list) && !hidden) setVisitors(m.list.slice(0, 40)); } catch { /* ignore */ } };
         ws.onclose = () => { clearInterval(keep); ws = null; if (!stopped) setTimeout(connect, retry = Math.min(30000, retry * 1.6)); };
         ws.onerror = () => { try { ws.close(); } catch { /* fine */ } };
     }
@@ -209,8 +314,11 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
         arrow,                                                          // (for trying it out: arrow([x,y,z], [vx,vy,vz]) in the museum's coordinates)
         wave() { waveUntil = performance.now() / 1000 + 2.5; },
         get visitors() { return folk.size; },
+        get skyNight() { return skyOver?.night ?? null; },                // (what an operator set for the time of day, or null)
+        get weatherKind() { return wxKind.name; },
         update(dt) {
             const now = performance.now() / 1000, up = now < waveUntil;
+            wxUpdate(dt, now);
             for (const f of folk.values()) {
                 const k = 1 - Math.exp(-dt * 3.5); f.g.position.lerp(f.to, k);
                 let dy = f.yaw - f.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); f.g.rotation.y += dy * k;
@@ -225,8 +333,8 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
                 if (b.age > LIFE) { fwGroup.remove(b.mesh); b.mesh.geometry.dispose(); bursts.splice(i, 1); }
             }
         },
-        setPhotoMode(on) { fwGroup.visible = !on; if (dome) dome.material = on ? domeGlow : domeLive; },          // (no fireworks in a photo: the path tracer can't draw them)
+        setPhotoMode(on) { photoOn = on; wx.visible = haze.visible = false; try { photoWeather(on); } catch (e) { console.warn('window weather for the photo:', e); } fwGroup.visible = !on; if (dome) dome.material = on ? domeGlow : domeLive; },          // (no fireworks in a photo: the path tracer can't draw them)
         get bursts() { return bursts.length; },
-        dispose() { stopped = true; try { ws?.close(); } catch { /* fine */ } },
+        dispose() { stopped = true; scene.remove(wx, haze); sfx?.loop?.('rain', false); try { ws?.close(); } catch { /* fine */ } },
     };
 }

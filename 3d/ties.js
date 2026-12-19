@@ -191,7 +191,7 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
     /* ---------- the prompt at the rack, and the lightbox ---------- */
     const prompt = document.createElement('div');
     prompt.id = 'tie-prompt';
-    prompt.innerHTML = isTouch ? 'Browse the <b>ties</b>' : 'Press <b>E</b> to browse the <b>ties</b>';
+    prompt.innerHTML = 'Browse the <b>ties</b>';
     document.body.append(prompt);
 
     const lb = document.createElement('div');
@@ -342,11 +342,11 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
         const dist = _p.length(), side = _p.dot(front);
         let n = dist < (isTouch ? 4.2 : 3.3) && side > 0.2 && Math.abs(player.pos.y - 1.41 - spot.y) < 2.2;
         if (n) n = lookingAtTies(isTouch ? 1.4 : 0);                                                                          // and looking straight at the ties
-        if (n !== near) { near = n; prompt.classList.toggle('on', near && !boxOpen); }
+        if (n !== near) { near = n; prompt.classList.toggle('on', near && !boxOpen && isTouch); }
         if (boxOpen && prompt.classList.contains('on')) prompt.classList.remove('on');
     }
     addEventListener('keydown', e => {
-        if (!near || boxOpen || e.repeat || e.code !== 'KeyE' || e.target?.tagName === 'INPUT') return;
+        if (!near || boxOpen || e.repeat || e.code !== 'KeyE' || !isTouch || e.target?.tagName === 'INPUT') return;
         openBox();
     });
 

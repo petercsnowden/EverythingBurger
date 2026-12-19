@@ -27,11 +27,12 @@ const KINDS = {
     storm:   { rain: 760, speed: 17, len: 0.95, wind: 3.6, snow: 0,  cloud: 1,    fog: 0.0055, mist: 0.35, dark: 1, color: [0.3, 0.34, 0.42] },
     snow:    { rain: 0,   speed: 0,  len: 0,   wind: 0.4, snow: 430, cloud: 0.45, fog: 0.0028, mist: 0.5,  dark: 0.1, color: [0.82, 0.85, 0.92] },
     fog:     { rain: 0,   speed: 0,  len: 0,   wind: 0.2, snow: 0,   cloud: 0.4,  fog: 0.0042, mist: 1,    dark: 0.12, color: [0.72, 0.75, 0.8] },
+    hotnoon: { rain: 0,   speed: 0,  len: 0,   wind: 0,   snow: 0,   cloud: 0,    fog: 0,      mist: 0,    dark: 0, color: [0.78, 0.82, 0.9] },      // (a clear midday: skyfx.js adds the heat, shimmer and cicadas)
 };
 const NOTES = {
     clear: 'The sky is clearing up', drizzle: 'A light drizzle is starting', rain: 'It has started to rain',
     storm: 'A storm is rolling in', snow: 'It has started to snow', fog: 'Mist is settling in',
-    night: 'Night is falling', dawn: 'The sun is coming up',
+    hotnoon: 'The noon sun is blazing', night: 'Night is falling', dawn: 'The sun is coming up',
 };
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -427,7 +428,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     const params = new URLSearchParams(location.search);
     const urlNight = forceNight !== null ? forceNight : params.get('night') !== null ? Math.min(1, Math.max(0, +params.get('night') || 0)) : null;       // ?night=1 (or 0) to test
     let forcedNight = urlNight, urlKind = null;                       // (the operator can override both for everyone: see setSky)
-    const nightNow = () => forcedNight !== null ? forcedNight : nightAt(Date.now());
+    const nightNow = () => kind === 'hotnoon' ? 0 : forcedNight !== null ? forcedNight : nightAt(Date.now());           // (a hot noon is always the middle of the day)
     for (const d of skyDomes) { d.basic.fog = false; d.emissive.fog = false; d.basic.needsUpdate = d.emissive.needsUpdate = true; }     // the far sky is not fogged: it gets its own haze
     let sky = null;                                       // paints cloud onto a copy of the sky picture (made the first time a photo needs it)
 
@@ -782,6 +783,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
     let skyOverlay = null, photoLights = null;
     const _tmpUp = new THREE.Vector3();
     let hiddenForPhoto = false, wobble = 0, wobTick = -1, clock = 0, lastDim = -1, lastDark = -1, lastNight = -1, lastBand = null;
+    let indoor = 0, indoorShown = -1;
     const haze = [0.5, 0.55, 0.62], NIGHT_HAZE = [0.012, 0.017, 0.05];
     function update(dt) {
         clock += dt;
@@ -795,6 +797,8 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         { const rv = Math.round(Math.min(1, cur.rainN / 520) * 20) / 20, wv = Math.round(Math.max(0, Math.min(1, (cur.wind - 0.8) / 2.8)) * 20) / 20;          // (the rain and wind loops follow the weather)
           if (rv !== sfxRain) { sfxRain = rv; sfx.loop('rain', rv > 0.05, rv); }
           if (wv !== sfxWind) { sfxWind = wv; sfx.loop('wind', wv > 0.05, wv); } }
+        { const sh = surface(camera.position.x, camera.position.z) > camera.position.y + 0.8 ? 0.8 : 0;          // under a roof: the weather is heard through it, dull and quiet
+          indoor += (sh - indoor) * Math.min(1, dt * 1.5); const mv = Math.round(indoor * 20) / 20; if (mv !== indoorShown) { indoorShown = mv; sfx.muffle('rain', mv); sfx.muffle('wind', mv); } }
         for (let i = 0; i < 3; i++) cur.color[i] += (T.color[i] - cur.color[i]) * k;
 
         // lightning (storms only): at times taken from the clock, so everyone sees the same flash
@@ -808,7 +812,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
                     boltSeed = win;
                     const ang = hash(win * 3.3) * Math.PI * 2, dist = 170 + hash(win * 5.1) * 140;
                     boltAng = ang;
-                    sfx.play('lightning'); sfx.play('thunder', { delay: 0.5 + dist / 343 });
+                    sfx.play('lightning'); sfx.play('thunder', { delay: 0.5 + dist / 343, muffle: indoor });
                     boltPos = { dist, lines: boltLines(THREE, win, camera.position.x + Math.cos(ang) * dist, camera.position.z + Math.sin(ang) * dist, 170, -6, 22) };
                     boltTick = -1;
                 }

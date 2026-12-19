@@ -132,7 +132,7 @@ export class RoomLogic {
         if (!m || typeof m.t !== 'string') return;
 
         if (m.t === 'hello') return this.#hello(conn, me, m);
-        if (m.t === 'spy' && !me.name && !this.pvpOn) { me.spy = true; return; }          // a listener that is not a visitor (the bedroom window watches the museum's fireworks this way): it only ever hears arrows being shot
+        if (m.t === 'spy' && !me.name && !this.pvpOn) { me.spy = true; if (this.sky) { try { conn.send(JSON.stringify({ t: 'sky', ...this.sky })); } catch { /* gone */ } } return; }          // a listener that is not a visitor (the bedroom window watches the museum's fireworks this way): it only ever hears arrows being shot
         if (!me.name) return;                                   // nothing else is accepted before hello
         switch (m.t) {
             case 'name': {
@@ -232,6 +232,7 @@ export class RoomLogic {
                 const msg = { t: 'sky', ...this.sky };
                 this.#broadcast(msg);
                 try { conn.send(JSON.stringify(msg)); } catch { /* gone */ }
+                for (const q of this.players.values()) if (q.spy && !q.name) { try { q.conn.send(JSON.stringify(msg)); } catch { /* gone */ } }        // (the bedroom window's quiet listeners see the same sky)
                 break;
             }
             case 'oprats': {                                      // the operator sets a swarm of rats on one visitor (id = null: send them away)
