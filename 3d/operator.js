@@ -27,6 +27,8 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
     #op-hud { position: fixed; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 25; display: none; max-width: min(760px, 94vw); padding: 6px 16px; text-align: center; font: 700 13px var(--body, Georgia, serif); background: #1c1814; color: #FFE49F; border: 3px solid #000; border-radius: 14px; pointer-events: none; }
     #op-hud b { color: #FF6031; font-family: var(--display, Georgia, serif); font-weight: 400; letter-spacing: .05em; font-size: 15px; }
     #op-hud.on { display: block; }
+    #op-tallybar { position: fixed; right: 12px; top: calc(max(10px, env(safe-area-inset-top)) + 64px); z-index: 25; display: none; padding: 7px 12px; font: 700 14px var(--body, Georgia, serif); background: #95D4F0; color: #1c1814; border: 2px solid #1c1814; border-radius: 10px; pointer-events: none; }
+    #op-tallybar.on { display: block; }
     #op-aim { position: fixed; left: 50%; top: calc(50% + 26px); transform: translateX(-50%); z-index: 25; display: none; padding: 3px 12px; font: 700 14px var(--body, Georgia, serif); background: #FFE49F; color: #000; border: 2.5px solid #000; border-radius: 999px; pointer-events: none; }
     #op-aim.on { display: block; }
     #op-say { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); z-index: 40; display: none; padding: 12px 16px; background: #FFE49F; border: 4px solid #000; border-radius: 16px; }
@@ -36,10 +38,15 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
     #op-msg.on { display: block; }`;
     document.head.append(css);
     const mk = (id, cls = '') => { const d = document.createElement('div'); d.id = id; document.body.append(d); return d; };
-    const hud = mk('op-hud'), aimEl = mk('op-aim'), sayBox = mk('op-say'), msgEl = mk('op-msg');
-    hud.innerHTML = '<b>OPERATOR</b> &nbsp; WASD fly · Space/E up · Q/Z down · Shift fast · hold click = pick up (wheel: distance) · right click = bring here · F freeze · B bring all · N all to spawn · X one to spawn · K time · L weather · R rats follow one visitor · Y haunt · U rat parade · T hide · Enter announce · 8 leave';
+    const hud = mk('op-hud'), tallyBar = mk('op-tallybar'), aimEl = mk('op-aim'), sayBox = mk('op-say'), msgEl = mk('op-msg');
+    hud.innerHTML = '<b>OPERATOR</b> &nbsp; WASD fly · Space/E up · Q/Z down · Shift fast · hold click = pick up (wheel: distance) · right click = bring here · F freeze · B bring all · N all to spawn · X one to spawn · K time · L weather · R rats follow one visitor · Y haunt · U rat parade · T hide · Enter announce · 8 leave &nbsp; V AI-notice votes';
     const sayIn = document.createElement('input'); sayIn.type = 'text'; sayIn.maxLength = 140; sayIn.placeholder = 'Say it to everyone (Enter to send, Esc to cancel)'; sayBox.append(sayIn);
     let msgTimer = 0;
+    let tallyWait = 0;
+    function askTally() {                                                 // asks the server for the vote count; says so if the server never answers (it has not been redeployed)
+        mp.opTally(); clearTimeout(tallyWait);
+        tallyWait = setTimeout(() => { tallyBar.textContent = 'AI Notice votes: no answer from the server (redeploy it: npx wrangler deploy in 3d/multiplayer-server)'; }, 5000);
+    }
     function showMessage(text) { msgEl.textContent = text; msgEl.classList.add('on'); clearTimeout(msgTimer); msgTimer = setTimeout(() => msgEl.classList.remove('on'), 6000); }
 
     /* ---- the visitor under the crosshair ---- */
@@ -64,7 +71,7 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
             mp.opAuth(sessionStorage.getItem(KEY) || '');
         });
     }
-    let operatorReply = null;
+    let operatorReply = null, tallyShow = false, tallyTimer = 0;
     async function enable() {
         if (!mp.connected) { toast('Operator mode needs the multiplayer connection', 2500); return; }
         if (!authed) {
@@ -78,14 +85,15 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
             if (!r || r.t !== 'opok') { try { sessionStorage.removeItem(KEY); } catch { /* fine */ } toast(r && r.set === false ? 'Operator mode is not set up on the server (see the README)' : 'Not the operator key', 3500); return; }
             authed = true;
         }
-        active = true; hud.classList.add('on'); onEnter(); toast('Operator mode on', 1500);
+        active = true; hud.classList.add('on'); tallyBar.classList.add('on'); tallyBar.textContent = 'AI Notice votes: asking the server…'; onEnter(); toast('Operator mode on', 1500);
+        askTally(); clearInterval(tallyTimer); tallyTimer = setInterval(() => { if (active) askTally(); }, 30000);
     }
     function disable() {
         if (held) { release(); }
         for (const id of frozen) mp.opMove(id, { hold: false });
         frozen.clear();
         if (hidden) { hidden = false; mp.setHidden(false); }
-        active = false; hud.classList.remove('on'); aimEl.classList.remove('on'); sayBox.classList.remove('on');
+        active = false; hud.classList.remove('on'); tallyBar.classList.remove('on'); clearTimeout(tallyWait); aimEl.classList.remove('on'); sayBox.classList.remove('on');
         onExit(); toast('Operator mode off', 1500);
     }
 
@@ -132,7 +140,8 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
             e.stopImmediatePropagation(); return;
         }
         if (e.code === 'Enter') { try { document.exitPointerLock?.(); } catch { /* fine */ } sayBox.classList.add('on'); setTimeout(() => sayIn.focus(), 0); e.stopImmediatePropagation(); e.preventDefault(); return; }
-        if (e.code === 'KeyT' && !e.repeat) { hidden = !hidden; mp.setHidden(hidden); toast(hidden ? 'Hidden from everyone' : 'Visible again', 1500); }
+        if (e.code === 'KeyV' && !e.repeat) { tallyShow = true; askTally(); }
+        else if (e.code === 'KeyT' && !e.repeat) { hidden = !hidden; mp.setHidden(hidden); toast(hidden ? 'Hidden from everyone' : 'Visible again', 1500); }
         else if (e.code === 'KeyB' && !e.repeat) { mp.opAll({ p: [camera.position.x, camera.position.y, camera.position.z] }); toast('Everybody brought to you', 1500); }
         else if (e.code === 'KeyN' && !e.repeat) { mp.opAll({ spawn: true }); toast('Everybody sent back to their spawn points', 1800); }
         else if (e.code === 'KeyX' && !e.repeat) { const t = lookTarget(); if (t) { frozen.delete(t.id); mp.opMove(t.id, { hold: false, spawn: true }); toast(`${t.name || 'They'} sent back to spawn`, 1500); } }
@@ -156,6 +165,7 @@ export function createOperator({ THREE, camera, player, mp, keys, toast = () => 
         handle(m) {
             if (m.t === 'opok' || m.t === 'opno') { operatorReply?.(m); operatorReply = null; }
             else if (m.t === 'opsay') showMessage(m.text);
+            else if (m.t === 'optally') { clearTimeout(tallyWait); const el = tallyBar; const txt = `AI Notice: ${m.up} approve · ${m.down} disapprove (${m.total} votes)`; if (el) el.textContent = txt; if (tallyShow) { showMessage(txt); tallyShow = false; } }
         },
         get active() { return active; },
         showMessage,
