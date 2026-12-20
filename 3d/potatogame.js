@@ -7,7 +7,7 @@ export const POTATO_SPOTS = [
     [-55, 5.7, -0.8], [-42.2, 5.7, -9], [-47.5, 5.7, -9], [-55.8, 5.7, 4.5], [-57.2, 5.7, -4.5], [-52, 5.7, -7.5],
     [-51.2, 1, -23.2], [-52, 1, -37.5], [-51.2, 1, -47.2], [-51.2, 1, -54], [-52.8, 1, -62.2],
     [-46.8, 1, -66], [-56.5, 1, -72.8], [-57.5, 1, -66], [-46.5, 1, -70.5],
-    [-38.5, 12.6, -5.2], [-31.8, 12.6, -5.2], [-31, 12.6, -13.5], [-38.5, 12.6, -13.5], [-51.2, 1.1, 5.2],
+    [-51.2, 1.1, 5.2],
 ];
 /* The indoor places that are allowed (corners x and z, and the floor heights y): under the dome and across to the east tower (but not down the stairs), and the covered space beside the lower platform. Everywhere else indoors has an invisible barrier. */
 export const POTATO_OPEN = [
@@ -201,7 +201,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         ghosts.set(key, g);
     }
     function updateGhosts() {
-        const me = myId(), live = new Set(), w = Math.max(0.05, 0.01 * view.d / headScale), tk = Math.floor(clock * 6);
+        const me = myId(), live = new Set(), w = Math.max(0.05, 0.1 * view.d / headScale), tk = Math.floor(clock * 6);
         for (const g of ghosts.values()) { g.hull.uniforms.w.value = w; g.hull.uniforms.t.value = tk; }
         for (const a of mp?.avatarList?.() ?? []) { live.add(a.id); ghostFor(a.id, a.head, colourOf(a.id)); }
         const sh = mp?.self?.group?.children?.[0];

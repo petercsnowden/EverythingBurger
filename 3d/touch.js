@@ -33,7 +33,7 @@ export function createTouchUI({ prefs, savePrefs, has, grab, release, throwBall,
         </div>
         <div id="t-coach" hidden>
             <span class="c-left">Drag to <b>walk</b></span>
-            <span class="c-right">Drag to <b>look</b><br>Hold to draw the bow, let go to shoot</span>
+            <span class="c-right">Drag to <b>look</b>${has.toss() ? '<br>Hold to draw the bow, let go to shoot' : ''}</span>
         </div>
         <div id="t-rotate" role="note" hidden><span>Turn your device sideways for the best view</span><button type="button" aria-label="Dismiss">&#10005;</button></div>`;
     document.body.append(root);

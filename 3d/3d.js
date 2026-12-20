@@ -161,7 +161,7 @@ addEventListener('unhandledrejection', e => { if (OOM_TEXT.test(String(e.reason?
 const LITE = (isTouch || iPadOS || insideLaptop || LOWMEM || params.has('lite')) && !params.has('hd');
 const LITE_NOW = () => LITE;
 let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
-try { ULTRA = LITE && (params.has('ultra') || LOWMEM || sessionStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
+try { ULTRA = LITE && (params.has('ultra') || POTATO || LOWMEM || sessionStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
 const modelUrl = u => LITE ? u.replace(/\.glb$/, ULTRA ? '-ultra.glb' : '-lite.glb') : u;
 if (isTouch || iPadOS) {                                    // no pinch-zoom or double-tap zoom of the whole page (the picture and the buttons together); iPhones and iPads need the gesture events stopped by hand
     for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
@@ -1265,8 +1265,8 @@ async function onLoaded(gltf) {
                 } catch (e) { console.warn('PvP unavailable:', e); }
             }
         }
-        // the tie rack (museum only)
-        if (IS_MUSEUM) {
+        // the tie rack (museum only; not in hot potato: nobody is near it, and phones need the memory)
+        if (IS_MUSEUM && !POTATO) {
             try {
                 const { createTies } = await import('./ties.js');
                 const R = MUSEUM.tieRack;
@@ -1287,7 +1287,7 @@ async function onLoaded(gltf) {
                         else if (!isTouch) relockOnClick = true;          // back to the game: one click captures the mouse again
                     } });
             } catch (e) { console.warn('Tie rack unavailable:', e); }
-            if (!PVP && mp) try {                                  // the mirror leaning on the end of the tie rack: see yourself, and press E to pick a camera head
+            if (!PVP && !POTATO && mp) try {                                  // the mirror leaning on the end of the tie rack: see yourself, and press E to pick a camera head
                 const { createMirror } = await import('./mirror.js');
                 const Mi = MUSEUM.mirror;
                 mirror = createMirror({ THREE, scene, camera, player, mp, renderer, spot: { x: Mi.x, y: MUSEUM.spawn.y, z: Mi.z, yaw: Mi.yaw }, isTouch,
