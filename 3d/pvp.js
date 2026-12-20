@@ -110,6 +110,7 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
             case 'end': {
                 sfx.play('pvp_end'); items?.clear(); onRound?.(); phase = 'break'; endAt = performance.now() + m.left; if (m.board) onBoard?.(m.board);
                 const w = m.winners || [];
+                if (w.length && w.includes(mp.name)) { try { const n = (Number(localStorage.getItem('eb_pvpwins')) || 0) + 1; localStorage.setItem('eb_pvpwins', String(n)); if (n >= 3) dispatchEvent(new CustomEvent('eb-sticker', { detail: 7 })); } catch { /* fine */ } }          // (three wins: the warrior)
                 const line = !w.length ? 'No winner this round' : w.length === 1 ? `${esc(w[0])} wins!` : `${w.map(esc).join(' & ')} tie!`;
                 showBanner(`${line}<small>${w.length ? `${m.best} elimination${m.best === 1 ? '' : 's'}` : 'Nobody got an elimination'} · next round soon</small>`, Math.min(m.left, 9000));
                 break;

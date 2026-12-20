@@ -1,4 +1,5 @@
 import { sfx } from './sounds.js';
+import { STICKERS, stickerImage, packRows, splitRegions } from './stickers.js';
 import { createBedroomFx } from './bedroomfx.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -250,14 +251,19 @@ export function createBedroom({ focusAid = null, THREE, scene, root, camera, pla
         const g = new THREE.Group(); g.name = 'laptop_open'; scene.add(g); lapG = g;
         const metal = new THREE.MeshStandardMaterial({ color: 0xb9b9bd, metalness: 0.75, roughness: 0.38 });
         // keyboard deck on top of the closed slab
-        const kc = document.createElement('canvas'); kc.width = 512; kc.height = Math.round(512 * d / w);
-        const k = kc.getContext('2d'); k.fillStyle = '#c9c9cc'; k.fillRect(0, 0, kc.width, kc.height);
-        k.fillStyle = '#1b1b1d'; const kx = 14, ky = 12, kw = kc.width - 28, kh = kc.height * 0.58;
-        const rows = 5, cols = 14, cwid = kw / cols, chei = kh / rows;
-        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) k.fillRect(kx + c * cwid + 1.5, ky + r * chei + 1.5, cwid - 3, chei - 3);
-        k.fillStyle = '#b3b3b7'; k.fillRect(kc.width * 0.33, kc.height * 0.74, kc.width * 0.34, kc.height * 0.2);      // the trackpad
+        const S = 2, kc = document.createElement('canvas'); kc.width = 512 * S; kc.height = Math.round(512 * S * d / w);
+        const k = kc.getContext('2d');
+        const kx = 14 * S, ky = 12 * S, kw = kc.width - 28 * S, kh = kc.height * 0.58, deckBottom = ky + kh;
+        const paintBase = () => {                                        // the keyboard deck without stickers (it is repainted whenever the stickers change)
+            k.fillStyle = '#c9c9cc'; k.fillRect(0, 0, kc.width, kc.height);
+            k.fillStyle = '#1b1b1d';
+            const rows = 5, cols = 14, cwid = kw / cols, chei = kh / rows;
+            for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) k.fillRect(kx + c * cwid + 1.5 * S, ky + r * chei + 1.5 * S, cwid - 3 * S, chei - 3 * S);
+            k.fillStyle = '#b3b3b7'; k.fillRect(kc.width * 0.33, kc.height * 0.74, kc.width * 0.34, kc.height * 0.2);      // the trackpad
+        };
+        paintBase();
         const kt = new THREE.CanvasTexture(kc); kt.colorSpace = THREE.SRGBColorSpace; kt.anisotropy = 4;
-        deck0 = { k, kc, kt };
+        deck0 = { k, kc, kt, paintBase, deckBottom };
         const deck = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.006, d - 0.006), new THREE.MeshStandardMaterial({ map: kt, roughness: 0.55, metalness: 0.2 }));
         deck.rotation.x = -Math.PI / 2; deck.position.set(cx, top + 0.0015, (lapBox.min.z + lapBox.max.z) / 2); g.add(deck);
         // the lid, hinged along the back edge and leaning back about 20 degrees
@@ -271,11 +277,10 @@ export function createBedroom({ focusAid = null, THREE, scene, root, camera, pla
         const scr = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.016, d - 0.02), screenMat); scr.position.set(0, (d - 0.006) / 2 + 0.002, 0.0041); lid.add(scr);
         g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
     }
-    /* stickers on the laptop: the ones everybody in the room has earned, on either side of the trackpad (id -> where it goes) */
-    const STICKER_NAMES = ['Rat', 'Cake', 'Burger', 'Fish', 'Camera', 'Egg'];
-    const slotAt = i => ({ x: [0.07, 0.16, 0.25, 0.75, 0.84, 0.93][i % 6], y: i < 6 ? 0.80 : 0.93 });
-    function drawSticker(k, id, cx, cy, r) {
-        k.save(); k.translate(cx, cy); k.rotate((id * 0.7) % 0.5 - 0.25);
+    /* stickers on the laptop: the ones everybody in the room has earned, packed tightly onto the two palm rests beside the trackpad.
+       Their pictures are in the "stickers" folder (see stickers.js); every picture keeps its own shape, so the packing is not an even grid. */
+    function drawOldArt(k, id, r) {                                      // the original little drawings (used until a sticker has its own picture)
+        k.save(); k.rotate(0);
         k.fillStyle = '#fff'; k.strokeStyle = '#000'; k.lineWidth = 2; k.beginPath(); k.arc(0, 0, r, 0, 7); k.fill(); k.stroke();
         const u = r / 18; k.scale(u, u); k.lineWidth = 2 / u; k.lineJoin = 'round';
         const f = (col) => { k.fillStyle = col; k.fill(); k.stroke(); };
@@ -287,12 +292,42 @@ export function createBedroom({ focusAid = null, THREE, scene, root, camera, pla
         else { k.beginPath(); k.ellipse(0, 1, 9, 12, 0, 0, 7); f('#fff4d6'); k.fillStyle = '#ff6031'; for (const [x, y] of [[-3, -3], [3, 4], [-4, 6]]) { k.beginPath(); k.arc(x, y, 1.8, 0, 7); k.fill(); } }
         k.restore();
     }
+    function drawPlain(k, name, r) {                                     // no picture yet: a white circle with the name
+        k.fillStyle = '#fff'; k.strokeStyle = '#000'; k.lineWidth = Math.max(1.5, r * 0.06); k.beginPath(); k.arc(0, 0, r, 0, 7); k.fill(); k.stroke();
+        k.fillStyle = '#1c1814'; k.textAlign = 'center'; k.textBaseline = 'middle'; k.font = `700 ${Math.max(7, r * 0.34)}px sans-serif`;
+        const words = name.split(' '); words.forEach((wd, i) => k.fillText(wd, 0, (i - (words.length - 1) / 2) * r * 0.4));
+    }
+    const stickerImgs = new Map();
     let stickerSig = '';
+    const imgFor = def => { let e = stickerImgs.get(def.file); if (!e) { e = stickerImage(def.file, () => { stickerSig = ''; }); stickerImgs.set(def.file, e); } return e; };
     function paintStickers() {
-        if (!deck0) return; const list = stickers(); const sig = list.join(',');
+        if (!deck0) return; const list = stickers();
+        const sig = list.join(',') + '|' + [...stickerImgs.values()].map(e => (e.ok ? 1 : 0)).join('');
         if (sig === stickerSig) return; stickerSig = sig;
-        const { k, kc, kt } = deck0, r = kc.width * 0.036;
-        for (const id of list) { if (id >= STICKER_NAMES.length) continue; const p = slotAt(id); drawSticker(k, id, p.x * kc.width, p.y * kc.height, r); }
+        const { k, kc, kt, paintBase, deckBottom } = deck0;
+        paintBase();
+        const defs = list.map(id => STICKERS.find(s => s.id === id)).filter(Boolean);
+        const items = defs.map(def => { const e = imgFor(def); return { def, e, a: e.ok ? e.w / e.h : 1 }; });
+        // the two palm rests, either side of the trackpad (below the keys)
+        const top = deckBottom + kc.height * 0.025, bot = kc.height - kc.height * 0.03, m = kc.width * 0.02;
+        const regions = [{ x: m, y: top, w: kc.width * 0.33 - m * 2, h: bot - top }, { x: kc.width * 0.67 + m, y: top, w: kc.width * 0.33 - m * 2, h: bot - top }];
+        const groups = splitRegions(items, regions);
+        groups.forEach((idx, ri) => {
+            const R = regions[ri], boxes = packRows(idx.map(i => items[i]), R.w, R.h, kc.width * 0.008, R.h * 0.5);
+            idx.forEach((i, bi) => {
+                const it = items[i], b = boxes[bi], cx = R.x + b.x + b.w / 2, cy = R.y + b.y + b.h / 2;
+                k.save(); k.translate(cx, cy);
+                if (it.e.ok) {                                         // (a thin white edge round the picture, like a die-cut sticker)
+                    const o = Math.max(2, kc.width * 0.004);
+                    k.shadowColor = '#fff'; k.shadowBlur = 0;
+                    for (let q = 0; q < 8; q++) { const an = q * Math.PI / 4; k.shadowOffsetX = Math.cos(an) * o + 4000; k.shadowOffsetY = Math.sin(an) * o; k.drawImage(it.e.img, -b.w / 2 - 4000, -b.h / 2, b.w, b.h); }
+                    k.shadowColor = 'transparent'; k.shadowOffsetX = k.shadowOffsetY = 0;
+                    k.drawImage(it.e.img, -b.w / 2, -b.h / 2, b.w, b.h);
+                } else if (it.def.id < 6) { drawOldArt(k, it.def.id, Math.min(b.w, b.h) / 2); }
+                else drawPlain(k, it.def.name, Math.min(b.w, b.h) / 2);
+                k.restore();
+            });
+        });
         kt.needsUpdate = true;
     }
     paintStickers();
@@ -608,6 +643,6 @@ export function createBedroom({ focusAid = null, THREE, scene, root, camera, pla
             else if (hover === fanBlades) setFan(!fanSpin.on); else setLight(!lightOn);
             return true;
         },       // G, while the blades or the light glow orange
-        get fx() { return fx; }, get rec() { return rec; }, get target() { return target; }, get radioParts() { return radio; }, get radioObj() { return radio?.g ?? null; }, get sitting() { return !!seat; }, get lying() { return !!seat?.lying; }, get bedSlot() { return seat?.slot ?? null; }, get stickerNames() { return STICKER_NAMES; }, get lightOn() { return lightOn; }, get laptopOpen() { return lapOpen; }, get screenMat() { return screenMat; },
+        get fx() { return fx; }, get rec() { return rec; }, get target() { return target; }, get radioParts() { return radio; }, get radioObj() { return radio?.g ?? null; }, get sitting() { return !!seat; }, get lying() { return !!seat?.lying; }, get bedSlot() { return seat?.slot ?? null; }, get stickerNames() { return STICKERS.map(x => x.name); }, get deckCanvas() { return deck0?.kc ?? null; }, get lightOn() { return lightOn; }, get laptopOpen() { return lapOpen; }, get screenMat() { return screenMat; },
     };
 }

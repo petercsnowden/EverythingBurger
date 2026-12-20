@@ -61,6 +61,7 @@ export function createRats({ THREE, scene, loader, phys, mp, player, lite = fals
         if (!id || !(n > 0)) { clear(); return; }
         await load();
         clear(); target = id; seed = (seedIn >>> 0) || 1;
+        if (id === mp?.myId) { try { dispatchEvent(new CustomEvent('eb-sticker', { detail: 9 })); } catch { /* fine */ } }          // (rats are following you: Groupies)
         const tp = targetPos(); if (!tp) { target = id; return; }
         for (let i = 0; i < Math.min(MAX, n); i++) rats.push(makeRat(i, tp));
     }

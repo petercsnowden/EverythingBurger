@@ -225,6 +225,7 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
             else {
                 const top = list[0].score, names = list.filter(s => s.score === top).map(s => s.id === me() ? 'You' : s.name);
                 const iWon = list.some(s => s.score === top && s.id === me());
+                if (iWon && list.length > 1) { try { const n = (Number(localStorage.getItem('eb_fishwins')) || 0) + 1; localStorage.setItem('eb_fishwins', String(n)); if (n >= 5) dispatchEvent(new CustomEvent('eb-sticker', { detail: 6 })); } catch { /* fine */ } }          // (a win against other players: five of them earn the goldfish)
                 showBanner(iWon ? (names.length > 1 ? 'You tied for the win!' : 'You win!') : `${names.join(' and ')} won`, `${top} point${top === 1 ? '' : 's'}` + (list.length > 1 ? ` · ${list.slice(0, 4).map(s => `${s.id === me() ? 'You' : s.name} ${s.score}`).join(', ')}` : ''));
             }
             const r = round; setTimeout(() => { if (round === r) { endLive(); round = null; } }, 1500);
@@ -279,7 +280,8 @@ export function createFishGame({ THREE, scene, camera, mp = null, floorY = 5.7, 
         f.dying = true; f.gone = true;
         if (fireworks) fireworks(f.pos, fwColors(f)); else explode(f.pos, f.s.size, f.col);
         sfx.play('fish_hit', { at: f.pos });
-        if (mineHit) { navigator.vibrate?.(15); toast?.(`+${v}`); try { dispatchEvent(new CustomEvent('eb-sticker', { detail: 3 })); } catch { /* fine */ } }
+        try { dispatchEvent(new CustomEvent('eb-sticker', { detail: 3 })); } catch { /* fine */ }          // (shooting any fish earns the Fish sticker)
+        if (mineHit) { navigator.vibrate?.(15); toast?.(`+${v}`); }
     }
 
     /* ---------- where a fish swims: it follows its wavy loop, but is steered round the museum (round walls, through doorways) ---------- */

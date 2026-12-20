@@ -56,7 +56,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     let congaHandler = null, spudHandler = null, hauntHandler = null, paradeHandler = null, profHandler = null, myConga = null;
     /* your name-tag shape and the stickers you have earned (kept in this browser) */
     let myShape = 0; try { const v = parseInt(localStorage.getItem('eb_tagshape'), 10); if (v >= 0 && v < TAG_SHAPES.length) myShape = v; } catch { /* fine */ }
-    let myStickers = []; try { const v = JSON.parse(localStorage.getItem('eb_stickers') || '[]'); if (Array.isArray(v)) myStickers = v.filter(x => Number.isInteger(x) && x >= 0 && x < 12); } catch { /* fine */ }
+    let myStickers = []; try { const v = JSON.parse(localStorage.getItem('eb_stickers') || '[]'); if (Array.isArray(v)) myStickers = v.filter(x => Number.isInteger(x) && x >= 0 && x < 64); } catch { /* fine */ }
     const sendProfile = () => { if (connected && (myShape || myStickers.length)) send({ t: 'prof', tag: myShape, stk: myStickers }); };
 
     const phys = getPhys();
@@ -540,7 +540,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'spud': spudHandler?.(m); break;
             case 'haunt': hauntHandler?.(m.ms ?? 0); break;
             case 'parade': paradeHandler?.(m.id ?? null); break;
-            case 'opok': case 'opno': case 'opforce': case 'opsay': opHandler?.(m); break;
+            case 'opok': case 'opno': case 'opforce': case 'opsay': case 'optally': opHandler?.(m); break;
             case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); a.fadeMats = null; } break; }
             case 'tie': { const a = avatars.get(m.id); if (a) { a.tie = Number.isInteger(m.i) ? m.i : -1; applyTie(a); } break; }
             case 'pose': { const a = avatars.get(m.id); if (a) { setPose(a, m.p, m.y, m.pt); a.guard = !!m.g; } break; }
@@ -887,7 +887,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },
         setGuard(on) { guard = !!on; },
         setOpHandler(f) { opHandler = f; }, setHidden(on) { hidden = !!on; lastPose = ''; },
-        opAuth(key) { send({ t: 'opauth', key }); }, opMove(id, o) { send({ t: 'opmove', id, ...o }); }, opSay(text) { send({ t: 'opsay', text }); }, opAll(o) { send({ t: 'opall', ...o }); }, opSky(o) { send({ t: 'opsky', ...o }); }, opRats(o) { send({ t: 'oprats', ...o }); }, setRatsHandler(f) { ratsHandler = f; if (lastRats) f(lastRats); }, get myId() { return myId; }, posOf(id) { const a = avatars.get(id); return a ? { x: a.pos.x, y: a.pos.y, z: a.pos.z } : null; }, setSkyHandler(f) { skyHandler = f; if (lastSky) f(lastSky); },
+        opAuth(key) { send({ t: 'opauth', key }); }, opMove(id, o) { send({ t: 'opmove', id, ...o }); }, opSay(text) { send({ t: 'opsay', text }); }, opTally() { send({ t: 'optally' }); }, opAll(o) { send({ t: 'opall', ...o }); }, opSky(o) { send({ t: 'opsky', ...o }); }, opRats(o) { send({ t: 'oprats', ...o }); }, setRatsHandler(f) { ratsHandler = f; if (lastRats) f(lastRats); }, get myId() { return myId; }, posOf(id) { const a = avatars.get(id); return a ? { x: a.pos.x, y: a.pos.y, z: a.pos.z } : null; }, setSkyHandler(f) { skyHandler = f; if (lastSky) f(lastSky); },
         avatarAim(id) { const a = avatars.get(id); return a ? { yaw: a.yaw, pitch: a.pitch, g: !!a.guard } : null; },
         avatarPos(id) { return avatars.get(id)?.pos ?? null; },
     };

@@ -50,7 +50,8 @@ export const PVP_SPOTS = [[-42, 5.68, -9], [-56, 5.68, -5], [-50, 5.68, -9], [-5
 
 export class RoomLogic {
     /* options.onRestsChanged(restsObject): called (rarely) when the remembered object positions change, so the host can save them. */
-    constructor({ rests = {}, photos = [], board = [], onRestsChanged = null, onPhotos = null, onBoard = null, now = () => Date.now(), operatorKey = null } = {}) {
+    constructor({ rests = {}, photos = [], board = [], onRestsChanged = null, onPhotos = null, onBoard = null, now = () => Date.now(), operatorKey = null, getTally = null } = {}) {
+        this.getTally = getTally;                             // (asks wherever the votes are kept: only the operator may see it)
         this.operatorKey = operatorKey ? String(operatorKey) : null;          // (the secret that lets a visitor use operator mode; none set means nobody can)
         this.players = new Map();          // id -> { conn, name, pose, tokens, last }
         this.owners = new Map();           // object index -> { id, last, tf }
@@ -174,7 +175,7 @@ export class RoomLogic {
             }
             case 'prof': {                                        // the shape of your name tag and the stickers you have earned
                 const tag = Number.isInteger(m.tag) && m.tag >= 0 && m.tag < 8 ? m.tag : 0;
-                const stk = Array.isArray(m.stk) ? [...new Set(m.stk.filter(x => Number.isInteger(x) && x >= 0 && x < 12))].slice(0, 12) : [];
+                const stk = Array.isArray(m.stk) ? [...new Set(m.stk.filter(x => Number.isInteger(x) && x >= 0 && x < 64))].slice(0, 64) : [];
                 me.prof = { tag, stk };
                 return this.#broadcast({ t: 'prof', id: conn.id, tag, stk }, conn.id);
             }
@@ -253,6 +254,11 @@ export class RoomLogic {
                 const msg = this.rats ? { t: 'rats', ...this.rats } : { t: 'rats', id: null };
                 this.#broadcast(msg);
                 try { conn.send(JSON.stringify(msg)); } catch { /* gone */ }
+                break;
+            }
+            case 'optally': {                                     // the operator asks how the AI Notice votes stand
+                if (!me.op || !this.getTally) return;
+                Promise.resolve(this.getTally()).then(c => { try { conn.send(JSON.stringify({ t: 'optally', ...c })); } catch { /* gone */ } }).catch(() => {});
                 break;
             }
             case 'opsay': {                                       // the operator says something to everyone

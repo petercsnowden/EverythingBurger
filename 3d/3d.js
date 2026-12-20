@@ -1074,15 +1074,63 @@ let fish = null, toss = null, fwToss = null, wall = null, weather = null, ties =
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let conga = null, potato = null, haunt = null, parade = null, skyfx = null;       // conga lines, egg hot potato, haunting, rat parade, rare skies
-const STICKERS = ['Rat', 'Cake', 'Burger', 'Fish', 'Camera', 'Egg'];
+import { stickerName, MAX_STICKERS, STICKERS as STICKER_DEFS, stickerImage } from './stickers.js';
 const localStk = (() => { try { const v = JSON.parse(localStorage.getItem('eb_stickers') || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })();
 function earnSticker(id) {                      // a sticker for the laptop: earned once, kept in this browser
     let fresh = false;
     if (mp?.addSticker) fresh = mp.addSticker(id);
     else if (!localStk.includes(id)) { localStk.push(id); try { localStorage.setItem('eb_stickers', JSON.stringify(localStk)); } catch { /* fine */ } fresh = true; }
-    if (fresh) { toast(`New laptop sticker: ${STICKERS[id]}`, 2600); sfx.play('sticker_earned'); }
+    if (fresh) { toast(`New laptop sticker: ${stickerName(id)}`, 2600); sfx.play('sticker_earned'); slapSticker(id); }
 }
+
+/* the sticker slaps onto the screen: it flies in big, hits with a squash, wobbles, stays a moment, then peels away */
+{
+    const st = document.createElement('style');
+    st.textContent = `#slap{position:fixed;left:50%;top:44%;z-index:60;pointer-events:none;transform:translate(-50%,-50%);}
+#slap .s{display:block;max-width:min(62vw,300px);max-height:min(42vh,300px);filter:drop-shadow(0 0 0 #fff) drop-shadow(3px 0 0 #fff) drop-shadow(-3px 0 0 #fff) drop-shadow(0 3px 0 #fff) drop-shadow(0 -3px 0 #fff) drop-shadow(0 8px 10px rgba(0,0,0,.35));animation:slap 4s both;transform-origin:50% 50%}
+#slap .f{width:min(46vw,220px);height:min(46vw,220px);border-radius:50%;background:#fff;border:4px solid #000;display:flex;align-items:center;justify-content:center;text-align:center;font:700 26px Averia Libre,sans-serif;color:#1c1814;animation:slap 4s both;box-shadow:0 8px 14px rgba(0,0,0,.35)}
+@keyframes slap{0%{transform:scale(3.2) rotate(-18deg);opacity:0}9%{transform:scale(3.2) rotate(-18deg);opacity:1}17%{transform:scale(.82,.7) rotate(5deg)}24%{transform:scale(1.07,1.1) rotate(-4deg)}32%{transform:scale(1) rotate(3deg)}30%,85%{transform:scale(1) rotate(-2deg)}100%{transform:translate(0,-30px) scale(1.05) rotate(-6deg);opacity:0}}`;
+    document.head.appendChild(st);
+    setTimeout(() => { try { for (const d of STICKER_DEFS) stickerImage(d.file); } catch { /* fine */ } }, 8000);   // (pictures fetched quietly so they are ready to slap)
+    var slapSticker = id => {
+        try {
+            const def = STICKER_DEFS.find(d => d.id === id); if (!def) return;
+            document.getElementById('slap')?.remove();
+            const box = document.createElement('div'); box.id = 'slap';
+            const e = stickerImage(def.file);
+            const show = () => {
+                if (e.ok) { const im = document.createElement('img'); im.className = 's'; im.src = e.img.src; box.appendChild(im); }
+                else { const f = document.createElement('div'); f.className = 'f'; f.textContent = def.name; box.appendChild(f); }
+                document.body.appendChild(box); setTimeout(() => box.remove(), 4100);
+            };
+            if (e.ok) show(); else setTimeout(show, 120);                     // (a moment for the picture to be found; otherwise the plain circle)
+        } catch { /* fine */ }
+    };
+}
+
 addEventListener('eb-sticker', e => earnSticker(e.detail));
+/* Two achievements that are found by looking at the world now and then: three cans stacked on each other (bedroom), and the Jenga tower knocked over (museum) */
+{
+    const cb = new THREE.Box3(), prev = new Map(); let canH = 0;
+    setInterval(() => {
+        try {
+            if (!entered || !phys?.chairs) return;
+            if (!IS_MUSEUM) {                                                  // cans: one resting right on top of another, three high, and not moving
+                const cans = phys.chairs.filter(it => /^can(\d|\.|$)/i.test(it.node?.name ?? '')).map(it => { cb.setFromObject(it.node); const c = cb.getCenter(new THREE.Vector3()), sz = cb.getSize(new THREE.Vector3()); return { c, h: sz.y, w: Math.max(sz.x, sz.z), id: it.node.uuid }; });
+                const still = cans.filter(c => { const p = prev.get(c.id); prev.set(c.id, c.c.clone()); return p && p.distanceTo(c.c) < 0.01; });
+                if (!still.length) return;
+                canH = canH || Math.min(...still.map(c => c.h));
+                const on = (a, b) => { const dy = b.c.y - a.c.y; return Math.hypot(b.c.x - a.c.x, b.c.z - a.c.z) < a.w * 0.6 && dy > canH * 0.75 && dy < canH * 1.4; };     // (b sits on a)
+                for (const a of still) for (const b of still) if (a !== b && on(a, b)) for (const c of still) if (c !== a && c !== b && on(b, c)) { earnSticker(10); return; }
+            } else if (!PVP && !POTATO) {                                      // jenga: a good number of blocks well away from where the tower stands
+                const J = MUSEUM.jenga; let away = 0;
+                for (const it of phys.chairs) { if (!it.jenga) continue; const t = it.body.translation(); if (Math.hypot(t.x - J.x, t.z - J.z) > 0.75) away++; }
+                if (away >= 9) earnSticker(11);
+            }
+        } catch { /* fine */ }
+    }, 700);
+}
+
 try {                                          // a sticker for having visited the bedroom, the museum and the arena
     const key = PVP ? 'pvp' : POTATO ? 'museum' : IS_MUSEUM ? 'museum' : 'room', seen = new Set(JSON.parse(localStorage.getItem('eb_visited') || '[]')); seen.add(key);
     localStorage.setItem('eb_visited', JSON.stringify([...seen]));
@@ -1146,7 +1194,7 @@ async function onLoaded(gltf) {
             outOfBounds: (PVP || POTATO) && museum.boundary ? (() => { const bb = new THREE.Box3().setFromObject(museum.boundary).expandByScalar(5); return (x, z) => !(x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z); })() : null,      // (and too far from the museum counts as out)
             scenery: [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
             room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - (PVP || POTATO ? 22 : MUSEUM.fallLimit),
-            respawn: MUSEUM.respawn, onRespawn: () => { sfx.play('fall'); if (POTATO) { if (potatoGame) potatoGame.onFall(); else placeStart(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } if (PVP && mp) { if (pvp?.playing) mp.sendFall(); else respawnInArena(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); },
+            respawn: MUSEUM.respawn, onRespawn: () => { sfx.play('fall'); if (POTATO) { if (potatoGame) potatoGame.onFall(); else placeStart(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } if (PVP && mp) { if (pvp?.playing) mp.sendFall(); else respawnInArena(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); earnSticker(12); },
             playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
         };
     } else {
@@ -2707,6 +2755,7 @@ function frame() {
     if (!IS_MUSEUM && bedroom) { const q = new URLSearchParams(location.search).get('night'), n = Math.max(0, Math.min(1, q !== null ? +q || 0 : (outside?.skyNight ?? nightAt(Date.now())))); if (Math.abs(n - sunNight) > 0.02) { sunNight = n; applyLights(); sun.intensity = SUN.intensity / (sunParts.length ? SUN_PARTS : 1) * (1 - n); for (const l of sunParts) l.intensity = SUN.intensity / SUN_PARTS * (1 - n); } }
     skyfx?.update(dt, { night: weatherNight, cloud: weather?.cloud ?? 0, kind: weather?.kind ?? 'clear', forced: weather?.forcedNight ?? null, entered });
     if (mp?.myTie === 9) earnSticker(1);
+    if (mp && mp.myTie >= 0) earnSticker(8);                                    // (any tie at all: Well Groomed)
     ties?.update(dt); mirror?.update();
     flashlights?.update(dt);
     clouds?.update(dt, weather?.cloud ?? 0, weather?.dark ?? 0, weather?.fogK ?? 0, weather?.haze ?? null);
