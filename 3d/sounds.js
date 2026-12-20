@@ -161,11 +161,20 @@ const songs = new Map();                   // name -> { src, gain }  (a record t
 try { muted = localStorage.getItem('eb_muted') === '1'; } catch { /* fine */ }
 const _p = [0, 0, 0], _fw = [0, 0, 0];
 
+/* three volume groups the sound menu controls: music (records, radio, songs), ambience (weather, fan) and effects (everything else) */
+const CATS = ['music', 'ambience', 'effects'], buses = {}, vols = { music: 1, ambience: 1, effects: 1 };
+try { Object.assign(vols, JSON.parse(localStorage.getItem('eb_vol') || '{}')); } catch { /* fine */ }
+const catOf = n => /^(music_|radio_|record_)/.test(n) ? 'music' : /^(rain|wind|thunder|fan_hum|lightning)/.test(n) ? 'ambience' : 'effects';
+/* a live internet radio stream (a plain audio element: the browser plays it straight from the station) */
+const live = { el: null, url: '', vol: 1 };
+const applyLive = () => { if (live.el) live.el.volume = muted ? 0 : Math.max(0, Math.min(1, 0.6 * live.vol * (vols.music ?? 1))); };
+const busFor = n => buses[catOf(n)] || master;
 function ensureCtx() {
     if (ctx) return ctx;
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
     try { ctx = new AC(); } catch { return null; }
     master = ctx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ctx.destination);
+    for (const c of CATS) { const g = ctx.createGain(); g.gain.value = vols[c]; g.connect(master); buses[c] = g; }
     return ctx;
 }
 async function load(name) {
@@ -205,12 +214,13 @@ function playlist(self, name, on, volume) {
     if (on && !L.src) {
         const loaded = names.filter(n => buffers.get(n));
         if (!loaded.length) { if (!L.tried) { L.tried = true; Promise.all(names.map(load)).then(() => { if (L.want && names.some(n => buffers.get(n))) self.loop(name, true, L.vol); }); } return; }      // (no song has any sound in it yet: nothing to play, and no retrying in circles)
-        L.idx = (L.idx + 1) % loaded.length;
+        const first = L.idx < 0;                                                  // (joining: begin at a random song, part-way through it, so regular visitors don't always hear the same opening)
+        L.idx = first ? Math.floor(Math.random() * loaded.length) : (L.idx + 1) % loaded.length;
         const src = ctx.createBufferSource(); src.buffer = buffers.get(loaded[L.idx]); src.loop = loaded.length === 1;
-        L.gain ??= Object.assign(ctx.createGain(), {}); if (!L.gainOn) { L.gain.gain.value = 0; L.gain.connect(master); L.gainOn = true; }
+        L.gain ??= Object.assign(ctx.createGain(), {}); if (!L.gainOn) { L.gain.gain.value = 0; L.gain.connect(busFor(name)); L.gainOn = true; }
         src.connect(L.gain);
         src.onended = () => { if (L.src === src) { L.src = null; if (L.want) self.loop(name, true, L.vol); } };      // (the song is over: the next one starts)
-        L.src = src; src.start();
+        L.src = src; src.start(0, first ? Math.random() * 0.9 * src.buffer.duration : 0);
     }
     if (L.gain) L.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.25);
     if (!on && L.src) { const s = L.src; L.src = null; s.onended = null; setTimeout(() => { try { s.stop(); } catch { /* already stopped */ } }, 900); }
@@ -225,7 +235,7 @@ export const sfx = {
         if (started) return; started = true;
         if (!ensureCtx()) return;
         ctx.resume?.();
-        Promise.all(Object.keys(SOUNDS).map(load)).then(() => { ready = true; for (const [n, l] of loops) if (l.want) this.loop(n, true, l.vol); });
+        Promise.all(Object.keys(SOUNDS).map(load)).then(() => { ready = true; for (const [n, l] of loops) if (l.want) this.loop(n, true, l.vol); for (const [n, L] of lists) if (L.want && !L.src) this.loop(n, true, L.vol); });      // (the background music too: it asked to start while its file was still downloading)
     },
     /** Make the background music quieter (1 = normal, 0.3 = much quieter) for a reason of your own, like 'radio'. Set it back to 1 when the reason is over. */
     setDuck(key, mult) {
@@ -234,7 +244,23 @@ export const sfx = {
     },
     get debug() { return { ctx: ctx?.state, started, loaded: [...buffers].filter(([, b]) => b).map(([n]) => n), tried: buffers.size }; },
     get muted() { return muted; },
-    setMuted(m) { muted = !!m; try { localStorage.setItem('eb_muted', muted ? '1' : '0'); } catch { /* fine */ } if (master) master.gain.value = muted ? 0 : 1; },
+    /** Tune in to a live stream (url) or switch it off. volume 0..1. onFail() is called if the stream cannot be played (offline, blocked, a dead address). */
+    liveStream(url, on, volume = 1, onFail = null) {
+        live.vol = volume;
+        if (!on) { if (live.el) { const e = live.el; live.el = null; live.url = ''; try { e.pause(); e.removeAttribute('src'); e.load(); } catch { /* fine */ } } return; }
+        if (live.el && live.url === url) { applyLive(); return; }
+        if (live.el) this.liveStream('', false);
+        const el = new Audio(); el.preload = 'none'; el.src = url; live.el = el; live.url = url;
+        let failed = false; const fail = () => { if (failed || live.el !== el) return; failed = true; this.liveStream('', false); onFail?.(); };
+        el.addEventListener('error', fail);
+        applyLive();
+        el.play().catch(fail);
+    },
+    get liveOn() { return !!live.el; },
+    /** The volume of a group ('music', 'ambience' or 'effects'), 0..1; it is remembered between visits. */
+    volume(cat) { return vols[cat] ?? 1; },
+    setVolume(cat, v) { if (!(cat in vols)) return; vols[cat] = Math.max(0, Math.min(1, +v || 0)); try { localStorage.setItem('eb_vol', JSON.stringify(vols)); } catch { /* fine */ } if (buses[cat]) buses[cat].gain.setTargetAtTime(vols[cat], ctx.currentTime, 0.05); applyLive(); },
+    setMuted(m) { muted = !!m; try { localStorage.setItem('eb_muted', muted ? '1' : '0'); } catch { /* fine */ } if (master) master.gain.value = muted ? 0 : 1; applyLive(); },
     toggleMute() { this.setMuted(!muted); return muted; },
     /** Play a sound once. options: { at: {x,y,z} where it happens, volume: multiplier, rate: pitch multiplier, delay: seconds } */
     play(name, o = {}) {
@@ -259,7 +285,7 @@ export const sfx = {
         }
         const mf = o.muffle ?? muffles.get(name) ?? 0;
         if (mf > 0.01) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 0.4; f.frequency.value = muffleHz(mf); node.connect(f); node = f; vol *= 1 - 0.4 * mf; }
-        g.gain.value = vol; src.connect(g); node.connect(master);
+        g.gain.value = vol; src.connect(g); node.connect(busFor(name));
         src.start(t0);
         return src;
     },
@@ -275,7 +301,7 @@ export const sfx = {
             const buf = buffers.get(name);
             if (!buf) { if (!buffers.has(name)) load(name).then(() => { if (s.want) this.song(name, true, s.vol); }); return; }
             s.gain = ctx.createGain(); s.gain.gain.value = 0; const src = ctx.createBufferSource(); src.buffer = buf;
-            src.connect(s.gain); s.gain.connect(master); s.src = src; src.onended = () => { if (s.src === src) s.src = null; }; src.start();
+            src.connect(s.gain); s.gain.connect(busFor(name)); s.src = src; src.onended = () => { if (s.src === src) s.src = null; }; src.start();
         }
         s.gain.gain.setTargetAtTime(muted ? 0 : def[0] * volume, ctx.currentTime, 0.1);
     },
@@ -299,7 +325,7 @@ export const sfx = {
             l.gain = ctx.createGain(); l.gain.gain.value = 0;
             l.src = ctx.createBufferSource(); l.src.buffer = buf; l.src.loop = true;
             l.filter = ctx.createBiquadFilter(); l.filter.type = 'lowpass'; l.filter.Q.value = 0.4; l.filter.frequency.value = muffleHz(muffles.get(name) || 0);
-            l.src.connect(l.gain); l.gain.connect(l.filter); l.filter.connect(master); l.src.start();
+            l.src.connect(l.gain); l.gain.connect(l.filter); l.filter.connect(busFor(name)); l.src.start(0, /^radio_/.test(name) ? Math.random() * buf.duration : 0);          // (a radio station is always already on air: you tune in part-way through)
         }
         if (l.gain) l.gain.gain.setTargetAtTime(target * (1 - 0.4 * (muffles.get(name) || 0)), ctx.currentTime, 0.25);
         if (!on && l.src) { const s = l.src; l.src = null; setTimeout(() => { try { s.stop(); } catch { /* already stopped */ } }, 900); }

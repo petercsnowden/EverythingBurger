@@ -403,7 +403,9 @@ export function createTies({ THREE, scene, camera, player, mp, loader = null, sp
             apply(h);
         }
     }
-    return { update, makeWorn, group: root,  get near() { return near; }, get worn() { return worn; }, get open() { return boxOpen; }, openBox, closeBox };
+    const hlParts = [];                // the hanging ties (what lights up orange when you look at the rack: the ties, not the rack)
+    const hlNodes = () => { hlParts.length = 0; for (const h of hangers) if (h) hlParts.push(h.pivot); return hlParts; };
+    return { update, makeWorn, group: root, get hlNodes() { return hlNodes(); },  get near() { return near; }, get worn() { return worn; }, get open() { return boxOpen; }, openBox, closeBox };
 }
 
 

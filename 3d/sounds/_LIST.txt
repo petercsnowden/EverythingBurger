@@ -58,7 +58,7 @@ door.mp3                  you leave through a door
 ui_click.mp3              you press any button on the screen
 music_room.mp3            LOOP: background music or room sound in the bedroom
 music_museum.mp3          LOOP: background music or sound in the museum
-music_pvp.mp3             LOOP: background music in the PvP arena
+music_pvp.mp3             LOOP: background music in the PvP arena - anxious battle for sanity - antonio sanchez. thelonious monk performed by antonio sanchez
 
 MORE SOUNDS (empty placeholders):
 rat_squeak.mp3            a rat sits up and looks at someone (the swarm)

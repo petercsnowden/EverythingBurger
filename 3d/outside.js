@@ -6,7 +6,7 @@
    so a burst appears over the same spot of the little museum as it does over the real one. */
 
 import { drawTag } from './tagshapes.js';
-import { weatherAt } from './weather.js';
+import { weatherAt, nightAt } from './weather.js';
 
 export const OUTSIDE = {
     // The bedroom is the room inside the museum's west gable tower (the one over the "My bedroom" door), and its window is that tower's
@@ -238,12 +238,28 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
     const HAZE_COL = new THREE.Color(0xb8bcc4), STORM_COL = new THREE.Color(0x3a3f4a), tmpC = new THREE.Color();
     const testKind = new URLSearchParams(location.search).get('weather');                 // (?weather=rain and so on works for the window too)
     function skyKind() { return WX[testKind] ? testKind : (skyOver?.weather ?? weatherAt(Date.now())); }
+    /* night: the sky picture is dimmed to deep blue and a scatter of stars comes out (the live view; a photo gets the dimmed sky) */
+    const nightParam = new URLSearchParams(typeof location !== 'undefined' ? location.search : '').get('night');
+    const nightNow = () => nightParam !== null ? Math.max(0, Math.min(1, +nightParam || 0)) : (skyOver?.night ?? nightAt(Date.now()));
+    const starGeo = new THREE.BufferGeometry(), NSTAR = lite ? 90 : 260, sp = new Float32Array(NSTAR * 3);
+    for (let i = 0; i < NSTAR; i++) { let x, y, z, l; do { x = Math.random() * 2 - 1.2; y = Math.random() * 0.9 + 0.03; z = Math.random() * 2 - 1; l = Math.hypot(x, y, z); } while (l > 1 || l < 0.2); sp.set([x / l * 900, y / l * 900, z / l * 900], i * 3); }
+    starGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    const starMat = new THREE.PointsMaterial({ color: 0xfff6dc, size: 2.6, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false });
+    const stars = new THREE.Points(starGeo, starMat); stars.name = 'window_stars'; stars.visible = false; stars.frustumCulled = false; stars.renderOrder = -9; stars.raycast = () => {}; scene.add(stars);
+    let nightMats = null, nightDimShown = 0;
     function wxUpdate(dt, now) {
         if (now - wxKind.t > 1) { wxKind.t = now; const k = skyKind(); if (k !== wxKind.name) { wxKind.name = k; } const g = WX[k] ?? WX.clear; for (let i = 0; i < 5; i++) wxGoal[i] = g[i]; }
         const kb = wxFirst ? 1 : Math.min(1, dt / 8); wxFirst = false;                          // (about eight seconds to turn from one weather into the next)
         let still = true; for (let i = 0; i < 5; i++) { const d = wxGoal[i] - wxNow[i]; if (Math.abs(d) > 0.002) { wxNow[i] += d * kb; still = false; } else wxNow[i] = wxGoal[i]; }
         const [rain, snow, cloud, dark, mist] = wxNow;
-        if (domeLive) { const g = 1 - 0.38 * cloud - 0.34 * dark; domeLive.color.setRGB(g * (1 - 0.06 * cloud), g * (1 - 0.03 * cloud), g); if (domeGlow) domeGlow.emissiveIntensity = g; }
+        const nt = nightNow(), nr = 1 - nt * 0.93, ng = 1 - nt * 0.9, nb = 1 - nt * 0.78;                      // (night multiplies the sky down to a deep blue)
+        if (domeLive) { const g = 1 - 0.38 * cloud - 0.34 * dark; domeLive.color.setRGB(g * (1 - 0.06 * cloud) * nr, g * (1 - 0.03 * cloud) * ng, g * nb); if (domeGlow) { domeGlow.emissiveIntensity = g; domeGlow.emissive.setRGB(nr, ng, nb); } }
+        if (Math.abs(nt - nightDimShown) > 0.02) {                                   // the museum itself is dimmer at night
+            nightDimShown = nt;
+            if (!nightMats) { nightMats = new Map(); view.traverse(o => { if (o.isMesh && o !== dome) for (const m of [].concat(o.material)) if (m && m.color && !nightMats.has(m)) nightMats.set(m, m.color.clone()); }); }
+            const k = 1 - 0.92 * Math.pow(nt, 0.7); for (const [m, c0] of nightMats) m.color.copy(c0).multiplyScalar(k);
+        }
+        stars.position.copy(camera.position); stars.visible = nt > 0.25 && !photoOn; starMat.opacity = Math.max(0, Math.min(1, (nt - 0.25) * 1.5)) * Math.max(0, 1 - cloud * 1.3 - mist);
         const hz = Math.min(0.75, mist * 0.62 + cloud * 0.22 + dark * 0.2);
         haze.visible = hz > 0.01 && !photoOn; if (haze.visible) { hazeMat.color.copy(HAZE_COL).lerp(STORM_COL, dark * 0.8); hazeMat.opacity = Math.min(0.9, hz + flash * 0.5); if (flash > 0) hazeMat.color.lerp(tmpC.setRGB(1, 1, 1), flash); }
         const on = (rain > 0.02 || snow > 0.02) && !photoOn; wx.visible = on;
@@ -335,6 +351,6 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
         },
         setPhotoMode(on) { photoOn = on; wx.visible = haze.visible = false; try { photoWeather(on); } catch (e) { console.warn('window weather for the photo:', e); } fwGroup.visible = !on; if (dome) dome.material = on ? domeGlow : domeLive; },          // (no fireworks in a photo: the path tracer can't draw them)
         get bursts() { return bursts.length; },
-        dispose() { stopped = true; scene.remove(wx, haze); sfx?.loop?.('rain', false); try { ws?.close(); } catch { /* fine */ } },
+        dispose() { stopped = true; scene.remove(wx, haze, stars); sfx?.loop?.('rain', false); try { ws?.close(); } catch { /* fine */ } },
     };
 }

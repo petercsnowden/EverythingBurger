@@ -9,7 +9,9 @@ import RAPIER from './lib/rapier.es.js';
 const G_PLAYER = 0x0001FFFB;   // collides with everything except small props (they'd just get in the way of walking)
 const G_SMALL  = 0x0004FFF6;   // small props: collide with furniture, chairs and each other, but not with the visitor
 const G_HATS   = 0x0200FDF6;   // the mannequin head and its hats: they collide with everything small but not with each other (they start out overlapping, worn)
-const G_CHAIR  = 0x0002FFF7;   // chairs: collide with everything except the visitor-only blockers below
+const G_CHAIR  = 0x0002F7F7;   // chairs: collide with everything except the visitor-only blockers below
+const G_NO_CHAIR = 0x0800FFFD;   // the bed's detailed shape: everything touches it except chairs (they use a few plain boxes instead, which is far cheaper)
+const G_CHAIR_ONLY = 0x10000002;   // plain boxes that only chairs feel
 const G_PLAYER_ONLY = 0x00080001;   // invisible blockers that stop the visitor walking into furniture (nothing else sees them)
 const G_RAY    = 0x0010FFF7;   // pick rays ignore those blockers
 const G_BARRIER = 0x0020FFFF;  // the museum's invisible wall: solid to everything that moves, but invisible to focus rays
@@ -112,7 +114,13 @@ export async function createPhysics({
     for (const o of solidBoxes) fixedBox(o.minX, o.maxX, o.minY, o.maxY, o.minZ, o.maxZ, 0.8, o.playerOnly ? G_PLAYER_ONLY : undefined);
     for (const f of floorPads) fixedBox(f.minX, f.maxX, f.top - 0.4, f.top, f.minZ, f.maxZ, 0.9);
     const tStatic = performance.now();
-    for (const node of statics) addStaticNode(node);
+    const bedBounds = new THREE.Box3(), BEDISH = /bed|mattress|pillow|blanket|sheet|duvet|quilt/i;
+    for (const node of statics) {
+        const bedish = !!room && BEDISH.test(node.name);
+        if (bedish) { node.updateWorldMatrix(true, true); bedBounds.union(new THREE.Box3().setFromObject(node)); }
+        addStaticNode(node, false, bedish ? G_NO_CHAIR : undefined);
+    }
+    if (!bedBounds.isEmpty()) { fixedBox(bedBounds.min.x, bedBounds.max.x, Math.max(bedBounds.min.y, floorTop), Math.min(bedBounds.max.y, floorTop + 0.9), bedBounds.min.z, bedBounds.max.z, 0.6, G_CHAIR_ONLY); console.log('physics: the bed is a plain box for chairs'); }
     for (const s of scenery) if (s.node) addStaticNode(s.node, true, G_SCENERY, s.tag);
     let escapeBox = null;      // a block outside this (or far below) has got out of the structure
     if (boundary) {
@@ -274,16 +282,16 @@ export async function createPhysics({
 
     function addChairBody(node, mass) {
         let boxes = [];
-        for (const cell of [0.04, 0.055, 0.075, 0.1]) {       // coarser until it's a sensible number of boxes
+        for (const cell of [0.04, 0.055, 0.075, 0.1, 0.13]) {       // coarser until it's a sensible number of boxes (fewer boxes: a chair sliding against the bed's many triangles costs much less)
             boxes = voxelBoxes(node, cell);
-            if (boxes.length <= 450) break;
+            if (boxes.length <= 150) break;
         }
         if (!boxes.length) return null;
         const all = new THREE.Box3();
         for (const b of boxes) all.expandByPoint(_v.set(b.minX, b.minY, b.minZ)).expandByPoint(_v.set(b.maxX, b.maxY, b.maxZ));
         const c = all.getCenter(new THREE.Vector3());
         const body = world.createRigidBody(
-            RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setLinearDamping(0.6).setAngularDamping(2.5).enabledRotations(false, true, false).setCanSleep(true),
+            RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setLinearDamping(0.6).setAngularDamping(2.5).enabledRotations(false, true, false).setCanSleep(true),          // (a light kind of continuous collision: a chair dragged quickly can't slip into a wall, without slowing things down against the bed)
         );
         const each = mass / boxes.length;
         let first = null;
@@ -607,15 +615,32 @@ export async function createPhysics({
             const ty = tyHold !== null ? tyHold : grabbed.small ? Math.max(camPos.y + camDir.y * grabDist, floorTop + 0.1)
                 : grabbed.block ? Math.max(camPos.y + camDir.y * grabDist, (grabbed.floorY ?? floorTop) + grabbed.halfY + 0.02) + (grabOff ? grabOff.y : 0)
                 : grabbed.startY + 0.12;
-            const k = grabbed.small ? 14 : grabbed.jenga ? 6 : grabbed.block ? 7 : 9, vmax = grabbed.small ? 6 : grabbed.jenga ? 2.0 : grabbed.block ? 4 : 5;     // (a Jenga block is drawn out slowly, so the tower can survive)
+            const k = grabbed.small ? 14 : grabbed.jenga ? 6 : grabbed.block ? 7 : 9, vmax = grabbed.small ? 6 : grabbed.jenga ? 2.0 : grabbed.block ? 4 : 3.2;     // (a Jenga block is drawn out slowly, so the tower can survive)
             let vx = (tx - t.x) * k, vy = (ty - t.y) * k, vz = (tz - t.z) * k;
             const s = Math.hypot(vx, vy, vz);
             if (s > vmax) { vx *= vmax / s; vy *= vmax / s; vz *= vmax / s; }
-            b.setLinvel({ x: vx, y: vy, z: vz }, true);
+            b.setLinvel({ x: vx, y: vy, z: vz }, true); grabbed.pull = Math.hypot(vx, vy, vz);
             const w = b.angvel();
             if (!grabbed.hold) { const aw = grabbed.jenga ? 0.5 : 0.8; b.setAngvel({ x: w.x * aw, y: w.y * (grabbed.jenga ? 0.6 : 0.9), z: w.z * aw }, true); }      // (a flashlight in the hand steers its own turning)
         }
         world.step();
+        for (const ch of items) {                // a chair that is lodged in something goes back to where it last moved freely (instead of waiting for a reset)
+            if (ch.small || ch.block) continue;
+            const b = ch.body, t = b.translation();
+            if (t.y !== t.y || t.y < floorTop - 2) { if (grabbed === ch) release(); putBack(ch); continue; }
+            const l = b.linvel(), sp = Math.hypot(l.x, l.y, l.z);
+            ch.goodT = (ch.goodT ?? 0) + dt;
+            const pulling = grabbed === ch && (ch.pull ?? 0) > 1.0;
+            if (pulling && sp < 0.2) ch.stuckT = (ch.stuckT ?? 0) + dt; else ch.stuckT = 0;
+            if (sp > 0.3 && sp < 6) { if (ch.goodT > 0.25 && !ch.stuckT) { ch.good = { x: t.x, y: t.y, z: t.z, r: b.rotation() }; ch.goodT = 0; } }
+            if (ch.stuckT > 1.0) {
+                ch.stuckT = 0;
+                if (grabbed === ch) release();
+                if (ch.good) { b.setTranslation({ x: ch.good.x, y: ch.good.y + 0.02, z: ch.good.z }, true); b.setRotation(ch.good.r, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); b.wakeUp(); }
+                else putBack(ch);
+                ch.synced = false;
+            }
+        }
         if (escapeBox) {                        // safety net: a block that left the structure puts the whole pile back
             for (const it of items) {
                 if (!it.block) continue;

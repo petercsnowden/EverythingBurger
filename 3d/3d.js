@@ -405,7 +405,8 @@ function setPlainGlass(on) {                              // real see-through gl
 }
 const perf = createPerf({
     renderer, params, toast,
-    startTier: LITE || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4 ? 1 : 0,
+    startTier: 1,          // medium is the usual level, and the best one it ever picks by itself (High is only for visitors who choose it from the "?" menu)
+    initialTier: (() => { try { const v = localStorage.getItem('eb_gfx'); return v === null ? null : Number(v); } catch { return null; } })(),
     onTier: tier => {
         perfScale = tier.scale * (ULTRA ? 0.9 : 1); perfShadowEvery = tier.shadowEvery; perfPlainGlass = tier.plainGlass || LITE;
         renderer.shadowMap.autoUpdate = tier.shadowEvery === 1;
@@ -474,18 +475,18 @@ function softenSun(on) {
     if (!on) {
         sunParts.forEach(l => scene.remove(l));
         sunParts = [];
-        sun.intensity = SUN.intensity;
+        sun.intensity = SUN.intensity * (1 - sunNight);
         return;
     }
     if (sunParts.length || SUN.softness <= 0) return;
-    sun.intensity = SUN.intensity / SUN_PARTS;
+    sun.intensity = SUN.intensity / SUN_PARTS * (1 - sunNight);
     const toSun = sun.position.clone().sub(sun.target.position).normalize();
     const u = new THREE.Vector3().crossVectors(toSun, Math.abs(toSun.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize();
     const v = new THREE.Vector3().crossVectors(toSun, u);
     const R = Math.tan(THREE.MathUtils.degToRad(SUN.softness) / 2);
     for (let i = 1; i < SUN_PARTS; i++) {
         const r = R * Math.sqrt(i / (SUN_PARTS - 1)), a = i * 2.39996;
-        const l = new THREE.DirectionalLight(SUN.color, SUN.intensity / SUN_PARTS);
+        const l = new THREE.DirectionalLight(SUN.color, SUN.intensity / SUN_PARTS * (1 - sunNight));
         l.position.copy(sun.target.position).addScaledVector(toSun.clone().addScaledVector(u, Math.cos(a) * r).addScaledVector(v, Math.sin(a) * r).normalize(), SUN.distance);
         l.target = sun.target;
         l.castShadow = false;
@@ -736,6 +737,7 @@ function setupMuseum(root) {
      sunElev / sunAz   height and compass direction of the added sun (only used when the model has no sun)
      lights   multiplier for the lamps in the model            fill   the soft fill light */
 const LIGHTS = { sky: MUSEUM.skyGlow, skyWarm: 0, sun: null, sunWarm: 0.5, sunElev: 30, sunAz: 200, lights: 1, fill: MUSEUM.fill };
+let sunNight = 0;                                          // (the bedroom has no weather system: this is how night it is outside its window, so the sun stops shining in at night)
 let weatherDim = 0, weatherDark = 0, weatherNight = 0;     // cloud cover (0 clear ... 1 overcast), how stormy-dark it is, and how night it is (all set by weather.js)
 const fillSky0 = fill.color.clone(), fillGround0 = fill.groundColor.clone(), moonSky = new THREE.Color(0x8ea6ff), moonGround = new THREE.Color(0x232a48);
 let sunLight = null, sunFound = false, sunBase = 1, sunBaseColor = new THREE.Color(1, 1, 1);
@@ -763,7 +765,7 @@ function applyLights() {
     for (const b of lightBase) b.light.intensity = b.base * lt.lights * (b.outdoor ? day * (1 - 0.3 * weatherDim - 0.42 * weatherDark) : 1);
     if (sunLight) {
         const tint = warmTint(lt.sunWarm);
-        const amount = (lt.sun ?? (sunFound ? 1 : 0)) * (1 - 0.85 * weatherDim) * (1 - weatherNight);
+        const amount = (lt.sun ?? (sunFound ? 1 : 0)) * (1 - 0.85 * weatherDim) * (1 - Math.max(weatherNight, sunNight));
         if (sunFound) {
             sunLight.intensity = sunBase * amount;
             sunLight.color.copy(sunBaseColor).multiply(tint);
@@ -1001,8 +1003,33 @@ function setupCameraPanel() {
         try { localStorage.removeItem(CAM_KEY); } catch { /* storage unavailable */ }
         applyCamera(); updateFocusLabel();
     });
+    const camKids = [...panel.children];                                   // (the camera menu's parts, so the sound menu can take their place)
+    const snd = document.createElement('div'); snd.style.display = 'none';
+    snd.innerHTML = '<h3>Music & Sound</h3><p class="lp-note">Press M to mute everything. Your levels are remembered.</p>';
+    for (const [cat, text, hint] of [['music', 'Music & records', 'the radio, records and songs'], ['ambience', 'Weather & ambience', 'rain, wind, the fan'], ['effects', 'Effects', 'steps, balls, bows, everything else']]) {
+        const lab = document.createElement('label'), out = document.createElement('output'), inp = document.createElement('input');
+        inp.type = 'range'; inp.min = 0; inp.max = 1; inp.step = 0.01; inp.value = sfx.volume(cat);
+        const h = document.createElement('span'); h.className = 'lp-hint'; h.innerHTML = `<span>${hint}</span>`;
+        const show = () => { out.textContent = `${Math.round(sfx.volume(cat) * 100)}%`; };
+        lab.append(document.createTextNode(text), out, inp, h); show();
+        inp.addEventListener('input', () => { sfx.setVolume(cat, Number(inp.value)); show(); });
+        inp.addEventListener('change', () => inp.blur()); inp.addEventListener('pointerup', () => inp.blur());
+        snd.append(lab);
+    }
+    const sb = document.createElement('div'); sb.className = 'lp-btns';
+    const muteB = document.createElement('button'); muteB.type = 'button'; const muteShow = () => { muteB.textContent = sfx.muted ? 'Sound: Off' : 'Sound: On'; }; muteShow();
+    muteB.addEventListener('click', e => { sfx.toggleMute(); muteShow(); e.currentTarget.blur(); });
+    const backB = document.createElement('button'); backB.type = 'button'; backB.textContent = 'Back to camera settings';
+    const swap = (on, save = true) => { panel.classList.toggle('snd-on', on); if (save) { try { localStorage.setItem('eb_panel', on ? 'sound' : 'camera'); } catch { /* fine */ } } camKids.forEach(k => { k.style.display = on ? 'none' : ''; }); btns.style.display = on ? 'none' : ''; snd.style.display = on ? '' : 'none'; if (on) muteShow(); };
+    backB.addEventListener('click', e => { swap(false); e.currentTarget.blur(); });
+    const clB = document.createElement('button'); clB.type = 'button'; clB.textContent = 'Close'; clB.addEventListener('click', e => { toggleCameraPanel(false); e.currentTarget.blur(); });
+    // (the last button in the row is drawn as the round X in the corner, so Close goes last)
+    sb.append(muteB, backB, clB); snd.append(sb);
+    mkBtn('Sound', () => swap(true));
+    try { if (localStorage.getItem('eb_panel') === 'sound') swap(true, false); } catch { /* fine */ }          // (it opens on the sound menu until you go back to the camera one)
     mkBtn('Close', () => toggleCameraPanel(false));
-    panel.append(btns);
+    camKids.push(btns); 
+    panel.append(btns, snd);
     document.body.append(panel);
 
     $('aperture')?.addEventListener('click', e => { toggleCameraPanel(); e.currentTarget.blur(); });
@@ -1279,7 +1306,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { THREE, camera, get rats() { return rats; }, get conga() { return conga; }, get potato() { return potato; }, get haunt() { return haunt; }, get parade() { return parade; }, get skyfx() { return skyfx; }, get fanSpin() { return fanSpin; }, earnSticker, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get skid() { return skid; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { THREE, camera, get rats() { return rats; }, get conga() { return conga; }, get potato() { return potato; }, get haunt() { return haunt; }, get parade() { return parade; }, get skyfx() { return skyfx; }, get fanSpin() { return fanSpin; }, earnSticker, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get roomBox() { return roomBox; }, get obstacles() { return obstacles; }, get solids() { return solidBoxes; }, get skid() { return skid; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1333,7 +1360,7 @@ async function onLoaded(gltf) {
     if (params.has('enter')) enter();
     // Quietly fetch the path tracer's code while the visitor reads the intro, so the first photo starts sooner.
     // It also builds the scene's ray-tracing structure then (the slow part of the first photo), while nobody is waiting for it.
-    if (photosSupported && !isTouch && perf.tier === 0 && !params.has('nopreload')) setTimeout(async () => {      // (never on phones and tablets: ray-traced photos are off there)
+    if (photosSupported && !isTouch && perf.tier <= 1 && !params.has('nopreload')) setTimeout(async () => {      // (never on phones and tablets: ray-traced photos are off there)
         try {
             const t = await getTracer();
             if (photo.state === 'idle') { camera.updateMatrixWorld(true); t.setScene(scene, camera); photo.firstBuild = false; }
@@ -1432,7 +1459,11 @@ document.addEventListener('pointerlockchange', () => {
             ['Left stick', 'Walk'], ['Right stick', 'Look'], ['A', 'Jump'], ['B', 'Kneel (hold)'], ['X', 'Use / sit'], ['Y', 'Pick up (hold)'], ['RT', 'Shove / draw the bow'], ['LT', 'Put the bow away'],
             ['LB', 'Throw a ball'], ['RB', 'Take a photo'], ['D-pad', 'Left / up / right: happy, angry, laughing'], ['D-pad down', 'This list'], ['View', 'Photo album'], ['Menu', 'Camera settings'], ['L3', 'Egg hot potato'], ['R3', 'Conga line'],
         ].map(([k, v]) => `<li><span class="caps"><b>${k}</b></span><span>${v}</span></li>`).join('') + '</ul>';
-        card.append(cp);
+        if (pad?.used || [...(navigator.getGamepads?.() ?? [])].some(Boolean)) card.append(cp);          // (the controller list only shows once a controller has been seen)
+        const gq = document.createElement('button'); gq.type = 'button'; gq.id = 'help-gfx';
+        const gqShow = () => { gq.textContent = `Graphics: ${TIERS[perf.tier].name}`; };
+        gq.addEventListener('click', () => { const next = (perf.tier + 1) % TIERS.length; perf.choose(next); try { localStorage.setItem('eb_gfx', String(next)); } catch { /* fine */ } gqShow(); });
+        gqShow(); card.append(gq);
         const done = document.createElement('button'); done.type = 'button'; done.id = 'help-close'; done.textContent = 'Got it'; done.addEventListener('click', close); card.append(done);
         card.classList.remove('hidden'); document.body.classList.add('help-on'); modalOpen = true; btn.setAttribute('aria-expanded', 'true');
         keys.clear?.(); toss?.cancel?.(); phys?.release?.();
@@ -1855,7 +1886,7 @@ function findProps(root) {
 }
 
 // Furniture whose real surface is accurate enough that the extra bounding-box blocker would only shut off nooks around it.
-const NO_PLAYER_BOX = new Set(['Bedframe']);
+const NO_PLAYER_BOX = new Set(['Bedframe', 'Short_shelf']);
 
 let roomBox = null;
 function buildObstacles(root, exclude = new Set()) {
@@ -1869,6 +1900,7 @@ function buildObstacles(root, exclude = new Set()) {
     roomBox = { minX: rb.min.x, maxX: rb.max.x, minZ: rb.min.z, maxZ: rb.max.z };
     for (const child of root.children) {
         if (exclude.has(child)) continue;
+        if (child.name === 'skateboard') continue;               // (the board hanging on the closet door: you can walk up to the door past it, and it no longer shuts off the nook)
         b.setFromObject(child);
         b.getSize(size);
         const shell = size.x > 2.5 && size.z > 2.5;             // walls / floor / trim
@@ -2020,7 +2052,7 @@ async function takePhoto() {
         scene.updateMatrixWorld(true);
         if (perfPlainGlass) setPlainGlass(false);                          // (a photo shows the real glass)
         museumSky(true);
-        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true); outside?.setPhotoMode(true); skyfx?.setPhotoMode(true); bedroom?.fx?.setPhotoMode(true); parade?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
+        toss?.setPhotoGlow(true); clouds?.setPhotoMode(true); flashlights?.setPhotoMode(true); fish?.setPhotoMode(true); mirror?.setPhotoMode(true); outside?.setPhotoMode(true); bedroom?.setPhotoMode?.(true); skyfx?.setPhotoMode(true); bedroom?.fx?.setPhotoMode(true); parade?.setPhotoMode(true);          // fireworks become real light sources for the ray tracer
         softenSun(true);
         weather?.setVisible(false);         // (rain and snow are only for the live view)
         photo.labels = photoLabels ? (mp?.labelSnapshot?.(photo.selfie ? headAt : null) ?? null) : null;      // (name tags and reactions are flat pictures the ray tracer can't draw: they are painted on at the end, if that is switched on)
@@ -2259,7 +2291,7 @@ function exitPhoto(relock = true) {
     softenSun(false);
     museumSky(false);
     if (perfPlainGlass) setPlainGlass(true);
-    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); outside?.setPhotoMode(false); fish?.setPhotoMode(false); mirror?.setPhotoMode(false); skyfx?.setPhotoMode(false); bedroom?.fx?.setPhotoMode(false); parade?.setPhotoMode(false);
+    toss?.setPhotoGlow(false); clouds?.setPhotoMode(false); flashlights?.setPhotoMode(false); outside?.setPhotoMode(false); bedroom?.setPhotoMode?.(false); fish?.setPhotoMode(false); mirror?.setPhotoMode(false); skyfx?.setPhotoMode(false); bedroom?.fx?.setPhotoMode(false); parade?.setPhotoMode(false);
     mp?.setTagsVisible(true); mp?.self?.photoShow(false);
     weather?.setVisible(true);
     renderer.toneMappingExposure = 1;
@@ -2599,6 +2631,7 @@ function frame() {
     weather?.update(dt);
     rats?.update(dt);
     conga?.update(dt); potato?.update(dt); haunt?.update(dt); parade?.update(dt);
+    if (!IS_MUSEUM && bedroom) { const q = new URLSearchParams(location.search).get('night'), n = Math.max(0, Math.min(1, q !== null ? +q || 0 : (outside?.skyNight ?? nightAt(Date.now())))); if (Math.abs(n - sunNight) > 0.02) { sunNight = n; applyLights(); sun.intensity = SUN.intensity / (sunParts.length ? SUN_PARTS : 1) * (1 - n); for (const l of sunParts) l.intensity = SUN.intensity / SUN_PARTS * (1 - n); } }
     skyfx?.update(dt, { night: weatherNight, cloud: weather?.cloud ?? 0, kind: weather?.kind ?? 'clear', forced: weather?.forcedNight ?? null, entered });
     if (mp?.myTie === 9) earnSticker(1);
     ties?.update(dt); mirror?.update();
@@ -2646,14 +2679,16 @@ const hlMat = new THREE.MeshBasicMaterial({ color: 0xffa23a, transparent: true, 
 const hlSolid = new THREE.MeshBasicMaterial({ color: 0xff8a1f, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false, fog: false });      // (for things already white, where a glow would not show: the fan's light)
 const hlCache = new WeakMap(); let hlNode = null;
 function setHighlight(node) {
-    if (node === hlNode) return;
+    if (Array.isArray(node) && node.length === 0) node = null;
+    if (node === hlNode && !(Array.isArray(node) && (hlCache.get(node)?.n ?? node.length) !== node.length)) return;
     if (hlNode) for (const m of hlCache.get(hlNode) ?? []) m.visible = false;
     hlNode = node;
     if (!node) return;
     let list = hlCache.get(node);
+    if (list && Array.isArray(node) && list.n !== node.length) { for (const m of list) m.visible = false; list = null; }
     if (!list) {
-        list = [];
-        node.traverse(o => { if (o.isMesh && !o.userData.hl && o.geometry) { const m = new THREE.Mesh(o.geometry, node.userData.hlSolid ? hlSolid : hlMat); m.userData.hl = true; m.raycast = () => {}; m.renderOrder = 6; m.castShadow = m.receiveShadow = false; o.add(m); list.push(m); } });
+        list = []; list.n = Array.isArray(node) ? node.length : 0;
+        (Array.isArray(node) ? { traverse: f => node.forEach(n => n.traverse(f)) } : node).traverse(o => { if (o.isMesh && !o.userData.hl && o.geometry) { const m = new THREE.Mesh(o.geometry, node.userData?.hlSolid ? hlSolid : hlMat); m.userData.hl = true; m.raycast = () => {}; m.renderOrder = 6; m.castShadow = m.receiveShadow = false; o.add(m); list.push(m); } });
         hlCache.set(node, list);
     }
     for (const m of list) m.visible = true;
@@ -2661,7 +2696,7 @@ function setHighlight(node) {
 function updatePrompt() {
     let pick = null;
     if (entered && !phys.grabbed && photo.state === 'idle' && !modalOpen) pick = phys.pickChair(camera.position, aim);
-    const tieHover = !pick && ties?.near && !ties.open && !isTouch && entered && !modalOpen && photo.state === 'idle' ? ties.group : null;
+    const tieHover = !pick && ties?.near && !ties.open && !isTouch && entered && !modalOpen && photo.state === 'idle' ? ties.hlNodes : null;
     const fanHover = !pick && entered && !modalOpen && photo.state === 'idle' ? bedroom?.hoverNode ?? tieHover : null;
     setHighlight(pick?.chair?.node ?? fanHover);
     const show = (!!pick || !!fanHover) && !isTouch;                                     // (the small "G" reminder in the corner; on a touch screen the Carry button lights up instead)

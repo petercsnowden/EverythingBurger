@@ -931,6 +931,8 @@ body #cam-panel #quality { width: auto; min-width: 0; white-space: nowrap; flex:
 body.photo-on #help-btn, body.album-on #help-btn, body.wall-zoom-on #help-btn { display: none; }
 body #mp-status { right: calc(max(16px, env(safe-area-inset-right)) + 50px); }          /* (the pill makes room for the button) */
 #help { z-index: 55; width: min(560px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow-y: auto; }
+#help::before { display: none; }                      /* (the paper is drawn on the card itself, so it grows with the list and scrolls with it) */
+#help { background: var(--paper); border: var(--ink-line); border-radius: 26px; box-shadow: 6px 7px 0 var(--orange); }
 #help.hidden { display: none; }
 #help .keys { border-top: 0; margin-top: 14px; padding-top: 0; }
 #help .touch-note { margin-top: 14px; text-align: left; }
@@ -976,3 +978,21 @@ body.photo-on #fish-tag, body.photo-on #fish-banner, body.album-on #fish-tag { d
 
 /* the controls list lives behind the ? button (it is read from here), not on the welcome panel */
 #intro .keys, #intro .touch-note { display: none; }
+
+/* the music / sound menu: rich yellow and deep brown, like the record player (brown paper, yellow parts) */
+body #cam-panel.snd-on::before { background: #2b1408; box-shadow: 6px 7px 0 #ffb300; border-color: #120803; }
+body #cam-panel.snd-on::after { background: #ffb300; border-color: #120803; }
+body #cam-panel.snd-on { color: #ffbe1a; }
+body #cam-panel.snd-on h3 { background: #ffb300; color: #2b1408; border-color: #120803; box-shadow: 2px 3px 0 #120803; }
+body #cam-panel.snd-on h3::before, body #cam-panel.snd-on h3::after { background: #2b1408; border-color: #120803; }
+body #cam-panel.snd-on .lp-note, body #cam-panel.snd-on label, body #cam-panel.snd-on .lp-hint { color: #ffbe1a; }
+body #cam-panel.snd-on label output { background: #ffb300; color: #2b1408; border-color: #120803; }
+body #cam-panel.snd-on input[type=range] { background: repeating-linear-gradient(90deg, #ffb300 0 2px, transparent 2px calc(10% - .2px)) 0 100% / calc(100% - 2px) 7px no-repeat; accent-color: #ffb300; }
+body #cam-panel.snd-on input[type=range]::-webkit-slider-runnable-track { background: #5a2e12; border-color: #ffb300; }
+body #cam-panel.snd-on input[type=range]::-moz-range-track { background: #5a2e12; border-color: #ffb300; }
+body #cam-panel.snd-on input[type=range]::-webkit-slider-thumb { background: radial-gradient(circle, #2b1408 0 4px, #ffb300 4px); border-color: #120803; box-shadow: 2px 3px 0 #120803; }
+body #cam-panel.snd-on input[type=range]::-moz-range-thumb { background: radial-gradient(circle, #2b1408 0 3px, #ffb300 3px); border-color: #120803; box-shadow: 2px 3px 0 #120803; }
+body #cam-panel.snd-on .lp-btns button { background: #ffb300; color: #2b1408; border-color: #120803; box-shadow: 2px 3px 0 #120803; }
+
+#help-gfx { display: block; margin: 18px auto 0; padding: 8px 22px; font: 400 17px var(--display); letter-spacing: .03em; color: var(--ink); background: var(--cream); border: var(--ink-line); border-radius: var(--wob-pill); box-shadow: 3px 4px 0 var(--ink); cursor: pointer; }
+#help-gfx:hover { background: #fff; }
