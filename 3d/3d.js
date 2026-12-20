@@ -382,7 +382,7 @@ renderer.setPixelRatio(pixelRatio());      // (phones and tablets: a lighter pic
         try {
             const now = performance.now(); fps = Math.round(frames * 1000 / (now - t0)); frames = 0; t0 = now;
             const i = renderer.info;
-            sessionStorage.setItem('eb_crumb', `${Math.round((Date.now() - born) / 1000)}s in, ${typeof entered !== 'undefined' && entered ? 'playing' : 'menu'}, ${fps} fps, ${i.render.calls} draws, ${Math.round(i.render.triangles / 1000)}k tris, ${i.memory.geometries} geometries, ${i.memory.textures} textures | ${LITE ? (ULTRA ? 'ultra' : 'lite') : 'full'} models, pixel ratio ${pixelRatio().toFixed(2)}, ${innerWidth}x${innerHeight}, ${location.pathname.split('/').pop()} | stickers ${localStorage.getItem('eb_stickers')} | ${window.__lastNote || ''} (tap to close)`);
+            sessionStorage.setItem('eb_crumb', `${Math.round((Date.now() - born) / 1000)}s in, ${typeof entered !== 'undefined' && entered ? 'playing' : 'menu'}, ${fps} fps, ${i.render.calls} draws, ${Math.round(i.render.triangles / 1000)}k tris, ${i.memory.geometries} geometries, ${i.memory.textures} textures | ${LITE ? (ULTRA ? 'ultra' : 'lite') : 'full'} models, pixel ratio ${pixelRatio().toFixed(2)}, ${innerWidth}x${innerHeight}, ${location.pathname.split('/').pop()} | audio ${sfx.audioMB ?? '?'} MB | ${window.__lastNote || ''} (tap to close)`);
         } catch { /* fine */ }
     }, 1000);
 }renderer.setSize(innerWidth, innerHeight, false);

@@ -178,11 +178,14 @@ const busFor = n => buses[catOf(n)] || master;
 function ensureCtx() {
     if (ctx) return ctx;
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
-    try { ctx = new AC(); } catch { return null; }
+    const LOWMEM_AUDIO = (() => { try { return sessionStorage.getItem('eb_ultra') === '1'; } catch { return false; } })();      // (a device that has already had its page killed: sounds are kept at half the quality, in mono, which takes a quarter of the memory)
+    try { ctx = LOWMEM_AUDIO ? new AC({ sampleRate: 22050 }) : new AC(); } catch { try { ctx = new AC(); } catch { return null; } }
+    lowAudio = LOWMEM_AUDIO;
     master = ctx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ctx.destination);
     for (const c of CATS) { const g = ctx.createGain(); g.gain.value = vols[c]; g.connect(master); buses[c] = g; }
     return ctx;
 }
+let lowAudio = false;
 async function load(name) {
     if (buffers.has(name)) return buffers.get(name);
     buffers.set(name, null);
@@ -192,7 +195,13 @@ async function load(name) {
         const data = await res.arrayBuffer();
         if (data.byteLength < 100) return null;                         // an empty placeholder
         const buf = await new Promise((ok, no) => ctx.decodeAudioData(data, ok, no));
-        buffers.set(name, buf); return buf;
+        let out = buf;
+        if (lowAudio && buf.numberOfChannels > 1) {                    // stereo to mono: the stereo copy is then thrown away
+            const m = ctx.createBuffer(1, buf.length, buf.sampleRate), d = m.getChannelData(0), a = buf.getChannelData(0), b = buf.getChannelData(1);
+            for (let i = 0; i < d.length; i++) d[i] = (a[i] + b[i]) * 0.5;
+            out = m;
+        }
+        buffers.set(name, out); return out;
     } catch { return null; }                                            // not a real sound yet: stays silent
 }
 
@@ -255,6 +264,7 @@ export const sfx = {
         if (mult >= 0.999) ducks.delete(key); else ducks.set(key, Math.max(0, mult));
         if (ctx) for (const [n, L] of lists) if (L.gain && L.want && !muted) L.gain.gain.setTargetAtTime(SOUNDS[n][0] * L.vol * duckMul(), ctx.currentTime, 0.4);
     },
+    get audioMB() { let n = 0; for (const [, b] of buffers) if (b) n += b.length * b.numberOfChannels * 4; return Math.round(n / 1048576); },
     get debug() { return { ctx: ctx?.state, started, loaded: [...buffers].filter(([, b]) => b).map(([n]) => n), tried: buffers.size }; },
     get muted() { return muted; },
     /** Tune in to a live stream (url) or switch it off. volume 0..1. onFail() is called if the stream cannot be played (offline, blocked, a dead address). */
