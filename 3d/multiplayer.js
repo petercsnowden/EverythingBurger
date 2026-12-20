@@ -155,17 +155,27 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         return g;
     }
 
-    function makeTag(text, shape = 0) {
+    const PLAYER_COLOURS = [0xff6a1f, 0x19d3ff, 0xff3fa4, 0xffe03a, 0x7dff3a, 0x4d6bff, 0xff2a2a, 0xffffff, 0xb455ff, 0x00e0a0, 0xff9ec4, 0xc8a15a];      // (hot potato: each player's colour, the same as their outline)
+    const colourOfId = id => PLAYER_COLOURS[Math.abs(id | 0) % PLAYER_COLOURS.length];
+    function makeTag(text, shape = 0, id = null) {
         const W = 512, H = 128;
         const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
         const tex = new THREE.CanvasTexture(cv);
         tex.colorSpace = THREE.SRGBColorSpace;
-        const draw = () => { drawTag(cv.getContext('2d'), text, shape, W, H); tex.needsUpdate = true; };
+        const draw = () => {
+            if (potatoMode && id != null) {                                  // hot potato: just the name, in the player's colour
+                const c = cv.getContext('2d'); c.clearRect(0, 0, W, H); c.font = '700 84px "Averia Serif Libre", serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+                const sc = Math.min(1, (W - 24) / Math.max(1, c.measureText(text).width)); c.font = `700 ${Math.round(84 * sc)}px "Averia Serif Libre", serif`;
+                c.fillStyle = '#' + colourOfId(id).toString(16).padStart(6, '0'); c.fillText(text, W / 2, H / 2 + 4);
+            } else drawTag(cv.getContext('2d'), text, shape, W, H);
+            tex.needsUpdate = true;
+        };
         draw();
         document.fonts?.load('700 64px "Averia Serif Libre"').catch(() => {}).then(() => document.fonts?.ready).then(draw);
         const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthTest: false, depthWrite: false });   // depthTest off = the tag shows through walls
         const sp = new THREE.Sprite(mat);
-        sp.scale.set(MULTIPLAYER.tag.width, MULTIPLAYER.tag.width * H / W, 1);
+        const TW = potatoMode && id != null ? MULTIPLAYER.tag.width * 2.8 : MULTIPLAYER.tag.width;      // (hot potato: the name is seen from far away)
+        sp.scale.set(TW, TW * H / W, 1);
         sp.renderOrder = 999;                   // drawn on top of everything
         sp.raycast = () => {};                 // never in the way of the focus line / crosshair
         return sp;
@@ -217,8 +227,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         head.add(headFor(id, headIdx));
         if (HEAD_SCALE > 1) head.scale.setScalar(HEAD_SCALE);
         group.add(head);
-        const tag = makeTag(name || `Guest ${id}`, prof?.tag ?? 0);
-        tag.position.y = MULTIPLAYER.tag.height + 0.12 + HEAD_LIFT;
+        const tag = makeTag(name || `Guest ${id}`, prof?.tag ?? 0, id);
+        tag.position.y = MULTIPLAYER.tag.height + 0.12 + HEAD_LIFT + (potatoMode ? 0.55 : 0);
         group.add(tag);
         scene.add(group);
         const a = { id, group, head, headIdx, tag, name, shape: prof?.tag ?? 0, stk: prof?.stk ?? [], conga: conga ?? null, tie, tieNode: null, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 }, fresh: true };
@@ -329,7 +339,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         a.name = name;
         const old = a.tag, pos = old.position.clone();
         a.group.remove(old); old.material.map.dispose(); old.material.dispose();
-        a.tag = makeTag(name, a.shape); a.tag.position.copy(pos); a.group.add(a.tag);
+        a.tag = makeTag(name, a.shape, a.id); a.tag.position.copy(pos); a.group.add(a.tag);
     }
 
     // Load the head models listed in MULTIPLAYER.heads. headTemplates[k] is the loaded model k, or null while it's loading / if it's missing.
@@ -525,7 +535,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'name': { const a = avatars.get(m.id); if (a) renameAvatar(a, m.name); break; }
             case 'sky': lastSky = m; skyHandler?.(m); break;
             case 'rats': lastRats = m.id ? m : null; ratsHandler?.(lastRats); break;
-            case 'prof': { const a = avatars.get(m.id); if (a) { a.stk = Array.isArray(m.stk) ? m.stk : []; if ((m.tag ?? 0) !== a.shape) { a.shape = m.tag ?? 0; const old = a.tag, pos = old.position.clone(); a.group.remove(old); old.material.map.dispose(); old.material.dispose(); a.tag = makeTag(a.name, a.shape); a.tag.position.copy(pos); a.tag.visible = fadeOn; a.group.add(a.tag); } profHandler?.(); } break; }
+            case 'prof': { const a = avatars.get(m.id); if (a) { a.stk = Array.isArray(m.stk) ? m.stk : []; if ((m.tag ?? 0) !== a.shape) { a.shape = m.tag ?? 0; const old = a.tag, pos = old.position.clone(); a.group.remove(old); old.material.map.dispose(); old.material.dispose(); a.tag = makeTag(a.name, a.shape, a.id); a.tag.position.copy(pos); a.tag.visible = fadeOn; a.group.add(a.tag); } profHandler?.(); } break; }
             case 'conga': { if (m.id === myId) { myConga = m.to ?? null; } else { const a = avatars.get(m.id); if (a) a.conga = m.to ?? null; } congaHandler?.(m); break; }
             case 'spud': spudHandler?.(m); break;
             case 'haunt': hauntHandler?.(m.ms ?? 0); break;

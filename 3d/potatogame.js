@@ -41,7 +41,7 @@ export function createPotatoDoor({ THREE, scene, spot }) {            // the doo
     return { group: g, update(t) { glow.opacity = (spot.bare ? 0.3 : 0.62) + 0.2 * Math.sin(t * 3.1); glow.color.setHSL(0.06 + 0.02 * Math.sin(t * 1.7), 1, 0.55); }, dispose() { scene.remove(g); } };
 }
 
-export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove, headScale = 3.4, placeMe, setSpectating, getFeetY, onNote, fireworks }) {
+export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove, headScale = 3.4, placeMe, setSpectating, getFeetY, onNote, fireworks, loader }) {
     const $ = id => document.getElementById(id);
     const myId = () => mp?.myId;
     const rawName = id => mp?.nameOf?.(id) ?? `Guest ${id}`;
@@ -56,7 +56,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     /* ---------------------------------------------------------------- the page: one panel at the top, a roster on the right, a short feed */
     const st = document.createElement('style');
     st.textContent = `
-    #pt-top { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; text-align: center; pointer-events: none; font-family: var(--body, 'Averia Serif Libre', serif); color: #fff3d6; text-shadow: 0 2px 0 #2b1408, 0 0 8px #2b1408; }
+    #pt-top { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; text-align: center; pointer-events: none; font-family: var(--body, 'Averia Serif Libre', serif); color: #fff3d6;  }
     #pt-top .big { font-size: 56px; font-weight: 700; line-height: 1; letter-spacing: .02em; }
     #pt-top .mid { font-size: 22px; font-weight: 700; margin-top: 4px; }
     #pt-top .sm { font-size: 15px; opacity: .9; margin-top: 2px; }
@@ -71,6 +71,9 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     #pt-feed { position: fixed; left: 12px; bottom: 74px; z-index: 30; pointer-events: none; font: 700 16px var(--body, 'Averia Serif Libre', serif); color: #fff3d6; text-shadow: 0 2px 0 #2b1408; }
     #pt-feed div { margin-top: 3px; transition: opacity .6s; }
     #hud, #cross { display: none !important; }
+    body #leave-btn.door-btn { left: auto; right: 12px; bottom: 12px; transform: none; font-size: 13px; padding: 6px 13px 5px; border-radius: 11px; box-shadow: 2px 3px 0 var(--ink); }
+    body #leave-btn.door-btn::after { margin-left: 8px; padding: 1px 5px 0; font-size: 10px; }
+    body.touch #leave-btn.door-btn { left: 50%; right: auto; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 11px; padding: 4px 10px 3px; border-radius: 9px; }
     #pt-vig { position: fixed; inset: 0; z-index: 25; pointer-events: none; box-shadow: inset 0 0 120px 40px rgba(255,60,20,0); transition: box-shadow .25s; }
     #pt-vig.on { box-shadow: inset 0 0 140px 50px rgba(255,60,20,.32); }
     @media (max-width: 700px) { #pt-top .big { font-size: 40px; } #pt-pick { font-size: 40px; } #pt-roster { top: 120px; font-size: 13px; max-width: 140px; } }`;
@@ -198,7 +201,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         ghosts.set(key, g);
     }
     function updateGhosts() {
-        const me = myId(), live = new Set(), w = Math.max(0.05, 0.0052 * view.d / headScale), tk = Math.floor(clock * 6);
+        const me = myId(), live = new Set(), w = Math.max(0.05, 0.01 * view.d / headScale), tk = Math.floor(clock * 6);
         for (const g of ghosts.values()) { g.hull.uniforms.w.value = w; g.hull.uniforms.t.value = tk; }
         for (const a of mp?.avatarList?.() ?? []) { live.add(a.id); ghostFor(a.id, a.head, colourOf(a.id)); }
         const sh = mp?.self?.group?.children?.[0];
@@ -213,15 +216,58 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         c.fillStyle = g; c.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
     }
     const GLOW = glowTex();
+    /* the orange "alert" doodle around the potato: the same hand-drawn marks as the flash around a camera head, redrawn with a fresh wobble about eight times a second */
+    const FLASH_STROKES = [
+        [[0.53, 0.07], [0.50, 0.19]], [[0.27, 0.17], [0.31, 0.29]], [[0.88, 0.22], [0.74, 0.33], [0.87, 0.40]], [[0.22, 0.43], [0.08, 0.53], [0.21, 0.61]],
+        [[0.82, 0.60], [0.93, 0.61]], [[0.16, 0.85], [0.22, 0.76]], [[0.84, 0.72], [0.70, 0.82], [0.83, 0.90]], [[0.60, 0.92], [0.63, 0.98]],
+    ];
+    const fhash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
+    const FLASH_SEGS = FLASH_STROKES.reduce((n, st) => n + st.length - 1, 0) * 2;
+    function drawFlash(mesh, seed) {
+        const pos = mesh.geometry.attributes.position;
+        let k = 0, v = 0;
+        for (let pass = 0; pass < 2; pass++) {
+            const half = pass ? 0.011 : 0.017, j = 0.022 * (pass ? 2 : 1);
+            for (const pts of FLASH_STROKES) {
+                const P = pts.map(([x, y]) => [x - 0.5 + fhash(seed + k++ * 1.7) * j, 0.5 - y + fhash(seed + k++ * 2.3) * j]);
+                for (let i = 0; i < P.length - 1; i++) {
+                    const [x0, y0] = P[i], [x1, y1] = P[i + 1], dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, nx = -dy / l * half, ny = dx / l * half, ex = dx / l * half, ey = dy / l * half;
+                    pos.setXYZ(v++, x0 - ex + nx, y0 - ey + ny, 0); pos.setXYZ(v++, x0 - ex - nx, y0 - ey - ny, 0);
+                    pos.setXYZ(v++, x1 + ex - nx, y1 + ey - ny, 0); pos.setXYZ(v++, x1 + ex + nx, y1 + ey + ny, 0);
+                }
+            }
+        }
+        pos.needsUpdate = true;
+    }
+    function makeFlash() {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FLASH_SEGS * 4 * 3), 3));
+        const ix = []; for (let i = 0; i < FLASH_SEGS; i++) ix.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+        geo.setIndex(ix);
+        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff6031, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false, toneMapped: false, fog: false }));
+        mesh.frustumCulled = false; mesh.raycast = () => {}; mesh.renderOrder = 997; mesh.userData = { seed: Math.random() * 100, tick: -1 };
+        drawFlash(mesh, mesh.userData.seed);
+        return mesh;
+    }
+    let potatoModel = null;                       // the potato from models/potato.glb (until it has loaded, a plain brown blob stands in)
+    try { loader?.load('./models/potato.glb', g => { potatoModel = g.scene; }, undefined, () => {}); } catch { /* the stand-in is fine */ }
     function makePotato() {
-        const grp = new THREE.Group();
-        const mat = new THREE.MeshStandardMaterial({ color: 0xb87a3a, roughness: 0.9, emissive: 0xff2a00, emissiveIntensity: 0.2 });
-        const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), mat); body.scale.set(1.15, 0.82, 0.85); grp.add(body);
-        for (let i = 0; i < 5; i++) { const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), new THREE.MeshStandardMaterial({ color: 0x6b4420 })); eye.position.set((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.5, 0.36); eye.position.z = Math.sqrt(Math.max(0.01, 0.25 - eye.position.x ** 2)) * 0.8; grp.add(eye); }
-        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false, fog: false }));
-        halo.scale.set(2.8, 2.8, 1); halo.renderOrder = 997; halo.raycast = () => {}; grp.add(halo);
-        const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.6, 12), new THREE.MeshBasicMaterial({ color: 0xff5a1f, depthTest: false, toneMapped: false, fog: false })); arrow.rotation.x = Math.PI; arrow.position.y = -0.9; arrow.renderOrder = 997; grp.add(arrow);
-        grp.userData = { mat, halo, body, arrow };
+        const grp = new THREE.Group(), mats = [];
+        let body;
+        if (potatoModel) {
+            body = potatoModel.clone(true);
+            const box = new THREE.Box3().setFromObject(body), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+            const f = 1.3 / Math.max(size.x, size.y, size.z, 0.01);                                      // (about as big as the old one)
+            body.scale.multiplyScalar(f); body.position.sub(mid.multiplyScalar(f));
+            const holder = new THREE.Group(); holder.add(body); body = holder;
+            body.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.emissive = new THREE.Color(0xff2a00); o.material.emissiveIntensity = 0.2; mats.push(o.material); o.raycast = () => {}; } });
+        } else {
+            const m = new THREE.MeshStandardMaterial({ color: 0xb87a3a, roughness: 0.9, emissive: 0xff2a00, emissiveIntensity: 0.2 }); mats.push(m);
+            body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), m); body.scale.set(1.15, 0.82, 0.85);
+        }
+        grp.add(body);
+        const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.6, 12), new THREE.MeshBasicMaterial({ color: 0xff5a1f, depthTest: false, toneMapped: false, fog: false })); arrow.rotation.x = Math.PI; arrow.position.y = -0.9; arrow.renderOrder = 997; arrow.raycast = () => {}; grp.add(arrow);
+        grp.userData = { mats, flash: makeFlash(), body, arrow };
         return grp;
     }
     const potatoes = new Map();       // id -> group
@@ -229,25 +275,27 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         const frac = phase === 'play' ? 1 - msLeft() / fuseTotal : 0, urgent = phase === 'play' && msLeft() < 5000;
         const speed = 5 + frac * 22, cam = camera.position;
         for (const id of holders) {
+            if (!(phase === 'play' || pick?.landed?.has(id))) continue;                            // (not over anybody's head until the pick has landed on them)
             let g = potatoes.get(id);
-            if (!g) { g = makePotato(); scene.add(g); potatoes.set(id, g); }
-            const p = posOf(id); if (!p) { g.visible = false; continue; }
+            if (!g) { g = makePotato(); scene.add(g); scene.add(g.userData.flash); potatoes.set(id, g); }
+            const p = posOf(id); if (!p) { g.visible = false; g.userData.flash.visible = false; continue; }
             g.visible = true;
             const d = cam.distanceTo(p), s = THREE.MathUtils.clamp(d / 24, 0.8, 2.6);
             g.position.set(p.x, p.y + 1.55 * Math.max(1, s * 0.75) + Math.sin(t * speed) * 0.08 * s, p.z);
             g.scale.setScalar(s); g.rotation.y += dt * (1.5 + frac * 6);
             const pulse = 0.5 + 0.5 * Math.sin(t * speed);
-            g.userData.mat.emissiveIntensity = 0.2 + frac * 0.9 * pulse + (urgent ? 0.5 * pulse : 0);
-            g.userData.halo.material.opacity = 0.35 + 0.65 * (frac * pulse + 0.2);
+            for (const m of g.userData.mats) m.emissiveIntensity = 0.2 + frac * 0.9 * pulse + (urgent ? 0.5 * pulse : 0);
+            const fl = g.userData.flash, tk = Math.floor(t * 8);
+            if (tk !== fl.userData.tick) { fl.userData.tick = tk; drawFlash(fl, fl.userData.seed + tk * 5.31); }
+            fl.position.copy(g.position); fl.quaternion.copy(camera.quaternion); fl.scale.setScalar(s * (3.1 + 0.25 * pulse * (0.3 + frac)));
+            fl.material.opacity = 0.75 + 0.25 * pulse; fl.visible = true;
             g.userData.arrow.position.y = -0.95 + Math.sin(t * 6) * 0.1;
         }
-        for (const [id, g] of potatoes) if (!holders.has(id) || phase === 'boom' || phase === 'break' || phase === 'lobby' || phase === 'wait') { scene.remove(g); potatoes.delete(id); }
+        for (const [id, g] of potatoes) if (!holders.has(id) || !(phase === 'play' || pick?.landed?.has(id)) || phase === 'boom' || phase === 'break' || phase === 'lobby' || phase === 'wait') { scene.remove(g); scene.remove(g.userData.flash); g.userData.flash.geometry.dispose(); g.userData.flash.material.dispose(); potatoes.delete(id); }
     }
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 60, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd45a, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
     beam.visible = false; beam.raycast = () => {}; beam.renderOrder = 5; scene.add(beam);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.6, 40), new THREE.MeshBasicMaterial({ color: 0xffd45a, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false, toneMapped: false, fog: false }));
-    ring.rotation.x = -Math.PI / 2; ring.visible = false; ring.renderOrder = 996; ring.raycast = () => {}; scene.add(ring);
-
+    
     /* ---------------------------------------------------------------- the random pick: each player is lit in turn, slowing down, until it lands */
     let pick = null;      // { steps: [{ at, id }], landAt: [{ at, id }], t0, endsAtPick }
     function startPick(m) {
@@ -268,7 +316,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         pickEl.style.display = 'block'; pickEl.classList.remove('land');
     }
     function updatePick(t) {
-        if (!pick) { beam.visible = ring.visible = false; return; }
+        if (!pick) { beam.visible = false; return; }
         const el = now() - pick.t0;
         while (pick.idx + 1 < pick.steps.length && pick.steps[pick.idx + 1].at <= el) {
             pick.idx++; const s = pick.steps[pick.idx]; pick.cur = s;
@@ -278,9 +326,9 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         const cur = pick.cur;
         if (cur) {
             const p = posOf(cur.id);
-            if (p) { beam.visible = ring.visible = true; beam.position.set(p.x, p.y + 28, p.z); ring.position.set(p.x, p.y - eyeAbove + 0.15, p.z); const k = 1 + 0.12 * Math.sin(t * 14); ring.scale.setScalar(k * 1.3); const col = cur.last ? 0xff5a1f : 0xffd45a; beam.material.color.setHex(col); ring.material.color.setHex(col); }
+            if (p) { beam.visible = true; beam.position.set(p.x, p.y + 28, p.z); beam.material.color.setHex(cur.last ? 0xff5a1f : 0xffd45a); }
         }
-        if (phase !== 'pick' && el > 500) { pick = null; pickEl.style.display = 'none'; beam.visible = ring.visible = false; }
+        if (phase !== 'pick' && el > 500) { pick = null; pickEl.style.display = 'none'; beam.visible = false; }
     }
 
     /* ---------------------------------------------------------------- explosions */

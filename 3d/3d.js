@@ -413,6 +413,7 @@ function setPlainGlass(on) {                              // real see-through gl
         m.needsUpdate = true;
     }
 }
+if (POTATO && !params.has('perf')) params.set('perf', '3');          // (hot potato always runs at the lowest quality)
 const perf = createPerf({
     renderer, params, toast,
     startTier: 1,          // medium is the usual level, and the best one it ever picks by itself (High is only for visitors who choose it from the "?" menu)
@@ -1193,7 +1194,7 @@ async function onLoaded(gltf) {
             mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch, focusAid: installFocusAid });
             if (POTATO && mp) try {                                  // hot potato: the overhead camera, the rounds, the potato, the explosions
                 const { createPotatoGame } = await import('./potatogame.js');
-                potatoGame = createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove: EYE_ABOVE_FEET, headScale: mp.headScale,
+                potatoGame = createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, loader, toast, eyeAbove: EYE_ABOVE_FEET, headScale: mp.headScale,
                     placeMe: (x, z, y, keep) => { phys?.teleportPlayer(x, z, y); player.pos.set(x, y + EYE_ABOVE_FEET, z); if (!keep) { phys?.setVy?.(0); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; skid.x = skid.z = 0; } },
                     setSpectating: on => { pvpDead = on; if (on) keys.clear(); },
                     getFeetY: () => player.pos.y - EYE_ABOVE_FEET, fireworks: (p, c) => fwToss?.firework(p, -1, c) });
@@ -1438,7 +1439,7 @@ function enter() {
     try { if (sessionStorage.getItem('eb_lowmsg') === '1') { sessionStorage.removeItem('eb_lowmsg'); setTimeout(() => toast('Your device ran low on memory, so this is running in the lightest mode.', 5000), 1500); } } catch { /* fine */ }
     if (isTouch && fsSupported && !params.has('nofs')) goFullscreen(true);
     sfx.start(); sfx.play('enter');
-    sfx.loop(PVP || POTATO ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);
+    sfx.loop(POTATO ? 'music_potato' : PVP ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);
     $('intro').classList.add('hidden');
     entered = true;
     mp?.start();

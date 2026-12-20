@@ -58,7 +58,8 @@ door.mp3                  you leave through a door
 ui_click.mp3              you press any button on the screen
 music_room.mp3            LOOP: background music or room sound in the bedroom
 music_museum.mp3          LOOP: background music or sound in the museum
-music_pvp.mp3             LOOP: background music in the PvP arena - anxious battle for sanity - antonio sanchez. thelonious monk performed by antonio sanchez
+music_pvp.mp3             LOOP: background music in the PvP arena
+music_potato.mp3          LOOP: background music in the hot potato game
 
 MORE SOUNDS (empty placeholders):
 rat_squeak.mp3            a rat sits up and looks at someone (the swarm)
@@ -102,11 +103,15 @@ cicadas.mp3               LOOP: cicadas on a hot noon
 radio_1.mp3               LOOP: radio station 1 (a calm voice reading made-up weather for places that do not exist)
 radio_2.mp3               LOOP: radio station 2 (a burger-shop jingle that never quite resolves)
 radio_3.mp3               LOOP: radio station 3 (static with a faint tune in it)
-radio_static.mp3          turning the radio dial between stations
+radio_static.mp3          turning the record player dial between stations (and putting a record on)
+record_1.mp3              SONG: record 1 on the record player (plays once; the needle crosses the record while it plays)
+record_2.mp3              SONG: record 2 on the record player
+record_3.mp3              SONG: record 3 on the record player
+record_4.mp3              SONG: record 4 on the record player
 fan_hum.mp3               LOOP: the ceiling fan turning
 fan_switch.mp3            the ceiling fan is switched on or off
 parade_music.mp3          LOOP: a tinny marching tune while the rat parade is on
 sticker_earned.mp3        you earn a laptop sticker
 tag_change.mp3            you change the shape of your name tag
 
-MUSIC: music_room.mp3, music_room_2.mp3 .. music_room_6.mp3 (and the same for music_museum and music_pvp) are songs for that place. They play one after another, then start over. Empty files are skipped, so use as many or as few as you like.
+MUSIC: music_room.mp3, music_room_2.mp3 .. music_room_6.mp3 (and the same for music_museum, music_pvp and music_potato) are songs for that place. They play one after another, then start over. Empty files are skipped, so use as many or as few as you like.
