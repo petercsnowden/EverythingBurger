@@ -23,7 +23,8 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
 
     /* the glass: a plane that shows a second picture of the scene taken from the mirrored eye */
     const RT_W = 512, RT_H = Math.round(RT_W * H / W / 8) * 8;
-    const rt = new THREE.WebGLRenderTarget(RT_W, RT_H, { type: THREE.HalfFloatType, samples: isTouch ? 0 : 4 });      // (phones and tablets: a plainer, smaller-memory picture)
+    const makeRT = () => new THREE.WebGLRenderTarget(RT_W, RT_H, { type: THREE.HalfFloatType, samples: isTouch ? 0 : 4 });
+    let rt = makeRT();      // (phones and tablets: a plainer, smaller-memory picture)
     const textureMatrix = new THREE.Matrix4();
     const glass = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.ShaderMaterial({
         uniforms: { tDiffuse: { value: rt.texture }, textureMatrix: { value: textureMatrix }, tint: { value: new THREE.Color(0.94, 0.97, 0.98) } },
@@ -221,8 +222,12 @@ export function createMirror({ THREE, scene, camera, player, mp, renderer, spot,
         setPhotoMode(on) {
             glass.material = on ? photoGlass : liveGlass;
             if (!on) {                                           // the ray tracer drives the graphics card its own way: after a photo, start the reflection afresh
-                try { renderer.resetState(); } catch { /* fine */ }
-                rt.dispose(); liveGlass.needsUpdate = true; S.markDirty();
+                const fresh = () => {          // a brand-new picture buffer (the old one can be left unusable by the ray tracer), then draw the reflection again
+                    try { renderer.resetState(); renderer.setRenderTarget(null); } catch { /* fine */ }
+                    const old = rt; rt = makeRT(); liveGlass.uniforms.tDiffuse.value = rt.texture; try { old.dispose(); } catch { /* fine */ }
+                    liveGlass.needsUpdate = true; S.markDirty();
+                };
+                fresh(); setTimeout(fresh, 400); setTimeout(fresh, 1500);          // (again a moment later, once the ray tracer has finished letting go of the graphics card)
             }
         },
         setEvery(n) { every = Math.max(1, n | 0); },

@@ -256,8 +256,9 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
         if (domeLive) { const g = 1 - 0.38 * cloud - 0.34 * dark; domeLive.color.setRGB(g * (1 - 0.06 * cloud) * nr, g * (1 - 0.03 * cloud) * ng, g * nb); if (domeGlow) { domeGlow.emissiveIntensity = g; domeGlow.emissive.setRGB(nr, ng, nb); } }
         if (Math.abs(nt - nightDimShown) > 0.02) {                                   // the museum itself is dimmer at night
             nightDimShown = nt;
-            if (!nightMats) { nightMats = new Map(); view.traverse(o => { if (o.isMesh && o !== dome) for (const m of [].concat(o.material)) if (m && m.color && !nightMats.has(m)) nightMats.set(m, m.color.clone()); }); }
-            const k = 1 - 0.92 * Math.pow(nt, 0.7); for (const [m, c0] of nightMats) m.color.copy(c0).multiplyScalar(k);
+            if (!nightMats) { nightMats = new Map(); view.traverse(o => { if (o.isMesh && o !== dome) for (const m of [].concat(o.material)) if (m && m.color && !nightMats.has(m)) nightMats.set(m, { c: m.color.clone(), e: m.emissiveIntensity ?? 0 }); }); }
+            const k = 1 - 0.92 * Math.pow(nt, 0.7), ke = Math.max(0, 1 - 1.5 * Math.pow(nt, 0.7));          // (colour dims, and the museum's own glow, the light its materials give out, is switched off completely at night)
+            for (const [m, b0] of nightMats) { m.color.copy(b0.c).multiplyScalar(k); if (m.emissiveIntensity !== undefined) m.emissiveIntensity = b0.e * ke; }
         }
         stars.position.copy(camera.position); stars.visible = nt > 0.25 && !photoOn; starMat.opacity = Math.max(0, Math.min(1, (nt - 0.25) * 1.5)) * Math.max(0, 1 - cloud * 1.3 - mist);
         const hz = Math.min(0.75, mist * 0.62 + cloud * 0.22 + dark * 0.2);
