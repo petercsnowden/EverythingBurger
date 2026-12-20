@@ -363,7 +363,24 @@ canvas.addEventListener('webglcontextlost', e => {          // out of graphics m
     fatal('The browser ran out of graphics memory and stopped the 3D view. Close other tabs and reload this page.');
 });
 renderer.setPixelRatio(pixelRatio());      // (phones and tablets: a lighter picture, far less graphics memory)
-renderer.setSize(innerWidth, innerHeight, false);
+
+/* TEMPORARY crash note: if the page is restarted by the device, this says what it was doing the last second (tap the note to close it) */
+{
+    let frames = 0, t0 = performance.now(), fps = 0; const born = Date.now();
+    try {
+        const prev = sessionStorage.getItem('eb_crumb'); sessionStorage.removeItem('eb_crumb');
+        if (prev) { const d = document.createElement('div'); d.textContent = 'The page restarted. Last seen: ' + prev; d.style.cssText = 'position:fixed;left:6px;right:6px;bottom:6px;z-index:99999;background:#1c1814;color:#FFE49F;font:12px/1.35 sans-serif;padding:8px 10px;border-radius:8px;opacity:.95'; d.onclick = () => d.remove(); addEventListener('DOMContentLoaded', () => document.body.appendChild(d)); if (document.body) document.body.appendChild(d); }
+    } catch { /* fine */ }
+    addEventListener('pagehide', () => { try { sessionStorage.removeItem('eb_crumb'); } catch { /* fine */ } });
+    const tick = () => { frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+    setInterval(() => {
+        try {
+            const now = performance.now(); fps = Math.round(frames * 1000 / (now - t0)); frames = 0; t0 = now;
+            const i = renderer.info;
+            sessionStorage.setItem('eb_crumb', `${Math.round((Date.now() - born) / 1000)}s in, ${typeof entered !== 'undefined' && entered ? 'playing' : 'menu'}, ${fps} fps, ${i.render.calls} draws, ${Math.round(i.render.triangles / 1000)}k tris, ${i.memory.geometries} geometries, ${i.memory.textures} textures | ${LITE ? (ULTRA ? 'ultra' : 'lite') : 'full'} models, pixel ratio ${pixelRatio().toFixed(2)}, ${innerWidth}x${innerHeight}, ${location.pathname.split('/').pop()} | stickers ${localStorage.getItem('eb_stickers')} | ${window.__lastNote || ''} (tap to close)`);
+        } catch { /* fine */ }
+    }, 1000);
+}renderer.setSize(innerWidth, innerHeight, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
