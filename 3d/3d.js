@@ -1809,6 +1809,8 @@ function look(dx, dy) {
 
 /* ------------------------------------------------------------------ sliding down a rail (press Shift while standing on one) */
 const SLIDE_SPEED = 7;
+const potatoLatch = { sig: '', yaw: 0 };       // (hot potato: the camera direction the keys are measured from while they are held)
+const POTATO_SPEED = 2.0;                      // hot potato: everybody runs this much faster than the PvP arena
 let slide = null;
 const drift = { x: 0, z: 0, t: 0 };
 const skid = { x: 0, z: 0, at: -9 };                      // the Shift slide in the arena (and when it last began)
@@ -2679,11 +2681,18 @@ function step(dt) {
             }
         }
         phys?.setRailMode?.(!!slide || !!(drift.x || drift.z));      // on a rail (or in the hop off it) the invisible barrier lets you through
+        if (!(f || s)) potatoLatch.sig = '';
         if (!slide && (f || s)) {
             tmp.set(s, f); if (tmp.length() > 1) tmp.normalize();
-            const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED * (ARENA ? 1.6 : 1)) * kneel) * (ARENA ? (phys?.vertical && !phys.grounded ? 1.9 : 1.45) * (pvpPowers.um ? 0.68 : 1) * (pvpPowers.bm ? 2.3 : 1) : 1);      // (the arena: faster on foot, and faster still in the air so jumps carry farther)
-            fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
-            right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+            const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED * (ARENA ? 1.6 : 1)) * kneel) * (ARENA ? (phys?.vertical && !phys.grounded ? 1.9 : 1.45) * (POTATO ? POTATO_SPEED : 1) * (pvpPowers.um ? 0.68 : 1) * (pvpPowers.bm ? 2.3 : 1) : 1);      // (the arena: faster on foot, and faster still in the air so jumps carry farther)
+            let my = player.yaw;
+            if (POTATO) {                                  // hot potato: the camera keeps swinging round, so the direction you set off in is kept while you hold it (it is chosen again whenever you change keys or let go)
+                const sig = `${Math.sign(f)},${Math.sign(s)}`;
+                if (potatoLatch.sig !== sig) { potatoLatch.sig = sig; potatoLatch.yaw = player.yaw; }
+                my = potatoLatch.yaw;
+            }
+            fwd.set(-Math.sin(my), 0, -Math.cos(my));
+            right.set(Math.cos(my), 0, -Math.sin(my));
             dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
             dz = (fwd.z * tmp.y + right.z * tmp.x) * speed * dt;
         }
