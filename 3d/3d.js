@@ -135,6 +135,7 @@ const PVP = IS_MUSEUM && params.has('pvp') && !POTATO;            // the PvP are
 const ARENA = PVP || POTATO;                      // (both the arena and hot potato use the fast PvP movement: sprint, jump, wall jump, rail slides)
 // An iPad can pass for a Mac, so it is spotted by its touch screen. It always gets the touch controls, even with a keyboard or trackpad attached (Safari on an iPad cannot capture the mouse, and with a trackpad the iPad stops saying it is "coarse"):
 // the keyboard still walks and works the shortcuts, and a trackpad or mouse drags to look.
+const XBOX = /Xbox/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('xbox');      // (the Xbox's own browser: played with the controller, so the controller code does the work; the console is not very strong, so it gets the lighter models)
 const iPadOS = navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);
 const isTouch = params.has('touch') || iPadOS || matchMedia('(pointer: coarse)').matches;      // (?touch pretends to be a phone, for testing on a computer)
 if (isTouch) document.body.classList.add('touch');
@@ -158,7 +159,7 @@ function lowMemory(why) {                     // out of memory: start again, onc
 const OOM_TEXT = /out of memory|memory allocation|allocation failed|invalid array length|array buffer allocation|insufficient memory/i;
 addEventListener('error', e => { if (OOM_TEXT.test(String(e.message || ''))) lowMemory('error'); });
 addEventListener('unhandledrejection', e => { if (OOM_TEXT.test(String(e.reason?.message ?? e.reason ?? ''))) lowMemory('rejection'); });
-const LITE = (isTouch || iPadOS || insideLaptop || LOWMEM || params.has('lite')) && !params.has('hd');
+const LITE = (isTouch || iPadOS || XBOX || insideLaptop || LOWMEM || params.has('lite')) && !params.has('hd');
 const LITE_NOW = () => LITE;
 /* A device that gets its page killed shortly after starting (not enough memory) is switched to the lightest setting by itself, for this visit only. Other devices keep the normal setting. */
 try {
@@ -359,8 +360,23 @@ if (PVP || POTATO) {                                     // the arena's welcome 
 /* ------------------------------------------------------------------ renderer */
 let renderer;
 {
-    try { renderer = new THREE.WebGLRenderer({ canvas, antialias: !LITE, powerPreference: 'high-performance', stencil: POTATO }); }
-    catch (e) { fatal('This page needs WebGL2, and your browser could not start it.'); throw e; }
+    /* Some browsers (the Xbox one, for a start) refuse to start the graphics with some of the usual options, so it is tried again with plainer ones before giving up. */
+    const attempts = [
+        { antialias: !LITE, powerPreference: 'high-performance', stencil: POTATO },
+        { antialias: false, stencil: POTATO },
+        { antialias: false, stencil: POTATO, alpha: false, powerPreference: 'low-power', precision: 'mediump' },
+        { antialias: false, stencil: false, alpha: false, depth: true, powerPreference: 'low-power', precision: 'mediump' },
+    ];
+    let lastErr = null;
+    for (const a of attempts) {
+        try { renderer = new THREE.WebGLRenderer({ canvas, ...a }); break; } catch (e) { lastErr = e; console.warn('WebGL start failed, trying plainer options', a, e); }
+    }
+    if (!renderer) {
+        const probe = k => { try { return !!document.createElement('canvas').getContext(k); } catch { return false; } };
+        const dev = `WebGL2 ${probe('webgl2') ? 'yes' : 'no'}, WebGL1 ${probe('webgl') ? 'yes' : 'no'}`;
+        fatal(`This page needs WebGL2, and your browser could not start it. (${dev}; ${String(lastErr?.message || lastErr || '').slice(0, 80)}; ${navigator.userAgent.slice(0, 110)})`);
+        throw lastErr || new Error('No WebGL');
+    }
 }
 canvas.addEventListener('webglcontextlost', e => {          // out of graphics memory: start again, once, in the lightest setting (and remember it on this device)
     e.preventDefault();
@@ -1513,8 +1529,9 @@ function enter() {
     entered = true;
     mp?.start();
     touchUI?.coach();
+    if (XBOX && !document.fullscreenElement) { try { document.documentElement.requestFullscreen?.().catch?.(() => {}); } catch { /* fine */ } }          // (the Xbox browser: the whole screen for the game)
     if (!isTouch && !params.has('nolock')) {
-        try { canvas.requestPointerLock?.(); } catch { /* drag-to-look still works */ }
+        try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag-to-look still works */ }
     }
 }
 $('enter').addEventListener('click', enter);
@@ -1593,7 +1610,7 @@ document.addEventListener('pointerlockchange', () => {
         const cp = document.createElement('div');
         cp.innerHTML = '<h2 style="margin:14px 0 6px;font-size:18px">Controller</h2><ul class="keys">' + [
             ['Left stick', 'Walk'], ['Right stick', 'Look'], ['A', 'Jump'], ['B', 'Kneel (hold)'], ['X', 'Use / sit'], ['Y', 'Pick up (hold)'], ['RT', 'Shove / draw the bow'], ['LT', 'Put the bow away'],
-            ['LB', 'Throw a ball'], ['RB', 'Take a photo'], ['D-pad', 'Left / up / right: happy, angry, laughing'], ['D-pad down', 'This list'], ['View', 'Photo album'], ['Menu', 'Camera settings'], ['L3', 'Egg hot potato'], ['R3', 'Conga line'],
+            ['LB', 'Throw a ball'], ['RB', 'Take a photo'], ['D-pad', 'Left / up / right: happy, angry, laughing'], ['D-pad down', 'This list'], ['View', 'Photo album'], ['Menu', 'Camera settings; goes through a door when its button is showing'], ['L3', 'Egg hot potato'], ['R3', 'Conga line'],
         ].map(([k, v]) => `<li><span class="caps"><b>${k}</b></span><span>${v}</span></li>`).join('') + '</ul>';
         if (pad?.used || [...(navigator.getGamepads?.() ?? [])].some(Boolean)) card.append(cp);          // (the controller list only shows once a controller has been seen)
         const gq = document.createElement('button'); gq.type = 'button'; gq.id = 'help-gfx';
@@ -1789,6 +1806,7 @@ function resetStick(side) {
 }
 
 /* a game controller (see gamepad.js): it sends the same key presses as the keyboard, walks with the left stick and looks with the right */
+let menuLeaveT = -9999;                 // (hot potato: leaving with the Menu button needs two presses, so a slip of the thumb does not end the game)
 const pad = createGamepad({
     menuOpen: () => !entered || modalOpen || albumOpen || camPanelOpen || photo.state !== 'idle' || !!wall?.zoomed,
     look: (dx, dy) => { if (entered && !modalOpen) look(dx, dy); },
@@ -1798,7 +1816,7 @@ const pad = createGamepad({
     },
     cancelBow: () => toss?.cancel(),
     openHelp: () => $('help-btn')?.click(),
-    openMenu: () => { if (entered) toggleCameraPanel(true); },
+    openMenu: () => { if (!entered) return; if ((POTATO || doorNear) && doorTo && !operator?.active) { if (POTATO && performance.now() - menuLeaveT > 2500) { menuLeaveT = performance.now(); toast('Press Menu again to leave', 2400); return; } leaveTo(doorTo.href); return; } toggleCameraPanel(true); },          // (Menu goes through a door when its button is on screen: "Back to the museum" in the games, "Play hot potato" at its door)
     toast: (t, ms) => toast(t, ms),
 });
 function look(dx, dy) {
