@@ -160,6 +160,11 @@ addEventListener('error', e => { if (OOM_TEXT.test(String(e.message || ''))) low
 addEventListener('unhandledrejection', e => { if (OOM_TEXT.test(String(e.reason?.message ?? e.reason ?? ''))) lowMemory('rejection'); });
 const LITE = (isTouch || iPadOS || insideLaptop || LOWMEM || params.has('lite')) && !params.has('hd');
 const LITE_NOW = () => LITE;
+/* A device that gets its page killed shortly after starting (not enough memory) is switched to the lightest setting by itself, for this visit only. Other devices keep the normal setting. */
+try {
+    const prev = sessionStorage.getItem('eb_crumb'), up = prev ? parseInt(prev, 10) : NaN;
+    if (prev && up < 150 && !params.has('hd')) { sessionStorage.setItem('eb_ultra', '1'); sessionStorage.setItem('eb_lowmsg', '1'); }
+} catch { /* fine */ }
 let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
 try { ULTRA = LITE && (params.has('ultra') || POTATO || LOWMEM || sessionStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
 const modelUrl = u => LITE ? u.replace(/\.glb$/, ULTRA ? '-ultra.glb' : '-lite.glb') : u;
