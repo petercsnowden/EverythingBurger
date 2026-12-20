@@ -898,7 +898,7 @@ function setupCameraPanel() {
     body.photo-on #cam-panel, body.album-on #cam-panel { display: none !important; }`;
     document.head.append(style);
 
-    if (PVP) {                                                    // the arena: the same little panel, but it holds the look sensitivity instead of the camera settings
+    if (ARENA) {                                                    // the arena: the same little panel, but it holds the look sensitivity instead of the camera settings
         const KEY = 'everythingBurger.lookSens';
         try { const v = Number(localStorage.getItem(KEY)); if (v >= 0.2 && v <= 4) lookSens = v; } catch { /* storage unavailable */ }
         const panel = document.createElement('div');
@@ -1340,7 +1340,7 @@ async function onLoaded(gltf) {
                 prefs: touchPrefs, savePrefs: saveTouchPrefs, toast,
                 react: mp ? k => mp.react(k) : null, faceUrl: mp ? k => mp.faceUrl(k) : null,
                 has: { toss: () => !!toss, phys: () => !!phys },
-                pvp: PVP,
+                pvp: ARENA,
                 sound: { muted: () => sfx.muted, toggle: () => sfx.toggleMute() },
                 jump: () => { if (phys && entered && !pvpDead && jumpOn && !modalOpen && !camPanelOpen) doJump(); },
                 hold: on => dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code: 'ShiftLeft', key: 'Shift', bubbles: true })),      // (the Slide / Guard button is the Shift key held down)
@@ -1989,7 +1989,7 @@ applyQuality();
 async function snapPhoto() {
     setHighlight(null);
     sfx.play('photo_shutter');
-    if (PVP) return;
+    if (ARENA) return;
     photo.tie = ties?.worn ?? -1;                                     // (the touch camera button comes straight here, so read the tie you are wearing now)
     if (photo.state !== 'idle' || albumOpen || modalOpen) return;
     mp?.sendFlash?.();
@@ -2020,7 +2020,7 @@ async function takePhoto() {
     setHighlight(null);
     sfx.play('photo_shutter');
     if (!PVP && entered) earnSticker(4);
-    if (PVP) return;                                          // (no photos in the arena)
+    if (ARENA) return;                                          // (no photos in the arena)
     photo.tie = ties?.worn ?? -1;
     photo.selfie = !isTouch && keys.has('Tab');                       // (Tab held while you take it: a selfie)
     if (isTouch) return snapPhoto();

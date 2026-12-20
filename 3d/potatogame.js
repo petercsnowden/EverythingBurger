@@ -13,7 +13,8 @@ export const POTATO_SPOTS = [
 export const POTATO_OPEN = [
     { minX: -40.2, maxX: -28.2, minZ: -14.2, maxZ: -4.2, minY: -0.8, maxY: 40 },     // under the dome
     { minX: -29, maxX: -12, minZ: -13.5, maxZ: -6, minY: 3, maxY: 22 },               // the bridge and the doorway into the east tower
-    { minX: -29.6, maxX: -18.4, minZ: -12.6, maxZ: -9.4, minY: -1, maxY: 3 },          // the arch under the walkway between the dome and the east tower
+    { minX: -29.6, maxX: -18.4, minZ: -14.5, maxZ: -8, minY: -6.5, maxY: 3.5 },          // everything under the walkway between the dome and the east tower (the arch, the stairs, the lower floor)
+    { minX: -62.5, maxX: -49.5, minZ: -13.5, maxZ: -5.5, minY: -6, maxY: 30 },          // the middle tower (behind the mirror, nearest the museum respawn point)
     { minX: -56, maxX: -52.4, minZ: -6.8, maxZ: 3.6, minY: -4.6, maxY: -1.5 },        // the space under the middle tower, beside the lower platform
 ];
 const CAM = { yaw: 0, pitch: -0.9, fov: 52, minD: 11, maxD: 95, margin: 1.1, look: { x: -43, y: 3, z: -8 } };   // overhead view: from the south, looking north and down (like the picture you sent)
@@ -85,10 +86,12 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     /* ---------------------------------------------------------------- where everybody is */
     const tmp = new THREE.Vector3();
     function posOf(id) { if (id === myId()) return tmp.copy(player.pos); const p = mp?.avatarPos?.(id); return p ? tmp.copy(p) : null; }
+    const lingering = [];                          // where players just exploded: kept in the picture for a moment so everyone sees it
     const visiblePeople = () => {                 // who the camera has to fit in: everybody still playing (and you, even from the sidelines)
         const out = [];
         const inPlay = phase === 'pick' || phase === 'play' || phase === 'boom';
         const me = myId();
+        for (let i = lingering.length - 1; i >= 0; i--) { if (now() > lingering[i].until) lingering.splice(i, 1); else out.push(lingering[i].p.clone()); }
         for (const a of mp?.avatarList?.() ?? []) if (a.group.visible && (!inPlay || alive.has(a.id)) && a.group.position.y > -30 && Math.abs(a.group.position.x + 40) < 90 && Math.abs(a.group.position.z + 35) < 110) out.push(a.group.position.clone());
         if (me != null && (!inPlay || alive.has(me)) || !out.length) out.push(player.pos.clone());
         return out;
@@ -98,7 +101,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     const view = { x: CAM.look.x, y: CAM.look.y, z: CAM.look.z, d: 40, init: false };
     const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
     let shake = 0;
-    let camT = 0, camD = 40, camYaw = CAM.yaw, wantYaw = CAM.yaw, yawCheck = 0;
+    let camT = 0, camD = 40, camLift = 0, camYaw = CAM.yaw, wantYaw = CAM.yaw, yawCheck = 0;
     const angDiff = (a, b) => { let d = (a - b) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; };
     const _dir = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3();
     function basis(yaw) {
@@ -119,7 +122,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     function hidden(yaw, need, pts, cx, cy, cz) {                       // how many players would have a wall between them and the camera from this side
         if (!phys?.castStatic) return 0;
         basis(yaw); const ox = cx - _dir.x * need, oy = cy - _dir.y * need, oz = cz - _dir.z * need; let n = 0;
-        { const h = phys.castStatic({ x: cx, y: cy + 1, z: cz }, { x: -_dir.x, y: -_dir.y, z: -_dir.z }, need + 1); if (h && h.dist < need - 1) return pts.length * 3; }          // (the camera itself would be inside a building from this side)
+        { const px = cx - _dir.x * need, py = cy - _dir.y * need, pz = cz - _dir.z * need; for (const [x, y, z] of [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) { const h = phys.castStatic({ x: px, y: py, z: pz }, { x, y, z }, 1.2); if (h && h.dist < 0.6) return pts.length * 3; } }          // (the camera itself would be inside a building from this side)
         for (const p of pts) {
             const dx = p.x - ox, dy = p.y + 1.2 - oy, dz = p.z - oz, L = Math.hypot(dx, dy, dz);
             const h = phys.castStatic({ x: ox, y: oy, z: oz }, { x: dx / L, y: dy / L, z: dz / L }, L);
@@ -148,10 +151,21 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         const k = 1 - Math.exp(-2.6 * dt), kd = 1 - Math.exp(-1.7 * dt);
         if (!view.init) { view.x = cx; view.y = cy; view.z = cz; view.d = need; view.init = true; }
         view.x += (cx - view.x) * k; view.y += (cy - view.y) * k; view.z += (cz - view.z) * k; view.d += (need - view.d) * kd;
-        let dd = view.d;                                                  // (never film from inside a wall: if something is in the way, come in closer)
-        if (phys?.castStatic) { const h = phys.castStatic({ x: view.x, y: view.y, z: view.z }, { x: -dir.x, y: -dir.y, z: -dir.z }, view.d + 0.5); if (h && h.dist < view.d + 0.5) dd = Math.max(4, h.dist - 0.8); }
-        camD += (dd - camD) * (dd < camD ? 1 : 1 - Math.exp(-3 * dt));
-        c.position.set(view.x - dir.x * camD, view.y - dir.y * camD, view.z - dir.z * camD);
+        camD += (view.d - camD) * (1 - Math.exp(-3 * dt));
+        // never film from inside a wall or a doorway: if the camera would be inside something solid, lift it straight up until it is in the open
+        let lift = 0;
+        if (phys?.castStatic) {
+            const px = view.x - dir.x * camD, py = view.y - dir.y * camD, pz = view.z - dir.z * camD;
+            for (let i = 0; i < 12; i++) {
+                const y = py + lift, dl = Math.hypot(view.x - px, view.y - y, view.z - pz) || 1;
+                const inside = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].some(([x, yy, z]) => { const h = phys.castStatic({ x: px, y, z: pz }, { x, y: yy, z }, 1.2); return h && h.dist < 0.6; });
+                const toFocus = phys.castStatic({ x: px, y, z: pz }, { x: (view.x - px) / dl, y: (view.y - y) / dl, z: (view.z - pz) / dl }, 1.5);
+                if (!inside && !(toFocus && toFocus.dist < 0.6)) break;
+                lift += 4;
+            }
+        }
+        camLift += (lift - camLift) * (lift > camLift ? 1 - Math.exp(-6 * dt) : 1 - Math.exp(-1.5 * dt));
+        c.position.set(view.x - dir.x * camD, view.y - dir.y * camD + camLift, view.z - dir.z * camD);
         if (shake > 0.001) { c.position.x += (Math.random() - 0.5) * shake; c.position.y += (Math.random() - 0.5) * shake; shake *= 0.9; }
         c.up.set(0, 1, 0); c.lookAt(view.x, view.y, view.z);
         if (Math.abs(c.fov - CAM.fov) > 0.01) { c.fov = CAM.fov; c.updateProjectionMatrix(); }
@@ -184,7 +198,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         ghosts.set(key, g);
     }
     function updateGhosts() {
-        const me = myId(), live = new Set(), w = Math.max(0.025, 0.0024 * view.d / headScale), tk = Math.floor(clock * 6);
+        const me = myId(), live = new Set(), w = Math.max(0.05, 0.0052 * view.d / headScale), tk = Math.floor(clock * 6);
         for (const g of ghosts.values()) { g.hull.uniforms.w.value = w; g.hull.uniforms.t.value = tk; }
         for (const a of mp?.avatarList?.() ?? []) { live.add(a.id); ghostFor(a.id, a.head, colourOf(a.id)); }
         const sh = mp?.self?.group?.children?.[0];
@@ -364,7 +378,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         } else if (m.op === 'boom') {
             sfx.play('pvp_boom');
             for (const id of m.ids) {
-                const p = posOf(id); if (p) explode(p.clone(), id);
+                const p = posOf(id); if (p) { explode(p.clone(), id); lingering.push({ p: p.clone(), until: now() + 3200 }); }
                 alive.delete(id); holders.delete(id);
                 note(`${nameOf(id)} exploded!`);
                 if (id !== myId()) mp?.setGhost?.(id, true);
