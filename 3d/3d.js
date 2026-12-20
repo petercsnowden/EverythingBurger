@@ -37,6 +37,7 @@ const MUSEUM = {
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
     door: { x: -56, z: 7.08, y: 5.69, range: 2.6 },   // the "My bedroom" door: walk up to it (within this many metres) and look at it to go back
     fallLimit: 32,             // fall this far below the start and you are put back (it used to be 12, which caught people standing on the lower floors)
+    potatoDoor: { x: -18.95, y: 5.7, z: -10.8, yaw: -Math.PI / 2, range: 4, bare: true },     // the doorway to the hot-potato game: the blue "Exhibition Closed" door on the east tower, at the end of the bridge (yaw: -90 degrees faces west, back down the bridge; bare: keep the model's own door and just light it up)
     pvpButton: { x: -45.5, y: -3.5, z: -1.0, scale: 0.2, yaw: 0 },     // the red PvP button: in the middle of the lower platform at the bottom of the stairs (y = that floor)
     respawn: { x: -56, y: 17, z: -3.4, yaw: 0 },     // where you reappear: in the air just south of the west gable tower, facing its roof; run forward and you drop onto the lower edge of the roof (stand still and you land on the platform)
 };
@@ -129,7 +130,8 @@ const SHADOWS = true;            // sun shadows in the live view (the photo alwa
 const $ = id => document.getElementById(id);
 const canvas = $('stage');
 const params = new URLSearchParams(location.search);
-const PVP = IS_MUSEUM && params.has('pvp');            // the PvP arena: a copy of the museum in its own room, with hearts and rounds
+const POTATO = IS_MUSEUM && params.has('potato') && !params.has('pvp');      // the hot-potato game: the museum seen from above, in its own room
+const PVP = IS_MUSEUM && params.has('pvp') && !POTATO;            // the PvP arena: a copy of the museum in its own room, with hearts and rounds
 // An iPad can pass for a Mac, so it is spotted by its touch screen. It always gets the touch controls, even with a keyboard or trackpad attached (Safari on an iPad cannot capture the mouse, and with a trackpad the iPad stops saying it is "coarse"):
 // the keyboard still walks and works the shortcuts, and a trackpad or mouse drags to look.
 const iPadOS = navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);
@@ -317,6 +319,12 @@ function pvpHref(on) {                                    // the museum's addres
     const t = q.toString().replace(/pvp=1/, 'pvp');
     return 'museum.html' + (t ? '?' + t : '');
 }
+function potatoHref(on) {                                  // the museum's address with the hot-potato game switched on or off
+    const q = new URLSearchParams(location.search); q.delete('potato'); q.delete('pvp'); q.delete('enter');
+    if (on) q.set('potato', '1');
+    const t = q.toString().replace(/potato=1/, 'potato');
+    return 'museum.html' + (t ? '?' + t : '');
+}
 function leaveTo(href) {
     sfx.play('door');
     phys?.release();
@@ -327,18 +335,19 @@ function leaveTo(href) {
 {
     const btn = $('leave-btn');
     if (btn) {
-        const to = PVP ? { label: '\u2190 Back to the museum', href: pvpHref(false) } : IS_MUSEUM ? { label: '\u2190 Back to the room', href: '3d.html' } : { label: 'Leave through the door \u2192', href: 'museum.html' };
+        const to = POTATO ? { label: '\u2190 Back to the museum', href: potatoHref(false) } : PVP ? { label: '\u2190 Back to the museum', href: pvpHref(false) } : IS_MUSEUM ? { label: '\u2190 Back to the room', href: '3d.html' } : { label: 'Leave through the door \u2192', href: 'museum.html' };
         btn.textContent = to.label;
         doorTo = to;
-        btn.addEventListener('click', e => { leaveTo(to.href); e.currentTarget.blur(); });
+        btn.addEventListener('click', e => { leaveTo((doorTo || to).href); e.currentTarget.blur(); });
+        if (POTATO) btn.classList.remove('hidden');                // (in the game the way out is always there)
     }
 }
 
-if (PVP) {                                               // the arena's welcome card is just a name box and one button
+if (PVP || POTATO) {                                     // the arena's welcome card is just a name box and one button
     const st = document.createElement('style');
-    st.textContent = '#intro > h1, #intro > .lede, #intro > .keys, #intro > .touch-note { display: none !important; }';
+    st.textContent = POTATO ? '#intro > h1, #intro > .keys, #intro > .touch-note { display: none !important; }' : '#intro > h1, #intro > .lede, #intro > .keys, #intro > .touch-note { display: none !important; }';
     document.head.append(st);
-    const eb = $('enter'); if (eb) eb.textContent = 'Enter PvP';
+    const eb = $('enter'); if (eb) eb.textContent = POTATO ? 'Play hot potato' : 'Enter PvP';
 }
 
 /* ------------------------------------------------------------------ renderer */
@@ -1057,6 +1066,7 @@ loader.load(
 );
 
 let phys = null;
+let potatoGame = null, potatoDoorObj = null, doorSel = null;
 let pvpDead = false, pvp = null, pvpBtn = null, deadHeads = null, pvpItems = null, pvpPowers = {}, eatCool = 0;      // (pvpPowers: what I am carrying: tr triple shot, um umbrella, bm bomb ms left)
 let fish = null, toss = null, wall = null, weather = null, ties = null, mirror = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
@@ -1072,7 +1082,7 @@ function earnSticker(id) {                      // a sticker for the laptop: ear
 }
 addEventListener('eb-sticker', e => earnSticker(e.detail));
 try {                                          // a sticker for having visited the bedroom, the museum and the arena
-    const key = PVP ? 'pvp' : IS_MUSEUM ? 'museum' : 'room', seen = new Set(JSON.parse(localStorage.getItem('eb_visited') || '[]')); seen.add(key);
+    const key = PVP ? 'pvp' : POTATO ? 'museum' : IS_MUSEUM ? 'museum' : 'room', seen = new Set(JSON.parse(localStorage.getItem('eb_visited') || '[]')); seen.add(key);
     localStorage.setItem('eb_visited', JSON.stringify([...seen]));
     if (['room', 'museum', 'pvp'].every(k => seen.has(k))) setTimeout(() => earnSticker(2), 8000);
 } catch { /* fine */ }
@@ -1130,11 +1140,11 @@ async function onLoaded(gltf) {
         const museum = setupMuseum(root);
         placeStart();
         physicsArgs = {
-            THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, floorPads: museum.floorPads, solidBoxes: museum.solidBoxes, statics: museum.statics, boundary: PVP ? null : museum.boundary,          // (the arena has no invisible wall: walk off the edge and you fall)
-            outOfBounds: PVP && museum.boundary ? (() => { const bb = new THREE.Box3().setFromObject(museum.boundary).expandByScalar(5); return (x, z) => !(x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z); })() : null,      // (and too far from the museum counts as out)
+            THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, floorPads: museum.floorPads, solidBoxes: museum.solidBoxes, statics: museum.statics, boundary: PVP || POTATO ? null : museum.boundary,          // (the arena has no invisible wall: walk off the edge and you fall)
+            outOfBounds: (PVP || POTATO) && museum.boundary ? (() => { const bb = new THREE.Box3().setFromObject(museum.boundary).expandByScalar(5); return (x, z) => !(x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z); })() : null,      // (and too far from the museum counts as out)
             scenery: [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
-            room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - (PVP ? 22 : MUSEUM.fallLimit),
-            respawn: MUSEUM.respawn, onRespawn: () => { sfx.play('fall'); if (PVP && mp) { if (pvp?.playing) mp.sendFall(); else respawnInArena(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); },
+            room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - (PVP || POTATO ? 22 : MUSEUM.fallLimit),
+            respawn: MUSEUM.respawn, onRespawn: () => { sfx.play('fall'); if (POTATO) { if (potatoGame) potatoGame.onFall(); else placeStart(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } if (PVP && mp) { if (pvp?.playing) mp.sendFall(); else respawnInArena(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); },
             playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
         };
     } else {
@@ -1180,7 +1190,20 @@ async function onLoaded(gltf) {
             if (insideLaptop) throw new Error('inside the laptop: no multiplayer');
             const { createMultiplayer } = await import('./multiplayer.js');
             mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch, focusAid: installFocusAid });
-            if (!PVP) try {                                         // operator mode (press 8): fly around and move other visitors (needs the server key)
+            if (POTATO && mp) try {                                  // hot potato: the overhead camera, the rounds, the potato, the explosions
+                const { createPotatoGame } = await import('./potatogame.js');
+                potatoGame = createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove: EYE_ABOVE_FEET,
+                    placeMe: (x, z, y, keep) => { phys?.teleportPlayer(x, z, y); player.pos.set(x, y + EYE_ABOVE_FEET, z); if (!keep) { phys?.setVy?.(0); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; skid.x = skid.z = 0; } },
+                    setSpectating: on => { pvpDead = on; if (on) keys.clear(); },
+                    getFeetY: () => player.pos.y - EYE_ABOVE_FEET });
+                camOverride = c => potatoGame.cam(c);
+            } catch (e) { console.warn('Hot potato unavailable:', e); }
+            if (IS_MUSEUM && !PVP && !POTATO) try {                 // the doorway on the far tower that leads to the game
+                const { createPotatoDoor } = await import('./potatogame.js');
+                potatoDoorObj = createPotatoDoor({ THREE, scene, spot: MUSEUM.potatoDoor });
+                const closed = root.getObjectByName('Text.006'); if (closed) closed.visible = false;          // (the "Exhibition Closed" sign: it is open now)
+            } catch (e) { console.warn('Potato door unavailable:', e); }
+            if (!PVP && !POTATO) try {                                         // operator mode (press 8): fly around and move other visitors (needs the server key)
                 const { createOperator } = await import('./operator.js');
                 operator = createOperator({ THREE, camera, player, mp, keys, toast, onEnter: () => { keys.clear(); slide = null; }, onExit: () => { keys.clear(); phys?.setVy?.(0); } });
                 try { const { createRats } = await import('./rats.js'); rats = createRats({ THREE, scene, loader, phys, mp, player, lite: LITE }); mp.setRatsHandler?.(r => rats.set(r?.id ?? null, r?.n ?? 0, r?.seed ?? 1).catch(() => {})); } catch (e) { console.warn('Rats unavailable:', e); }
@@ -1213,13 +1236,13 @@ async function onLoaded(gltf) {
             if (IS_MUSEUM && !isTouch) {              // solid clouds that light up when fireworks burst near them (desktop only: phones keep it light)
                 try { const { createClouds } = await import('./clouds.js'); clouds = createClouds({ THREE, scene, camera, floorY: MUSEUM.spawn.y }); } catch (e) { console.warn('Clouds unavailable:', e); }
             }
-            if (IS_MUSEUM && !PVP) {                            // the fish game: shoot the sketched bullseye on the tower (not in the arena)
+            if (IS_MUSEUM && !PVP && !POTATO) {                            // the fish game: shoot the sketched bullseye on the tower (not in the arena)
                 try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, loader, phys, fireworks: (p, c) => { try { toss?.firework(p, -1, c); } catch {} }, bullseye: MUSEUM.bullseye, isRaining: () => !!weather?.drizzling, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
             }
-            toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, isTriple: () => !!pvpPowers.tr, shield: () => pvpPowers.um ? { front: isGuarding() } : null, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
+            if (!POTATO) toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, isTriple: () => !!pvpPowers.tr, shield: () => pvpPowers.um ? { front: isGuarding() } : null, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
         } catch (e) { console.warn('Tossables unavailable:', e); }
         // the red PvP button on the landing at the top of the lower stairs, and (in the arena) the hearts, clock and scores
-        if (IS_MUSEUM) {
+        if (IS_MUSEUM && !POTATO) {
             try {
                 const { createPvpButton } = await import('./button.js');
                 pvpBtn = await createPvpButton({ THREE, scene, camera, loader, phys, spot: MUSEUM.pvpButton,
@@ -1293,7 +1316,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Flashlights unavailable:', e); }
         }
         // the photo wall (museum only, and only with multiplayer, since the pictures live on the server)
-        if (IS_MUSEUM && mp && !PVP) {                   // (in the arena the leaderboard hangs there instead)
+        if (IS_MUSEUM && mp && !PVP && !POTATO) {                   // (in the arena the leaderboard hangs there instead)
             try {
                 const { createPhotoWall } = await import('./photowall.js');
                 wall = createPhotoWall({ THREE, scene, camera, renderer, root, mp, onZoomChange: open => { if (open) { try { document.exitPointerLock(); } catch { /* fine */ } pointerLocked = false; } else relockOnClick = true; document.body.classList.toggle('wall-zoom-on', open); } });
@@ -1306,7 +1329,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { THREE, camera, get rats() { return rats; }, get conga() { return conga; }, get potato() { return potato; }, get haunt() { return haunt; }, get parade() { return parade; }, get skyfx() { return skyfx; }, get fanSpin() { return fanSpin; }, earnSticker, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get roomBox() { return roomBox; }, get obstacles() { return obstacles; }, get solids() { return solidBoxes; }, get skid() { return skid; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { THREE, camera, get potatoGame() { return potatoGame; }, get camOverride() { return camOverride; }, set camOverride(f) { camOverride = f; }, get rats() { return rats; }, get conga() { return conga; }, get potato() { return potato; }, get haunt() { return haunt; }, get parade() { return parade; }, get skyfx() { return skyfx; }, get fanSpin() { return fanSpin; }, earnSticker, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get roomBox() { return roomBox; }, get obstacles() { return obstacles; }, get solids() { return solidBoxes; }, get skid() { return skid; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1336,7 +1359,7 @@ async function onLoaded(gltf) {
         } catch (e) { console.warn('touch controls unavailable', e); }
         // the welcome card talks about fingers, not keys, and says what the buttons do
         const lede = document.querySelector('#intro .lede');
-        if (lede) lede.textContent = PVP ? 'PvP arena: knock out other players with balls and arrows. Four hearts, three-minute rounds.' : IS_MUSEUM ? 'Wander the museum, stack blocks, shoot arrows, and try on a tie.' : 'Look around the room, push things about, and take snapshots.';
+        if (lede) lede.textContent = POTATO ? 'Hot potato: one of you gets the potato. Run into someone to pass it on, because whoever is holding it when the 20 seconds are up explodes. Last one standing wins.' : PVP ? 'PvP arena: knock out other players with balls and arrows. Four hearts, three-minute rounds.' : IS_MUSEUM ? 'Wander the museum, stack blocks, shoot arrows, and try on a tie.' : 'Look around the room, push things about, and take snapshots.';
         const note = document.querySelector('#intro .touch-note');
         if (note) note.innerHTML = `<ul class="touch-help">
             <li><b>Left thumb</b> drag to walk</li>
@@ -1414,7 +1437,7 @@ function enter() {
     try { if (sessionStorage.getItem('eb_lowmsg') === '1') { sessionStorage.removeItem('eb_lowmsg'); setTimeout(() => toast('Your device ran low on memory, so this is running in the lightest mode.', 5000), 1500); } } catch { /* fine */ }
     if (isTouch && fsSupported && !params.has('nofs')) goFullscreen(true);
     sfx.start(); sfx.play('enter');
-    sfx.loop(PVP ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);
+    sfx.loop(PVP || POTATO ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);
     $('intro').classList.add('hidden');
     entered = true;
     mp?.start();
@@ -1806,11 +1829,13 @@ function updateKneel(dt) {
 }
 const eyeAt = new THREE.Vector3();                // where your eyes are (the camera itself swings round in front of you while Tab is held)
 let selfieLive = false;
+let camOverride = null;                          // a function that places the camera itself (hot-potato mode, tests)
 function syncCamera() {
     if (pvpDead && aerial) camera.position.set(aerial.x, aerial.y, aerial.z);
     else { camera.position.copy(player.pos); camera.position.y -= kneel * KNEEL_DROP; }
     camera.rotation.set(player.pitch, player.yaw, 0);
     eyeAt.copy(camera.position);
+    if (camOverride) { camOverride(camera); camera.updateMatrixWorld(); return; }          // (the hot-potato game films the whole map from above)
     const want = !isTouch && entered && !pvpDead && !modalOpen && keys.has('Tab');
     if (want) {                                                      // holding Tab: the camera looks back at you from arm's length, before you take the picture (as in the selfie photo)
         const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
@@ -2620,6 +2645,7 @@ function frame() {
     updateFocusAid(dt);
     updateKneel(dt);
 
+    potatoGame?.update(dt); potatoDoorObj?.update(performance.now() / 1000);
     syncCamera();
     camera.getWorldDirection(aim);
     if (!bedroom?.sitting) bedroom?.update(dt);
@@ -2661,8 +2687,7 @@ function updateJengaButton() {           // the "Reset Jenga" button shows only 
     jengaBtn.classList.toggle('hidden', !inside);
 }
 const doorDebugEl = params.has('doordebug') ? Object.assign(document.body.appendChild(document.createElement('div')), { style: 'position:fixed;left:8px;bottom:8px;z-index:99;padding:4px 8px;background:rgba(0,0,0,.7);color:#fff;font:12px monospace;pointer-events:none' }) : null;
-function updateDoor() {
-    const D = IS_MUSEUM ? MUSEUM.door : ROOM_DOOR;
+function nearDoorSpot(D) {
     const dx = D.x - player.pos.x, dz = D.z - player.pos.z, dist = Math.hypot(dx, dz);
     const facing = dist > 0.01 ? (-Math.sin(player.yaw) * dx - Math.cos(player.yaw) * dz) / dist : 1;
     const dy = IS_MUSEUM ? Math.abs(player.pos.y - EYE_ABOVE_FEET - D.y) : 0;
@@ -2670,7 +2695,22 @@ function updateDoor() {
     if (near && IS_MUSEUM) near = dy < 2.5;                                                        // same floor as the door
     if (near && dist > 0.4) near = facing > (IS_MUSEUM ? 0.3 : 0.5);                               // and facing it
     if (doorDebugEl) doorDebugEl.textContent = `door: ${dist.toFixed(2)} m away (shows within ${D.range}) · height gap ${dy.toFixed(2)} · facing ${facing.toFixed(2)} (needs > ${IS_MUSEUM ? 0.3 : 0.5}) · player ${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(1)}, ${player.pos.z.toFixed(1)}`;
-    if (near !== doorNear) { doorNear = near; $('leave-btn')?.classList.toggle('hidden', !near); }
+    return near;
+}
+const DOOR_BACK = IS_MUSEUM ? { label: PVP ? '\u2190 Back to the museum' : '\u2190 Back to the room', href: PVP ? pvpHref(false) : '3d.html' } : null;
+function updateDoor() {
+    if (POTATO) return;
+    const mainNear = nearDoorSpot(IS_MUSEUM ? MUSEUM.door : ROOM_DOOR);
+    const potNear = !mainNear && IS_MUSEUM && !PVP && potatoDoorObj && nearDoorSpot(MUSEUM.potatoDoor);
+    const want = mainNear ? 'main' : potNear ? 'potato' : null;
+    if (want !== doorSel) {
+        doorSel = want;
+        const btn = $('leave-btn');
+        if (want === 'potato') { doorTo = { label: 'Play hot potato \u2192', href: potatoHref(true) }; if (btn) btn.textContent = doorTo.label; }
+        else if (want === 'main' && btn) { doorTo = DOOR_BACK ? { ...DOOR_BACK } : doorTo; if (DOOR_BACK) btn.textContent = DOOR_BACK.label; }
+        const near = !!want;
+        doorNear = near; $('leave-btn')?.classList.toggle('hidden', !near);
+    }
 }
 const promptEl = $('prompt');
 let promptShown = false, promptMsg = '';

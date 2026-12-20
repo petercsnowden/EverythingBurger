@@ -30,6 +30,7 @@ export const MULTIPLAYER = {
     nameKey: 'everythingBurger.playerName',
 };
 
+export const POTATO_HEAD_SCALE = 2;                // in the hot-potato game every head is twice its normal size
 export const PVP_HEAD_SCALE = 1.8;               // in the arena everybody's head is this much bigger (and the hit test follows it, see toss.js)
 const OBJ_ACTIVE_SPEED = 0.15;                 // m/s: a loose object moving faster than this counts as "being driven by me"
 const OBJ_QUIET_SPEED = 0.04;                  // m/s: below this it counts as at rest...
@@ -42,13 +43,15 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const params = new URLSearchParams(location.search);
     const base = (params.get('mp') || MULTIPLAYER.url || '').replace(/\/+$/, '');
     if (!base) return null;
-    const pvpMode = params.has('pvp');                                   // the PvP arena is a copy of the museum in its own room, called "pvp"
+    const potatoMode = params.has('potato');                           // the hot-potato game: the museum seen from above, in its own room, called "potato"
+    const pvpMode = params.has('pvp') && !potatoMode;                                   // the PvP arena is a copy of the museum in its own room, called "pvp"
     const code0 = (params.get('room') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
-    const code = pvpMode ? (code0 ? `pvp-${code0}`.slice(0, 24) : 'pvp') : code0;
+    const code = potatoMode ? (code0 ? `potato-${code0}`.slice(0, 24) : 'potato') : pvpMode ? (code0 ? `pvp-${code0}`.slice(0, 24) : 'pvp') : code0;
+    const HEAD_SCALE = potatoMode ? POTATO_HEAD_SCALE : pvpMode ? PVP_HEAD_SCALE : 1;
     const wsUrl = `${base}/ws/${world}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
     const httpBase = base.replace(/^ws/, 'http');                       // the same server answers plain web requests (photo wall pictures)
     const photoUrl = id => `${httpBase}/photo/${world}/${id}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
-    let wallHandler = null, lastWall = null, tossHandler = null, pvpHandler = null, lastPvp = [];      // the photo wall and the tossables plug in here
+    let wallHandler = null, lastWall = null, tossHandler = null, pvpHandler = null, potatoHandler = null, lastPotato = null, lastPvp = [];      // the photo wall and the tossables plug in here
 
     let congaHandler = null, spudHandler = null, hauntHandler = null, paradeHandler = null, profHandler = null, myConga = null;
     /* your name-tag shape and the stickers you have earned (kept in this browser) */
@@ -87,13 +90,13 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
 
     /* Click the pill: who is online, in every room (just which place each person is in: the bedroom, the museum or the PvP arena). */
     const AREA = { room: 'Bedroom', museum: 'Museum', pvp: 'PvP' };
-    const ownKey = pvpMode ? 'pvp' : world === 'museum' ? 'museum' : 'room';
+    const ownKey = potatoMode ? 'museum' : pvpMode ? 'pvp' : world === 'museum' ? 'museum' : 'room';
     let census = null, censusAt = 0;
     async function pollCensus() {
         if (document.hidden) return;
         try { const r = await fetch(`${httpBase}/census`, { cache: 'no-store' }); if (r.ok) { census = await r.json(); censusAt = Date.now(); updatePill(); drawList(); } } catch { /* the local count still works */ }
     }
-    const privateRoom = !!code && !pvpMode;                                  // (a private room code is not in the public count: it is added on top)
+    const privateRoom = !!code && !pvpMode && !potatoMode;                                  // (a private room code is not in the public count: it is added on top)
     function everyone() {                                                    // [{ name, area }] across all rooms, with this room taken live from what this page sees
         const rows = [{ name: `${myName() || 'You'} (you)`, area: AREA[ownKey] + (privateRoom ? ' (private)' : '') }];
         for (const a of avatars.values()) rows.push({ name: a.name || `Guest ${a.id}`, area: AREA[ownKey] + (privateRoom ? ' (private)' : '') });
@@ -168,7 +171,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         return sp;
     }
 
-    const HEAD_LIFT = pvpMode ? 0.15 * (PVP_HEAD_SCALE - 1) : 0;       // (bigger heads: the tag and hearts ride higher)
+    const HEAD_LIFT = HEAD_SCALE > 1 ? 0.15 * (HEAD_SCALE - 1) : 0;       // (bigger heads: the tag and hearts ride higher)
     /* hearts over a player's head (the PvP arena): four hearts, red for each one left */
     const heartTex = [];
     function heartsTexture(n) {                                       // n counts in halves of a heart (3.5 = three and a half)
@@ -212,7 +215,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         const group = new THREE.Group();
         const head = new THREE.Group();
         head.add(headFor(id, headIdx));
-        if (pvpMode) head.scale.setScalar(PVP_HEAD_SCALE);
+        if (HEAD_SCALE > 1) head.scale.setScalar(HEAD_SCALE);
         group.add(head);
         const tag = makeTag(name || `Guest ${id}`, prof?.tag ?? 0);
         tag.position.y = MULTIPLAYER.tag.height + 0.12 + HEAD_LIFT;
@@ -245,7 +248,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const tieAnchorPos = new THREE.Vector3(), tieAcc = new THREE.Vector3(), tieNewVel = new THREE.Vector3();
     function updateTie(a, dt) {
         const sw = a.tieSwing;
-        tieAnchorPos.copy(TIE_ANCHOR).multiplyScalar(pvpMode ? PVP_HEAD_SCALE : 1).applyQuaternion(a.head.quaternion);        // follows the camera as it tips up and down
+        tieAnchorPos.copy(TIE_ANCHOR).multiplyScalar(HEAD_SCALE).applyQuaternion(a.head.quaternion);        // follows the camera as it tips up and down
         a.tieNode.position.copy(tieAnchorPos);
         a.tieFacing.rotation.y = a.yaw;
         tieAnchorPos.add(a.group.position);                                        // world position of the hook
@@ -283,6 +286,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const selfG = new THREE.Group(), selfHead = new THREE.Group(), selfEuler = new THREE.Euler(0, 0, 0, 'YXZ');
     let selfTie = null, selfShownHead = -2, selfShownTie = -2, selfDirty = true, selfPhotoVisible = false;
     selfG.visible = false; selfG.add(selfHead); scene.add(selfG);
+    if (potatoMode) selfHead.scale.setScalar(HEAD_SCALE);
     function selfSync() {
         const h = myHeadIndex(), t = myTie;
         if (!selfDirty && h === selfShownHead && t === selfShownTie) return;
@@ -513,6 +517,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'react': showReaction(m.id, m.k); break;
             case 'fish': fishHandler?.(m); break;
             case 'pvp': pvpHandler?.(m); break;
+            case 'potato': potatoHandler?.(m); lastPotato = m.op === 'state' ? m : lastPotato; break;
             case 'taken': askAnotherName(m); break;
             case 'full': pill.textContent = 'This room is full'; pill.className = 'off'; started = false; break;
             case 'join': addAvatar(m.id, m.name); sfx.play('player_join'); break;
@@ -859,10 +864,13 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         faceUrl(k) { faceUrls[k] ??= faceCanvas(k).toDataURL(); return faceUrls[k]; },
         flashAt,
         sendHit(k, p, by) { send({ t: 'hit', k, p: p.map(x => round(x)), ...(Number.isInteger(by) ? { by } : {}) }); },
-        headModel(id) { const g = new THREE.Group(); g.add(headFor(id)); g.scale.setScalar(pvpMode ? PVP_HEAD_SCALE : 1); return g; },          // a copy of somebody's head (the arena drops it where they fall)
+        headModel(id) { const g = new THREE.Group(); g.add(headFor(id)); g.scale.setScalar(HEAD_SCALE); return g; },          // a copy of somebody's head (the arena drops it where they fall)
         avatarGroup(id) { return avatars.get(id)?.group ?? null; },
         sendPick(iid) { send({ t: 'pvppick', iid }); }, sendRaidHit(rid, n) { send({ t: 'pvpraid', rid, n }); }, sendEat(hid) { send({ t: 'pvpeat', hid }); },
-        pvpMode, setHearts, sendFall() { send({ t: 'pvpfall' }); },
+        pvpMode, potatoMode, setHearts, sendFall() { send({ t: 'pvpfall' }); },
+        setPotatoHandler(h) { potatoHandler = h; if (h && lastPotato) h(lastPotato); }, sendPotatoFall() { send({ t: 'potatofall' }); },
+        setGhost(id, on) { const a = avatars.get(id); if (!a) return; a.ghost = !!on; a.group.visible = !on && !(a.hp?.dead); },          // (hot potato: somebody who has exploded is gone until the next game)
+        avatarList() { return [...avatars.values()].map(a => ({ id: a.id, name: a.name, group: a.group, head: a.head })); },
         headsNear(x, y, z, r) { return [...avatars.values()].filter(a => a.group.visible && Math.hypot(a.pos.x - x, a.pos.z - z) < r && Math.abs(a.pos.y - y) < 1.2).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, others() { return [...avatars.values()].filter(a => !a.hp?.dead).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, setPvpHandler(h) { pvpHandler = h; },
         nameOf(id) { return id === myId ? myName() || 'You' : (avatars.get(id)?.name ?? `Guest ${id}`); },
         setGuard(on) { guard = !!on; },

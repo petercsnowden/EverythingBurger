@@ -1,0 +1,370 @@
+/* Hot potato: the museum seen from above, with a game that never stops (see multiplayer-server/potato-logic.js for the rules).
+   This file is the page's half: the doorway on the far tower, the overhead camera, the random-pick animation, the potato over a holder's head,
+   the explosions, the scoreboard text, the see-through outlines, and the rule that nobody may go indoors (except through the domed tower). */
+
+/* Where you can land at the start of a game, or after you fall: open flat places (x, floor y, z) measured from the museum model. */
+export const POTATO_SPOTS = [
+    [-55, 5.7, -0.8], [-42.2, 5.7, -9], [-47.5, 5.7, -9], [-55.8, 5.7, 4.5], [-57.2, 5.7, -4.5], [-52, 5.7, -7.5],
+    [-51.2, 1, -23.2], [-52, 1, -37.5], [-51.2, 1, -47.2], [-51.2, 1, -54], [-52.8, 1, -62.2],
+    [-46.8, 1, -66], [-56.5, 1, -72.8], [-57.5, 1, -66], [-46.5, 1, -70.5],
+    [-38.5, 12.6, -5.2], [-31.8, 12.6, -5.2], [-31, 12.6, -13.5], [-38.5, 12.6, -13.5], [-51.2, 1.1, 5.2],
+];
+/* The one indoor place that is allowed: the domed tower, so you can cross from one side of it to the other (x, z corners, and the lowest floor height). */
+export const POTATO_DOME = { minX: -39.9, maxX: -30.1, minZ: -14.6, maxZ: -4.8, minY: 8 };
+
+const CAM = { yaw: 0, pitch: -0.9, fov: 52, minD: 27, maxD: 85, margin: 1.28, look: { x: -43, y: 3, z: -8 } };   // overhead view: from the south, looking north and down (like the picture you sent)
+
+export function createPotatoDoor({ THREE, scene, spot }) {            // the doorway on the far tower that leads to the game
+    const g = new THREE.Group(); g.position.set(spot.x, spot.y, spot.z); g.rotation.y = spot.yaw || 0; g.name = 'potato_door';
+    const stone = new THREE.MeshStandardMaterial({ color: 0xe0d2bc, roughness: 0.95 }), trim = new THREE.MeshStandardMaterial({ color: 0x9cc4e0, roughness: 0.8 });
+    const box = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); g.add(o); return o; };
+    if (!spot.bare) {
+        box(0.45, 3.1, 0.7, stone, -0.95, 1.55, 0); box(0.45, 3.1, 0.7, stone, 0.95, 1.55, 0);
+        box(2.35, 0.45, 0.7, stone, 0, 3.3, 0);
+        box(0.12, 3.0, 0.75, trim, -0.74, 1.5, 0); box(0.12, 3.0, 0.75, trim, 0.74, 1.5, 0); box(1.6, 0.12, 0.75, trim, 0, 3.02, 0);
+    }
+    const glow = new THREE.MeshBasicMaterial({ color: 0xff7a2a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, toneMapped: false, fog: false });
+    const pw = spot.bare ? 1.9 : 1.5, ph = spot.bare ? 3.2 : 3.0;
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), glow); pane.position.set(0, ph / 2, 0); g.add(pane);
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128;
+    const c = cv.getContext('2d'); c.font = '700 70px "Averia Serif Libre", serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.lineWidth = 12; c.lineJoin = 'round'; c.strokeStyle = '#2b1408'; c.strokeText('HOT POTATO', 256, 66); c.fillStyle = '#ffb300'; c.fillText('HOT POTATO', 256, 66);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthWrite: false }));
+    sign.scale.set(2.8, 0.7, 1); sign.position.set(0, spot.bare ? 3.9 : 4.15, 0.1); sign.raycast = () => {}; g.add(sign);
+    scene.add(g);
+    return { group: g, update(t) { glow.opacity = (spot.bare ? 0.3 : 0.62) + 0.2 * Math.sin(t * 3.1); glow.color.setHSL(0.06 + 0.02 * Math.sin(t * 1.7), 1, 0.55); }, dispose() { scene.remove(g); } };
+}
+
+export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove, placeMe, setSpectating, getFeetY, onNote }) {
+    const $ = id => document.getElementById(id);
+    const myId = () => mp?.myId;
+    const rawName = id => mp?.nameOf?.(id) ?? `Guest ${id}`;
+    const nameOf = id => { const n = rawName(id); return id === myId() && n !== 'You' ? `${n} (you)` : n; };      // ("You" stays "You")
+    /* ---------------------------------------------------------------- game state (as the server last said) */
+    let phase = 'wait', game = 0, round = 0, endsAt = 0, alive = new Set(), holders = new Set(), players = 0, fuseTotal = 20000;
+    let spectating = false, started = false, lastGameSeen = -1, winnerNote = null;
+    const now = () => performance.now();
+    const msLeft = () => Math.max(0, endsAt - now());
+    const iAmIn = () => alive.has(myId());
+
+    /* ---------------------------------------------------------------- the page: one panel at the top, a roster on the right, a short feed */
+    const st = document.createElement('style');
+    st.textContent = `
+    #pt-top { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; text-align: center; pointer-events: none; font-family: var(--body, 'Averia Serif Libre', serif); color: #fff3d6; text-shadow: 0 2px 0 #2b1408, 0 0 8px #2b1408; }
+    #pt-top .big { font-size: 56px; font-weight: 700; line-height: 1; letter-spacing: .02em; }
+    #pt-top .mid { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    #pt-top .sm { font-size: 15px; opacity: .9; margin-top: 2px; }
+    #pt-top.hot .big { color: #ff5a2a; animation: ptp .5s infinite alternate; }
+    #pt-top.me .mid { color: #ffb300; }
+    @keyframes ptp { from { transform: scale(1); } to { transform: scale(1.12); } }
+    #pt-pick { position: fixed; left: 50%; top: 34%; transform: translate(-50%,-50%); z-index: 31; pointer-events: none; font: 700 64px var(--body, 'Averia Serif Libre', serif); color: #ffe27a; text-shadow: 0 4px 0 #2b1408, 0 0 18px #ff8a1f; white-space: nowrap; display: none; }
+    #pt-pick.land { color: #ff5a2a; animation: ptp .25s 4 alternate; }
+    #pt-roster { position: fixed; top: 64px; right: 10px; z-index: 30; pointer-events: none; font: 700 15px var(--body, 'Averia Serif Libre', serif); color: #fff3d6; max-width: 190px; }
+    #pt-roster div { background: rgba(43,20,8,.72); border-radius: 12px; padding: 3px 10px; margin-bottom: 3px; display: flex; justify-content: space-between; gap: 8px; }
+    #pt-roster .h { background: #b8421a; } #pt-roster .x { opacity: .45; text-decoration: line-through; }
+    #pt-feed { position: fixed; left: 12px; bottom: 74px; z-index: 30; pointer-events: none; font: 700 16px var(--body, 'Averia Serif Libre', serif); color: #fff3d6; text-shadow: 0 2px 0 #2b1408; }
+    #pt-feed div { margin-top: 3px; transition: opacity .6s; }
+    #hud, #cross { display: none !important; }
+    #pt-vig { position: fixed; inset: 0; z-index: 25; pointer-events: none; box-shadow: inset 0 0 120px 40px rgba(255,60,20,0); transition: box-shadow .25s; }
+    #pt-vig.on { box-shadow: inset 0 0 140px 50px rgba(255,60,20,.32); }
+    @media (max-width: 700px) { #pt-top .big { font-size: 40px; } #pt-pick { font-size: 40px; } #pt-roster { top: 120px; font-size: 13px; max-width: 140px; } }`;
+    document.head.append(st);
+    const mk = (id, tag = 'div') => { const e = document.createElement(tag); e.id = id; document.body.append(e); return e; };
+    const top = mk('pt-top'), pickEl = mk('pt-pick'), roster = mk('pt-roster'), feed = mk('pt-feed'), vig = mk('pt-vig');
+    const note = text => {
+        const d = document.createElement('div'); d.textContent = text; feed.append(d);
+        while (feed.children.length > 5) feed.firstChild.remove();
+        setTimeout(() => { d.style.opacity = '0'; setTimeout(() => d.remove(), 700); }, 6000);
+    };
+
+    /* ---------------------------------------------------------------- where everybody is */
+    const tmp = new THREE.Vector3();
+    function posOf(id) { if (id === myId()) return tmp.copy(player.pos); const p = mp?.avatarPos?.(id); return p ? tmp.copy(p) : null; }
+    const visiblePeople = () => {                 // who the camera has to fit in: everybody still playing (and you, even from the sidelines)
+        const out = [];
+        const inPlay = phase === 'pick' || phase === 'play' || phase === 'boom';
+        const me = myId();
+        for (const a of mp?.avatarList?.() ?? []) if (a.group.visible && (!inPlay || alive.has(a.id))) out.push(a.group.position.clone());
+        if (me != null && (!inPlay || alive.has(me)) || !out.length) out.push(player.pos.clone());
+        return out;
+    };
+
+    /* ---------------------------------------------------------------- the overhead camera */
+    const view = { x: CAM.look.x, y: CAM.look.y, z: CAM.look.z, d: 40, init: false };
+    const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
+    let shake = 0;
+    let camT = 0;
+    function camPlace(c) {
+        const tn = now(), dt = camT ? Math.min(0.1, (tn - camT) / 1000) : 1 / 60; camT = tn;
+        const pts = visiblePeople();
+        let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
+        for (const p of pts) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
+        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
+        // the camera looks along (yaw, pitch); from the middle of the group, how far back must it be for everybody to fit?
+        const cp = Math.cos(CAM.pitch), dir = new THREE.Vector3(-Math.sin(CAM.yaw) * cp, Math.sin(CAM.pitch), -Math.cos(CAM.yaw) * cp);
+        right.set(Math.cos(CAM.yaw), 0, -Math.sin(CAM.yaw)); up.crossVectors(right, dir).normalize();
+        const tv0 = Math.tan(THREE.MathUtils.degToRad(CAM.fov) / 2), tv = tv0 * 0.66, th = tv0 * (c.aspect || 1.6) * 0.86;          // (only part of the screen counts: the text and buttons cover the rest)
+        let need = CAM.minD;
+        for (const p of pts) {
+            const dx = p.x - cx, dy = p.y - cy, dz = p.z - cz;
+            const sx = Math.abs(dx * right.x + dz * right.z), sy = Math.abs(dx * up.x + dy * up.y + dz * up.z), depth = dx * dir.x + dy * dir.y + dz * dir.z;
+            need = Math.max(need, (sx / th) + depth + 2.5, (sy / tv) * 1.05 + depth + 4.5);          // (a little room for the heads and the potato)
+        }
+        need = Math.min(CAM.maxD, need * CAM.margin);
+        const k = 1 - Math.exp(-2.6 * dt), kd = 1 - Math.exp(-1.7 * dt);
+        if (!view.init) { view.x = cx; view.y = cy; view.z = cz; view.d = need; view.init = true; }
+        view.x += (cx - view.x) * k; view.y += (cy - view.y) * k; view.z += (cz - view.z) * k; view.d += (need - view.d) * kd;
+        c.position.set(view.x - dir.x * view.d, view.y - dir.y * view.d, view.z - dir.z * view.d);
+        if (shake > 0.001) { c.position.x += (Math.random() - 0.5) * shake; c.position.y += (Math.random() - 0.5) * shake; shake *= 0.9; }
+        c.up.set(0, 1, 0); c.lookAt(view.x, view.y, view.z);
+        if (Math.abs(c.fov - CAM.fov) > 0.01) { c.fov = CAM.fov; c.updateProjectionMatrix(); }
+    }
+
+    /* ---------------------------------------------------------------- see-through outlines (a coloured edge and a dark fill, drawn only where something is in front of the player) */
+    const hullVS = 'uniform float w; void main() { vec3 p = position + normalize(normal) * w; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }';
+    const flatFS = 'uniform vec3 c;\nuniform float a;\nvoid main() {\n gl_FragColor = vec4(c, a);\n#include <colorspace_fragment>\n}';
+    const ghostMat = (hex, hull, op = 1) => new THREE.ShaderMaterial({ uniforms: { c: { value: new THREE.Color(hex) }, w: { value: hull ? 0.05 : 0 }, a: { value: op } }, vertexShader: hullVS, fragmentShader: flatFS,
+        side: hull ? THREE.BackSide : THREE.FrontSide, depthFunc: THREE.GreaterDepth, depthTest: true, depthWrite: false, transparent: op < 1, toneMapped: false, fog: false });
+    const ghosts = new Map();      // key -> { sig, nodes, hull, fill }
+    function ghostFor(key, head, hex, fillHex) {
+        let g = ghosts.get(key);
+        const real = head.children.filter(o => !o.userData.ghost), sig = real.length + ':' + (real[0]?.uuid ?? '');
+        if (g && g.sig === sig && g.head === head) { g.hull.uniforms.c.value.setHex(hex); g.fill.uniforms.c.value.setHex(fillHex); return; }
+        if (g) for (const n of g.nodes) n.parent?.remove(n);
+        g = { sig, head, nodes: [], hull: ghostMat(hex, true), fill: ghostMat(fillHex, false, 0.78) };
+        head.traverse(o => {
+            if (!o.isMesh || o.userData.ghost || !o.geometry || !o.geometry.attributes.normal) return;
+            for (const [mat, order] of [[g.hull, 998], [g.fill, 999]]) {
+                const m = new THREE.Mesh(o.geometry, mat); m.userData.ghost = true; m.renderOrder = order; m.raycast = () => {}; m.frustumCulled = false;
+                m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale);
+                (o.parent || head).add(m); g.nodes.push(m);
+            }
+        });
+        ghosts.set(key, g);
+    }
+    function updateGhosts() {
+        const me = myId(), live = new Set(), w = Math.max(0.04, 0.0017 * view.d);
+        for (const g of ghosts.values()) g.hull.uniforms.w.value = w;
+        for (const a of mp?.avatarList?.() ?? []) { live.add(a.id); ghostFor(a.id, a.head, holders.has(a.id) ? 0xff5a1f : 0xffffff, holders.has(a.id) ? 0x5a1400 : 0x161a30); }
+        const sh = mp?.self?.group?.children?.[0];
+        if (sh && me != null) { live.add('me'); ghostFor('me', sh, holders.has(me) ? 0xff5a1f : 0x7dff5a, holders.has(me) ? 0x5a1400 : 0x10331a); }
+        for (const [k, g] of ghosts) if (!live.has(k)) { for (const n of g.nodes) n.parent?.remove(n); ghosts.delete(k); }
+    }
+
+    /* ---------------------------------------------------------------- the potato (over a holder's head) and the highlight beam of the pick */
+    function glowTex() {
+        const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
+        const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,170,60,.7)'); g.addColorStop(1, 'rgba(255,80,0,0)');
+        c.fillStyle = g; c.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+    }
+    const GLOW = glowTex();
+    function makePotato() {
+        const grp = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({ color: 0xb87a3a, roughness: 0.9, emissive: 0xff2a00, emissiveIntensity: 0.2 });
+        const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), mat); body.scale.set(1.15, 0.82, 0.85); grp.add(body);
+        for (let i = 0; i < 5; i++) { const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), new THREE.MeshStandardMaterial({ color: 0x6b4420 })); eye.position.set((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.5, 0.36); eye.position.z = Math.sqrt(Math.max(0.01, 0.25 - eye.position.x ** 2)) * 0.8; grp.add(eye); }
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false, fog: false }));
+        halo.scale.set(2.8, 2.8, 1); halo.renderOrder = 997; halo.raycast = () => {}; grp.add(halo);
+        const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.6, 12), new THREE.MeshBasicMaterial({ color: 0xff5a1f, depthTest: false, toneMapped: false, fog: false })); arrow.rotation.x = Math.PI; arrow.position.y = -0.9; arrow.renderOrder = 997; grp.add(arrow);
+        grp.userData = { mat, halo, body, arrow };
+        return grp;
+    }
+    const potatoes = new Map();       // id -> group
+    function updatePotatoes(t, dt) {
+        const frac = phase === 'play' ? 1 - msLeft() / fuseTotal : 0, urgent = phase === 'play' && msLeft() < 5000;
+        const speed = 5 + frac * 22, cam = camera.position;
+        for (const id of holders) {
+            let g = potatoes.get(id);
+            if (!g) { g = makePotato(); scene.add(g); potatoes.set(id, g); }
+            const p = posOf(id); if (!p) { g.visible = false; continue; }
+            g.visible = true;
+            const d = cam.distanceTo(p), s = THREE.MathUtils.clamp(d / 24, 0.8, 2.6);
+            g.position.set(p.x, p.y + 1.55 * Math.max(1, s * 0.75) + Math.sin(t * speed) * 0.08 * s, p.z);
+            g.scale.setScalar(s); g.rotation.y += dt * (1.5 + frac * 6);
+            const pulse = 0.5 + 0.5 * Math.sin(t * speed);
+            g.userData.mat.emissiveIntensity = 0.2 + frac * 0.9 * pulse + (urgent ? 0.5 * pulse : 0);
+            g.userData.halo.material.opacity = 0.35 + 0.65 * (frac * pulse + 0.2);
+            g.userData.arrow.position.y = -0.95 + Math.sin(t * 6) * 0.1;
+        }
+        for (const [id, g] of potatoes) if (!holders.has(id) || phase === 'boom' || phase === 'break' || phase === 'lobby' || phase === 'wait') { scene.remove(g); potatoes.delete(id); }
+    }
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 60, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd45a, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
+    beam.visible = false; beam.raycast = () => {}; beam.renderOrder = 5; scene.add(beam);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.6, 40), new THREE.MeshBasicMaterial({ color: 0xffd45a, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false, toneMapped: false, fog: false }));
+    ring.rotation.x = -Math.PI / 2; ring.visible = false; ring.renderOrder = 996; ring.raycast = () => {}; scene.add(ring);
+
+    /* ---------------------------------------------------------------- the random pick: each player is lit in turn, slowing down, until it lands */
+    let pick = null;      // { steps: [{ at, id }], landAt: [{ at, id }], t0, endsAtPick }
+    function startPick(m) {
+        const ids = (m.alive?.length ? m.alive : [...alive]).slice();
+        const per = m.ms / Math.max(1, m.chosen.length), steps = [], lands = [];
+        let t0 = 0;
+        for (const target of m.chosen) {
+            const n = 15 + Math.floor(Math.random() * 4), order = [];
+            let last = -1;
+            for (let i = 0; i < n - 1; i++) { let id; do { id = ids[Math.floor(Math.random() * ids.length)]; } while (ids.length > 1 && (id === last || id === target) && Math.random() < 0.9); order.push(id); last = id; }
+            order.push(target);
+            const grow = 1.2; let sum = 0; for (let i = 0; i < n; i++) sum += Math.pow(grow, i);
+            const unit = per * 0.8 / sum; let at = t0;
+            for (let i = 0; i < n; i++) { steps.push({ at, id: order[i], last: i === n - 1, target }); at += unit * Math.pow(grow, i); }
+            lands.push({ at: t0 + per * 0.8, id: target }); t0 += per;
+        }
+        pick = { steps, t0: now(), idx: -1, cur: null, landed: new Set() };
+        pickEl.style.display = 'block'; pickEl.classList.remove('land');
+    }
+    function updatePick(t) {
+        if (!pick) { beam.visible = ring.visible = false; return; }
+        const el = now() - pick.t0;
+        while (pick.idx + 1 < pick.steps.length && pick.steps[pick.idx + 1].at <= el) {
+            pick.idx++; const s = pick.steps[pick.idx]; pick.cur = s;
+            pickEl.textContent = nameOf(s.id); pickEl.classList.remove('land');
+            if (s.last) { pickEl.classList.add('land'); sfx.play('announce'); pick.landed.add(s.id); } else sfx.play('egg_tick');
+        }
+        const cur = pick.cur;
+        if (cur) {
+            const p = posOf(cur.id);
+            if (p) { beam.visible = ring.visible = true; beam.position.set(p.x, p.y + 28, p.z); ring.position.set(p.x, p.y - eyeAbove + 0.15, p.z); const k = 1 + 0.12 * Math.sin(t * 14); ring.scale.setScalar(k * 1.3); const col = cur.last ? 0xff5a1f : 0xffd45a; beam.material.color.setHex(col); ring.material.color.setHex(col); }
+        }
+        if (phase !== 'pick' && el > 500) { pick = null; pickEl.style.display = 'none'; beam.visible = ring.visible = false; }
+    }
+
+    /* ---------------------------------------------------------------- explosions */
+    const booms = [];
+    function explode(p) {
+        const N = 140, geo = new THREE.BufferGeometry(), pos = new Float32Array(N * 3), vel = [];
+        for (let i = 0; i < N; i++) { pos.set([p.x, p.y, p.z], i * 3); const a = Math.random() * 6.283, e = (Math.random() - 0.3) * 2.2, s = 4 + Math.random() * 11; vel.push(Math.cos(a) * s, e * s * 0.8 + 3, Math.sin(a) * s); }
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffa23a, size: 0.9, map: GLOW, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, sizeAttenuation: true, fog: false }));
+        pts.frustumCulled = false; scene.add(pts);
+        const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
+        ball.position.copy(p); scene.add(ball);
+        const light = new THREE.PointLight(0xff8a30, 90, 28, 1.6); light.position.copy(p); scene.add(light);
+        booms.push({ pts, vel, ball, light, t: 0 }); shake = Math.max(shake, 0.9);
+    }
+    function updateBooms(dt) {
+        for (let i = booms.length - 1; i >= 0; i--) {
+            const b = booms[i]; b.t += dt;
+            const a = b.pts.geometry.attributes.position;
+            for (let k = 0; k < a.count; k++) { b.vel[k * 3 + 1] -= 9 * dt; a.array[k * 3] += b.vel[k * 3] * dt; a.array[k * 3 + 1] += b.vel[k * 3 + 1] * dt; a.array[k * 3 + 2] += b.vel[k * 3 + 2] * dt; }
+            a.needsUpdate = true; b.pts.material.opacity = Math.max(0, 1 - b.t / 1.5); b.pts.material.size = 0.9 * (1 + b.t);
+            b.ball.scale.setScalar(1 + b.t * 9); b.ball.material.opacity = Math.max(0, 0.95 - b.t * 1.5); b.light.intensity = Math.max(0, 90 * (1 - b.t * 2.2));
+            if (b.t > 1.5) { scene.remove(b.pts, b.ball, b.light); b.pts.geometry.dispose(); b.pts.material.dispose(); b.ball.geometry.dispose(); b.ball.material.dispose(); booms.splice(i, 1); }
+        }
+    }
+
+    /* ---------------------------------------------------------------- the rules for where you may stand */
+    let safe = null, lastCheck = 0, offLimitsAt = 0;
+    const inDome = (x, y, z) => x > POTATO_DOME.minX && x < POTATO_DOME.maxX && z > POTATO_DOME.minZ && z < POTATO_DOME.maxZ && y > POTATO_DOME.minY;
+    let lastFall = 0;
+    function enforce(dt) {
+        if (!phys?.castStatic) return;
+        lastCheck -= dt; if (lastCheck > 0) return; lastCheck = 0.06;
+        const fy = getFeetY(), x = player.pos.x, z = player.pos.z;
+        // off the map: well below everything, or down on the hillside round about (only the museum's own low platforms count)
+        const offMap = fy < -8 || (fy < -2 && (x < -64 || x > -10 || z < -16 || z > 12));
+        if (offMap && now() - lastFall > 2500) { lastFall = now(); onFall(); return; }
+        if (spectating) return;
+        const covered = !!phys.castStatic({ x, y: fy + 0.7, z }, { x: 0, y: 1, z: 0 }, 70) && !inDome(x, fy, z);
+        if (!covered) { if (phys.grounded) safe = { x, z, y: fy }; return; }
+        if (!safe) { const s = POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]; placeMe(s[0], s[2], s[1]); return; }
+        placeMe(safe.x, safe.z, safe.y + 0.05, true);                     // back out again: the indoors is off limits
+        if (now() - offLimitsAt > 2500) { offLimitsAt = now(); toast('Stay outside! The only way through is the domed tower.', 1800); }
+    }
+
+    /* ---------------------------------------------------------------- messages from the server */
+    function spotFor(order) {                          // each player gets their own place at the start of a game
+        const list = POTATO_SPOTS.map((s, i) => [s, ((i + 1) * 2654435761 * (game + 3)) % 997]).sort((a, b) => a[1] - b[1]).map(e => e[0]);
+        return list[order % list.length];
+    }
+    function applyGhosts() {                           // exploded players (and those who came in mid-game) are not drawn
+        const inPlay = phase === 'pick' || phase === 'play' || phase === 'boom';
+        for (const a of mp?.avatarList?.() ?? []) mp.setGhost(a.id, inPlay && !alive.has(a.id));
+        const me = myId(), out = inPlay && me != null && !alive.has(me);
+        if (out !== spectating) { spectating = out; setSpectating(out); if (out) { vig.classList.remove('on'); } }
+    }
+    function startOfGame(list) {
+        const me = myId(), ids = (list?.length ? list : [...alive]).slice().sort((a, b) => a - b), idx = Math.max(0, ids.indexOf(me));
+        const s = spotFor(idx); placeMe(s[0] + (Math.random() - 0.5) * 0.6, s[2] + (Math.random() - 0.5) * 0.6, s[1] + 0.1);
+        safe = { x: s[0], z: s[2], y: s[1] };
+        view.init = false;
+    }
+    function onMsg(m) {
+        if (m.op === 'state') {
+            phase = m.phase; game = m.game; round = m.round; endsAt = now() + m.left; alive = new Set(m.alive); holders = new Set(m.holders); players = m.players;
+            if (!started) { started = true; const s = POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]; placeMe(s[0], s[2], s[1] + 0.1); safe = { x: s[0], z: s[2], y: s[1] }; }          // (first message: take a place on the map)
+            applyGhosts();
+        } else if (m.op === 'start') {
+            alive = new Set(m.alive); holders = new Set(); game = m.game; lastGameSeen = m.game; winnerNote = null;
+            for (const a of mp?.avatarList?.() ?? []) mp.setGhost(a.id, false);
+            spectating = false; setSpectating(false);
+            if (alive.has(myId())) startOfGame(m.alive); else { const s = POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]; placeMe(s[0], s[2], s[1] + 0.1); safe = { x: s[0], z: s[2], y: s[1] }; }
+            note(`New game! ${m.alive.length} players${m.two ? ' (two potatoes!)' : ''}`);
+        } else if (m.op === 'pick') {
+            alive = new Set(m.alive); fuseTotal = m.fuse; round = m.round; holders = new Set(m.chosen);
+            startPick(m);
+            applyGhosts();
+        } else if (m.op === 'pass') {
+            holders.delete(m.from); holders.add(m.to);
+            sfx.play('player_hit');
+            note(m.fall ? `${nameOf(m.to)} fell off and caught a potato!` : m.gone ? `${nameOf(m.to)} caught the potato` : `${nameOf(m.from)} passed it to ${nameOf(m.to)}`);
+        } else if (m.op === 'boom') {
+            sfx.play('pvp_boom');
+            for (const id of m.ids) {
+                const p = posOf(id); if (p) explode(p.clone());
+                alive.delete(id); holders.delete(id);
+                note(`${nameOf(id)} exploded!`);
+                if (id !== myId()) mp?.setGhost?.(id, true);
+            }
+            holders = new Set();
+            if (m.ids.includes(myId())) { spectating = true; setSpectating(true); mp?.self?.photoShow?.(false); }
+        } else if (m.op === 'end') {
+            winnerNote = m.name || null; holders = new Set();
+            for (const a of mp?.avatarList?.() ?? []) mp.setGhost(a.id, false);
+            spectating = false; setSpectating(false);
+            if (m.winner != null) { sfx.play('crowd_cheer'); note(`${m.name} wins the game!`); }
+        }
+    }
+    mp?.setPotatoHandler?.(onMsg);
+
+    /* ---------------------------------------------------------------- text on the page */
+    function updateHud(t) {
+        const secs = Math.ceil(msLeft() / 1000), me = myId(), mine = holders.has(me);
+        let big = '', mid = '', sm = '', cls = '';
+        if (phase === 'wait') { mid = 'Waiting for another player\u2026'; sm = 'Hot potato starts when two people are here'; }
+        else if (phase === 'lobby') { big = String(secs); mid = 'Game starting\u2026'; sm = `${players} players here`; }
+        else if (phase === 'pick') { mid = `Round ${round}: who gets the potato?`; sm = `${alive.size} players left`; }
+        else if (phase === 'play') {
+            big = String(secs); cls = secs <= 5 ? 'hot' : '';
+            if (mine) { mid = 'YOU HAVE THE POTATO! Run into someone!'; cls += ' me'; } else if (spectating) mid = 'You blew up. Watching until the next game\u2026'; else mid = holders.size > 1 ? 'Stay away from the potatoes!' : 'Stay away from the potato!';
+            sm = `Round ${round} \u00b7 ${alive.size} players left`;
+        } else if (phase === 'boom') { mid = spectating ? 'You blew up. Watching until the next game\u2026' : 'Boom!'; sm = `${alive.size} left`; }
+        else if (phase === 'break') { big = String(secs); mid = winnerNote ? `${winnerNote} wins!` : 'Nobody left!'; sm = 'Next game starting\u2026'; }
+        top.className = cls.trim();
+        const html = `${big ? `<div class="big">${big}</div>` : ''}<div class="mid">${mid}</div><div class="sm">${sm}</div>`;
+        if (top.dataset.h !== html) { top.dataset.h = html; top.innerHTML = html; }
+        vig.classList.toggle('on', phase === 'play' && mine && secs <= 8);
+        // the list of who is still in
+        const rows = [...(phase === 'pick' || phase === 'play' || phase === 'boom' ? alive : [])].sort((a, b) => a - b).map(id => `<div class="${holders.has(id) ? 'h' : ''}"><span>${nameOf(id).replace(/</g, '&lt;')}</span><span>${holders.has(id) ? '\ud83e\udd54' : ''}</span></div>`).join('');
+        if (roster.dataset.h !== rows) { roster.dataset.h = rows; roster.innerHTML = rows; }
+    }
+
+    /* ---------------------------------------------------------------- every frame */
+    let clock = 0;
+    function update(dt) {
+        clock += dt;
+        player.yaw = CAM.yaw; player.pitch = 0;                        // (the picture never turns: forward on the keys is "up the screen")
+        if (!spectating && mp?.self?.photoShow) mp.self.photoShow(true, player.pos, player.yaw, 0, 0);         // you are in the picture too: your own head, drawn at your eyes
+        else mp?.self?.photoShow?.(false);
+        enforce(dt);
+        try { sfx.loop('pvp_bomb', phase === 'play' && holders.has(myId()) && !spectating); } catch { /* no sound */ }          // (the fuse hisses while you hold it)
+        updateGhosts(); updatePotatoes(clock, dt); updatePick(clock); updateBooms(dt); updateHud(clock);
+    }
+    function onFall() {                                                 // dropped off the map: back on a spot (and the server hands over a potato)
+        const s = POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)];
+        placeMe(s[0] + (Math.random() - 0.5), s[2] + (Math.random() - 0.5), s[1] + 0.6);
+        safe = { x: s[0], z: s[2], y: s[1] };
+        if (!spectating && iAmIn() && phase === 'play') { mp?.sendPotatoFall?.(); sfx.play('fall'); }
+    }
+    return { update, cam: camPlace, onFall, get spectating() { return spectating; }, get phase() { return phase; }, dispose() { st.remove(); for (const e of [top, pickEl, roster, feed, vig]) e.remove(); } };
+}

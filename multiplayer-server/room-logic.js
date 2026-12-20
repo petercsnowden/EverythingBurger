@@ -25,6 +25,7 @@ const finite = (n, lim = 1e5) => typeof n === 'number' && Number.isFinite(n) && 
 const vec = (a, n, lim) => Array.isArray(a) && a.length === n && a.every(x => finite(x, lim));
 
 import { isBadName } from './badnames.js';
+import { PotatoGame } from './potato-logic.js';
 
 export function cleanName(raw, fallback) {
     let s = String(raw ?? '').normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩<>]/g, '').replace(/\s+/g, ' ').trim();
@@ -58,6 +59,8 @@ export class RoomLogic {
         this.photos = new Map(photos.map(p => [p.id, p]));   // the photo wall: id -> { id, name, slot, ts, data }
         this.onPhotos = onPhotos;                            // (added, droppedIds) so the host can save them
         this.now = now;
+        this.potatoOn = false;             // is this the hot-potato room?
+        this.potatoGame = new PotatoGame({ players: this.players, broadcast: (o, ex) => this.#broadcast(o, ex), now: () => this.now() });
         this.nextId = 1;
         this.fish = null;                  // the fish round that is on: { id, seed, start, claimed:Set, scores:Map(id -> {name, score}) }
         this.fishId = 0; this.fishFreeAt = 0;
@@ -71,6 +74,10 @@ export class RoomLogic {
         this.spud = null; this.spudLast = 0;      // the egg hot potato that is going round: { holder, endsAt }
         this.haunt = null; this.parade = null;    // operator moments: the haunting ({ until }) and the rat parade ({ id: who leads it })
     }
+
+    enablePotato() { this.potatoOn = true; }
+    potatoMsLeft() { return this.potatoOn ? this.potatoGame.msLeft() : null; }
+    potatoTick() { if (this.potatoOn) this.potatoGame.tick(); }
 
     get size() { return this.players.size; }
     census() { return [...this.players.values()].filter(p => p.name && !p.spy && !(p.pose && p.pose.p && p.pose.p[1] < -1000)).map(p => p.name); }          // who is here (visitors only; an operator who has hidden is not listed)
@@ -94,6 +101,7 @@ export class RoomLogic {
         const me = this.players.get(conn.id);
         if (!me) return;
         this.players.delete(conn.id);
+        if (this.potatoOn && me.name) this.potatoGame.leave(conn.id);
         const dropped = [];
         for (const [i, o] of this.owners) if (o.id === conn.id) {          // what they were moving is left where it last was
             this.owners.delete(i);
@@ -119,6 +127,7 @@ export class RoomLogic {
         const t = this.now();
         me.seen = t;
         if (this.pvpOn) this.pvpTick();
+        if (this.potatoOn) this.potatoGame.tick();
         this.spudTick(t);
         if (t - (this.lastVis ?? 0) > 1500) { this.lastVis = t; const spies = [...this.players.values()].filter(q => q.spy && !q.name); if (spies.length) { const text = JSON.stringify({ t: 'vis', list: this.visitors() }); for (const q of spies) { try { q.conn.send(text); } catch { /* gone */ } } } }
         if (t - (this.lastSweep ?? 0) > 5000) { this.lastSweep = t; this.#sweep(t); }
@@ -159,6 +168,7 @@ export class RoomLogic {
                 if (!vec(m.p, 3, 1e4) || !finite(m.y, 100) || !finite(m.pt, 100)) return;
                 me.pose = { p: m.p, y: m.y, pt: m.pt };
                 if (this.pvp?.phase === 'game') this.#pvpRunover();
+                if (this.potatoOn && me.name) this.potatoGame.pose(conn.id);
                 this.#broadcast({ t: 'pose', id: conn.id, p: m.p, y: m.y, pt: m.pt, ...(m.g ? { g: 1 } : {}) }, conn.id);
                 break;
             }
@@ -192,6 +202,7 @@ export class RoomLogic {
             case 'photo': return this.#photo(conn, me, m);
             case 'toss': return this.#toss(conn, m);
             case 'pvpfall': return this.#pvpFall(conn);
+            case 'potatofall': if (this.potatoOn && me.name) this.potatoGame.fell(conn.id); return;
             case 'pvppick': return this.#pvpPick(conn, m);
             case 'pvpraid': return this.#pvpRaidHit(conn, m);
             case 'pvpeat': return this.#pvpEat(conn, m);
@@ -350,6 +361,7 @@ export class RoomLogic {
         this.#broadcast({ t: 'join', id: conn.id, name: me.name }, conn.id);
         if (this.fish) conn.send(JSON.stringify(this.#fishMsg(this.fish, this.fishMsLeft())));      // joined while a fish round is on
         if (this.pvpOn && this.pvp) { conn.send(JSON.stringify({ t: 'pvp', op: 'board', board: this.topBoard() })); this.#pvpSend(); conn.send(JSON.stringify({ t: 'pvp', op: 'items', list: [...this.items.values()].map(i => ({ iid: i.iid, kind: i.kind, p: i.p, age: this.now() - i.born })) })); }      // (everyone gets the state, so the newcomer's hearts show at once)
+        if (this.potatoOn) this.potatoGame.join(conn);
     }
 
     #nameTaken(name, exceptId) {                                          // is somebody else in this room using this name? (a connection gone quiet for a few seconds doesn't count: that is usually you, coming back)

@@ -3,6 +3,9 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { RoomLogic, PVP } from './room-logic.js';
+import { POTATO } from './potato-logic.js';
+if (process.env.POTATO_FUSE_MS) POTATO.fuseMs = Number(process.env.POTATO_FUSE_MS);      // (only for trying the game quickly)
+if (process.env.POTATO_LOBBY_MS) POTATO.lobbyMs = Number(process.env.POTATO_LOBBY_MS);
 if (process.env.PVP_GAME_MS) PVP.gameMs = Number(process.env.PVP_GAME_MS);      // (only for trying the arena quickly)
 if (process.env.PVP_ITEM_MS) { PVP.items.firstMs = 1500; PVP.items.everyMs = [Number(process.env.PVP_ITEM_MS), Number(process.env.PVP_ITEM_MS)]; }
 if (process.env.PVP_ONLY) for (const k of Object.keys(PVP.items.weights)) PVP.items.weights[k] = k === process.env.PVP_ONLY ? 1 : 0;       // (testing: only this kind falls)
@@ -12,7 +15,7 @@ const PORT = Number(process.env.PORT || 8787);
 const rooms = new Map();
 const roomFor = (world, code) => {
     const key = `${world}:${code || 'public'}`;
-    if (!rooms.has(key)) { const r = new RoomLogic({ operatorKey: process.env.OPERATOR_KEY }); if (code === 'pvp' || code.startsWith('pvp-')) r.enablePvp(); rooms.set(key, r); }
+    if (!rooms.has(key)) { const r = new RoomLogic({ operatorKey: process.env.OPERATOR_KEY }); if (code === 'pvp' || code.startsWith('pvp-')) r.enablePvp(); if (code === 'potato' || code.startsWith('potato-')) r.enablePotato(); rooms.set(key, r); }
     return rooms.get(key);
 };
 // photos from the wall are plain pictures over HTTP, the same address shape the Cloudflare version uses
@@ -29,7 +32,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': '*' });
     res.end(Buffer.from(p.data.slice(23), 'base64'));
 });
-setInterval(() => { for (const r of rooms.values()) { r.fishTick(); r.pvpTick(); r.spudTick(); } }, 500);
+setInterval(() => { for (const r of rooms.values()) { r.fishTick(); r.pvpTick(); r.spudTick(); r.potatoTick(); } }, 500);
 const wss = new WebSocketServer({ server });
 server.listen(PORT);
 wss.on('connection', (ws, req) => {
