@@ -9,10 +9,13 @@ export const POTATO_SPOTS = [
     [-46.8, 1, -66], [-56.5, 1, -72.8], [-57.5, 1, -66], [-46.5, 1, -70.5],
     [-38.5, 12.6, -5.2], [-31.8, 12.6, -5.2], [-31, 12.6, -13.5], [-38.5, 12.6, -13.5], [-51.2, 1.1, 5.2],
 ];
-/* The one indoor place that is allowed: the domed tower, so you can cross from one side of it to the other (x, z corners, and the lowest floor height). */
-export const POTATO_DOME = { minX: -39.9, maxX: -30.1, minZ: -14.6, maxZ: -4.8, minY: 8 };
-
-const CAM = { yaw: 0, pitch: -0.9, fov: 52, minD: 27, maxD: 85, margin: 1.28, look: { x: -43, y: 3, z: -8 } };   // overhead view: from the south, looking north and down (like the picture you sent)
+/* The indoor places that are allowed (corners x and z, and the floor heights y): under the dome and across to the east tower (but not down the stairs), and the covered space beside the lower platform. Everywhere else indoors has an invisible barrier. */
+export const POTATO_OPEN = [
+    { minX: -40.2, maxX: -28.2, minZ: -14.2, maxZ: -4.2, minY: -0.8, maxY: 40 },     // under the dome
+    { minX: -29, maxX: -12, minZ: -13.5, maxZ: -6, minY: 3, maxY: 22 },               // the bridge and the doorway into the east tower
+    { minX: -56, maxX: -52.4, minZ: -6.8, maxZ: 3.6, minY: -4.6, maxY: -1.5 },        // the space under the middle tower, beside the lower platform
+];
+const CAM = { yaw: 0, pitch: -0.9, fov: 52, minD: 11, maxD: 95, margin: 1.1, look: { x: -43, y: 3, z: -8 } };   // overhead view: from the south, looking north and down (like the picture you sent)
 
 export function createPotatoDoor({ THREE, scene, spot }) {            // the doorway on the far tower that leads to the game
     const g = new THREE.Group(); g.position.set(spot.x, spot.y, spot.z); g.rotation.y = spot.yaw || 0; g.name = 'potato_door';
@@ -36,7 +39,7 @@ export function createPotatoDoor({ THREE, scene, spot }) {            // the doo
     return { group: g, update(t) { glow.opacity = (spot.bare ? 0.3 : 0.62) + 0.2 * Math.sin(t * 3.1); glow.color.setHSL(0.06 + 0.02 * Math.sin(t * 1.7), 1, 0.55); }, dispose() { scene.remove(g); } };
 }
 
-export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove, placeMe, setSpectating, getFeetY, onNote }) {
+export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove, headScale = 3.4, placeMe, setSpectating, getFeetY, onNote }) {
     const $ = id => document.getElementById(id);
     const myId = () => mp?.myId;
     const rawName = id => mp?.nameOf?.(id) ?? `Guest ${id}`;
@@ -85,7 +88,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         const out = [];
         const inPlay = phase === 'pick' || phase === 'play' || phase === 'boom';
         const me = myId();
-        for (const a of mp?.avatarList?.() ?? []) if (a.group.visible && (!inPlay || alive.has(a.id))) out.push(a.group.position.clone());
+        for (const a of mp?.avatarList?.() ?? []) if (a.group.visible && (!inPlay || alive.has(a.id)) && a.group.position.y > -30 && Math.abs(a.group.position.x + 40) < 90 && Math.abs(a.group.position.z + 35) < 110) out.push(a.group.position.clone());
         if (me != null && (!inPlay || alive.has(me)) || !out.length) out.push(player.pos.clone());
         return out;
     };
@@ -94,9 +97,9 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     const view = { x: CAM.look.x, y: CAM.look.y, z: CAM.look.z, d: 40, init: false };
     const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
     let shake = 0;
-    let camT = 0;
+    let camT = 0, camD = 40;
     function camPlace(c) {
-        const tn = now(), dt = camT ? Math.min(0.1, (tn - camT) / 1000) : 1 / 60; camT = tn;
+        const tn = now(), dt = camT ? Math.min(0.6, (tn - camT) / 1000) : 1 / 60; camT = tn;
         const pts = visiblePeople();
         let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
         for (const p of pts) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
@@ -104,18 +107,21 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         // the camera looks along (yaw, pitch); from the middle of the group, how far back must it be for everybody to fit?
         const cp = Math.cos(CAM.pitch), dir = new THREE.Vector3(-Math.sin(CAM.yaw) * cp, Math.sin(CAM.pitch), -Math.cos(CAM.yaw) * cp);
         right.set(Math.cos(CAM.yaw), 0, -Math.sin(CAM.yaw)); up.crossVectors(right, dir).normalize();
-        const tv0 = Math.tan(THREE.MathUtils.degToRad(CAM.fov) / 2), tv = tv0 * 0.66, th = tv0 * (c.aspect || 1.6) * 0.86;          // (only part of the screen counts: the text and buttons cover the rest)
+        const tv0 = Math.tan(THREE.MathUtils.degToRad(CAM.fov) / 2), tv = tv0 * 0.8, th = tv0 * (c.aspect || 1.6) * 0.92;          // (only part of the screen counts: the text and buttons cover the rest)
         let need = CAM.minD;
         for (const p of pts) {
             const dx = p.x - cx, dy = p.y - cy, dz = p.z - cz;
             const sx = Math.abs(dx * right.x + dz * right.z), sy = Math.abs(dx * up.x + dy * up.y + dz * up.z), depth = dx * dir.x + dy * dir.y + dz * dir.z;
-            need = Math.max(need, (sx / th) + depth + 2.5, (sy / tv) * 1.05 + depth + 4.5);          // (a little room for the heads and the potato)
+            need = Math.max(need, (sx / th) + depth + 2, (sy / tv) + depth + 3);          // (a little room for the heads and the potato)
         }
         need = Math.min(CAM.maxD, need * CAM.margin);
         const k = 1 - Math.exp(-2.6 * dt), kd = 1 - Math.exp(-1.7 * dt);
         if (!view.init) { view.x = cx; view.y = cy; view.z = cz; view.d = need; view.init = true; }
         view.x += (cx - view.x) * k; view.y += (cy - view.y) * k; view.z += (cz - view.z) * k; view.d += (need - view.d) * kd;
-        c.position.set(view.x - dir.x * view.d, view.y - dir.y * view.d, view.z - dir.z * view.d);
+        let dd = view.d;                                                  // (never film from inside a wall: if something is in the way, come in closer)
+        if (phys?.castStatic) { const h = phys.castStatic({ x: view.x, y: view.y, z: view.z }, { x: -dir.x, y: -dir.y, z: -dir.z }, view.d + 0.5); if (h && h.dist < view.d + 0.5) dd = Math.max(4, h.dist - 0.8); }
+        camD += (dd - camD) * (dd < camD ? 1 : 1 - Math.exp(-3 * dt));
+        c.position.set(view.x - dir.x * camD, view.y - dir.y * camD, view.z - dir.z * camD);
         if (shake > 0.001) { c.position.x += (Math.random() - 0.5) * shake; c.position.y += (Math.random() - 0.5) * shake; shake *= 0.9; }
         c.up.set(0, 1, 0); c.lookAt(view.x, view.y, view.z);
         if (Math.abs(c.fov - CAM.fov) > 0.01) { c.fov = CAM.fov; c.updateProjectionMatrix(); }
@@ -124,15 +130,19 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     /* ---------------------------------------------------------------- see-through outlines (a coloured edge and a dark fill, drawn only where something is in front of the player) */
     const hullVS = 'uniform float w; void main() { vec3 p = position + normalize(normal) * w; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }';
     const flatFS = 'uniform vec3 c;\nuniform float a;\nvoid main() {\n gl_FragColor = vec4(c, a);\n#include <colorspace_fragment>\n}';
-    const ghostMat = (hex, hull, op = 1) => new THREE.ShaderMaterial({ uniforms: { c: { value: new THREE.Color(hex) }, w: { value: hull ? 0.05 : 0 }, a: { value: op } }, vertexShader: hullVS, fragmentShader: flatFS,
-        side: hull ? THREE.BackSide : THREE.FrontSide, depthFunc: THREE.GreaterDepth, depthTest: true, depthWrite: false, transparent: op < 1, toneMapped: false, fog: false });
+    const PALETTE = [0xff6a1f, 0x19d3ff, 0xff3fa4, 0xffe03a, 0x7dff3a, 0x4d6bff, 0xff2a2a, 0xffffff, 0xb455ff, 0x00e0a0, 0xff9ec4, 0xc8a15a];      // one colour for each player
+    const colourOf = id => PALETTE[Math.abs(id | 0) % PALETTE.length];
+    // The outline is a ring drawn only where something is in front of the player: the fill pass marks the player's own shape in the stencil, then the hull pass draws just outside it.
+    const lineMat = (hex, fill) => new THREE.ShaderMaterial({ uniforms: { c: { value: new THREE.Color(hex) }, w: { value: fill ? 0 : 0.05 }, a: { value: 1 } }, vertexShader: hullVS, fragmentShader: flatFS,
+        side: fill ? THREE.FrontSide : THREE.BackSide, depthFunc: THREE.GreaterDepth, depthTest: true, depthWrite: false, transparent: false, toneMapped: false, fog: false, colorWrite: !fill,
+        stencilWrite: true, stencilRef: 1, stencilFunc: fill ? THREE.AlwaysStencilFunc : THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: fill ? THREE.ReplaceStencilOp : THREE.KeepStencilOp });
     const ghosts = new Map();      // key -> { sig, nodes, hull, fill }
-    function ghostFor(key, head, hex, fillHex) {
+    function ghostFor(key, head, hex) {
         let g = ghosts.get(key);
         const real = head.children.filter(o => !o.userData.ghost), sig = real.length + ':' + (real[0]?.uuid ?? '');
-        if (g && g.sig === sig && g.head === head) { g.hull.uniforms.c.value.setHex(hex); g.fill.uniforms.c.value.setHex(fillHex); return; }
+        if (g && g.sig === sig && g.head === head) { g.hull.uniforms.c.value.setHex(hex); return; }
         if (g) for (const n of g.nodes) n.parent?.remove(n);
-        g = { sig, head, nodes: [], hull: ghostMat(hex, true), fill: ghostMat(fillHex, false, 0.78) };
+        g = { sig, head, nodes: [], hull: lineMat(hex, false), fill: lineMat(hex, true) };
         head.traverse(o => {
             if (!o.isMesh || o.userData.ghost || !o.geometry || !o.geometry.attributes.normal) return;
             for (const [mat, order] of [[g.hull, 998], [g.fill, 999]]) {
@@ -144,11 +154,11 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         ghosts.set(key, g);
     }
     function updateGhosts() {
-        const me = myId(), live = new Set(), w = Math.max(0.04, 0.0017 * view.d);
+        const me = myId(), live = new Set(), w = Math.max(0.02, 0.0016 * view.d / headScale);
         for (const g of ghosts.values()) g.hull.uniforms.w.value = w;
-        for (const a of mp?.avatarList?.() ?? []) { live.add(a.id); ghostFor(a.id, a.head, holders.has(a.id) ? 0xff5a1f : 0xffffff, holders.has(a.id) ? 0x5a1400 : 0x161a30); }
+        for (const a of mp?.avatarList?.() ?? []) { live.add(a.id); ghostFor(a.id, a.head, colourOf(a.id)); }
         const sh = mp?.self?.group?.children?.[0];
-        if (sh && me != null) { live.add('me'); ghostFor('me', sh, holders.has(me) ? 0xff5a1f : 0x7dff5a, holders.has(me) ? 0x5a1400 : 0x10331a); }
+        if (sh && me != null) { live.add('me'); ghostFor('me', sh, colourOf(me)); }
         for (const [k, g] of ghosts) if (!live.has(k)) { for (const n of g.nodes) n.parent?.remove(n); ghosts.delete(k); }
     }
 
@@ -254,22 +264,34 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     }
 
     /* ---------------------------------------------------------------- the rules for where you may stand */
-    let safe = null, lastCheck = 0, offLimitsAt = 0;
-    const inDome = (x, y, z) => x > POTATO_DOME.minX && x < POTATO_DOME.maxX && z > POTATO_DOME.minZ && z < POTATO_DOME.maxZ && y > POTATO_DOME.minY;
-    let lastFall = 0;
+    let safe = null, lastCheck = 0, prevOk = null, lastFall = 0, offLimitsAt = 0;
+    const open = (x, y, z) => POTATO_OPEN.some(r => x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ && y > r.minY && y < r.maxY);
+    const blockedAt = (x, y, z) => !!phys.castStatic({ x, y: y + 0.7, z }, { x: 0, y: 1, z: 0 }, 70) && !open(x, y, z);      // (something solid overhead = indoors)
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ color: 0xff7a2a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false, toneMapped: false, fog: false }));
+    wall.visible = false; wall.raycast = () => {}; wall.renderOrder = 900; scene.add(wall);
+    let wallT = 0;
+    function showWall(x, y, z, nx, nz) {                                // a flash of barrier where you were stopped
+        wall.position.set(x, y + 1.2, z); wall.rotation.set(0, Math.atan2(nx, nz), 0); wall.visible = true; wallT = 0.7;
+    }
     function enforce(dt) {
         if (!phys?.castStatic) return;
-        lastCheck -= dt; if (lastCheck > 0) return; lastCheck = 0.06;
+        if (wallT > 0) { wallT -= dt; wall.material.opacity = Math.max(0, wallT / 0.7) * 0.55; if (wallT <= 0) wall.visible = false; }
         const fy = getFeetY(), x = player.pos.x, z = player.pos.z;
-        // off the map: well below everything, or down on the hillside round about (only the museum's own low platforms count)
-        const offMap = fy < -8 || (fy < -2 && (x < -64 || x > -10 || z < -16 || z > 12));
-        if (offMap && now() - lastFall > 2500) { lastFall = now(); onFall(); return; }
+        lastCheck -= dt;
+        if (lastCheck <= 0) {                                           // off the map: well below everything, or down on the hillside round about (only the museum's own low platforms count)
+            lastCheck = 0.1;
+            const offMap = fy < -8 || (fy < -2 && (x < -64 || x > -10 || z < -16 || z > 12));
+            if (offMap && now() - lastFall > 2500) { lastFall = now(); onFall(); return; }
+        }
         if (spectating) return;
-        const covered = !!phys.castStatic({ x, y: fy + 0.7, z }, { x: 0, y: 1, z: 0 }, 70) && !inDome(x, fy, z);
-        if (!covered) { if (phys.grounded) safe = { x, z, y: fy }; return; }
-        if (!safe) { const s = POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]; placeMe(s[0], s[2], s[1]); return; }
-        placeMe(safe.x, safe.z, safe.y + 0.05, true);                     // back out again: the indoors is off limits
-        if (now() - offLimitsAt > 2500) { offLimitsAt = now(); toast('Stay outside! The only way through is the domed tower.', 1800); }
+        if (!blockedAt(x, fy, z)) { prevOk = { x, z }; if (phys.grounded) safe = { x, z, y: fy }; return; }
+        if (!prevOk) { const sp = POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]; placeMe(sp[0], sp[2], sp[1] + 0.1); prevOk = { x: sp[0], z: sp[2] }; return; }
+        // the way in is shut: keep whatever sideways movement is still possible (slide along the barrier), otherwise stand still
+        let nx = prevOk.x, nz = prevOk.z;
+        if (!blockedAt(x, fy, prevOk.z)) { nx = x; nz = prevOk.z; } else if (!blockedAt(prevOk.x, fy, z)) { nx = prevOk.x; nz = z; }
+        placeMe(nx, nz, fy, true);
+        showWall(prevOk.x, fy, prevOk.z, x - prevOk.x, z - prevOk.z);
+        if (now() - offLimitsAt > 3000) { offLimitsAt = now(); toast('That way is closed off. Stay outside, or cross through the domed tower.', 2000); }
     }
 
     /* ---------------------------------------------------------------- messages from the server */
@@ -345,16 +367,24 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         if (top.dataset.h !== html) { top.dataset.h = html; top.innerHTML = html; }
         vig.classList.toggle('on', phase === 'play' && mine && secs <= 8);
         // the list of who is still in
-        const rows = [...(phase === 'pick' || phase === 'play' || phase === 'boom' ? alive : [])].sort((a, b) => a - b).map(id => `<div class="${holders.has(id) ? 'h' : ''}"><span>${nameOf(id).replace(/</g, '&lt;')}</span><span>${holders.has(id) ? '\ud83e\udd54' : ''}</span></div>`).join('');
+        const rows = [...(phase === 'pick' || phase === 'play' || phase === 'boom' ? alive : [])].sort((a, b) => a - b).map(id => `<div class="${holders.has(id) ? 'h' : ''}" style="border-left: 7px solid #${colourOf(id).toString(16).padStart(6, '0')}"><span>${nameOf(id).replace(/</g, '&lt;')}</span><span>${holders.has(id) ? '\ud83e\udd54' : ''}</span></div>`).join('');
         if (roster.dataset.h !== rows) { roster.dataset.h = rows; roster.innerHTML = rows; }
     }
 
     /* ---------------------------------------------------------------- every frame */
-    let clock = 0;
+    let clock = 0, heading = 0, hPrev = null;
+    mp?.setPoseSource?.(() => ({ x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: heading, pitch: 0 }));           // other players see where your head is, and the way it faces
+    function updateHeading(dt) {                                       // the head turns the way you are going
+        if (hPrev && dt > 0) {
+            const vx = (player.pos.x - hPrev.x) / dt, vz = (player.pos.z - hPrev.z) / dt, sp = Math.hypot(vx, vz);
+            if (sp > 0.7 && sp < 45) { const want = Math.atan2(-vx, -vz); let d = want - heading; d = Math.atan2(Math.sin(d), Math.cos(d)); heading += d * (1 - Math.exp(-14 * dt)); }
+        }
+        hPrev = { x: player.pos.x, z: player.pos.z };
+    }
     function update(dt) {
         clock += dt;
-        player.yaw = CAM.yaw; player.pitch = 0;                        // (the picture never turns: forward on the keys is "up the screen")
-        if (!spectating && mp?.self?.photoShow) mp.self.photoShow(true, player.pos, player.yaw, 0, 0);         // you are in the picture too: your own head, drawn at your eyes
+        player.yaw = CAM.yaw; player.pitch = 0; updateHeading(dt);                        // (the picture never turns: forward on the keys is "up the screen")
+        if (!spectating && mp?.self?.photoShow) mp.self.photoShow(true, player.pos, heading, 0, 0);         // you are in the picture too: your own head, drawn at your eyes
         else mp?.self?.photoShow?.(false);
         enforce(dt);
         try { sfx.loop('pvp_bomb', phase === 'play' && holders.has(myId()) && !spectating); } catch { /* no sound */ }          // (the fuse hisses while you hold it)

@@ -132,6 +132,7 @@ const canvas = $('stage');
 const params = new URLSearchParams(location.search);
 const POTATO = IS_MUSEUM && params.has('potato') && !params.has('pvp');      // the hot-potato game: the museum seen from above, in its own room
 const PVP = IS_MUSEUM && params.has('pvp') && !POTATO;            // the PvP arena: a copy of the museum in its own room, with hearts and rounds
+const ARENA = PVP || POTATO;                      // (both the arena and hot potato use the fast PvP movement: sprint, jump, wall jump, rail slides)
 // An iPad can pass for a Mac, so it is spotted by its touch screen. It always gets the touch controls, even with a keyboard or trackpad attached (Safari on an iPad cannot capture the mouse, and with a trackpad the iPad stops saying it is "coarse"):
 // the keyboard still walks and works the shortcuts, and a trackpad or mouse drags to look.
 const iPadOS = navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);
@@ -353,7 +354,7 @@ if (PVP || POTATO) {                                     // the arena's welcome 
 /* ------------------------------------------------------------------ renderer */
 let renderer;
 {
-    try { renderer = new THREE.WebGLRenderer({ canvas, antialias: !LITE, powerPreference: 'high-performance' }); }
+    try { renderer = new THREE.WebGLRenderer({ canvas, antialias: !LITE, powerPreference: 'high-performance', stencil: POTATO }); }
     catch (e) { fatal('This page needs WebGL2, and your browser could not start it.'); throw e; }
 }
 canvas.addEventListener('webglcontextlost', e => {          // out of graphics memory: start again, once, in the lightest setting (and remember it on this device)
@@ -1192,7 +1193,7 @@ async function onLoaded(gltf) {
             mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch, focusAid: installFocusAid });
             if (POTATO && mp) try {                                  // hot potato: the overhead camera, the rounds, the potato, the explosions
                 const { createPotatoGame } = await import('./potatogame.js');
-                potatoGame = createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove: EYE_ABOVE_FEET,
+                potatoGame = createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove: EYE_ABOVE_FEET, headScale: mp.headScale,
                     placeMe: (x, z, y, keep) => { phys?.teleportPlayer(x, z, y); player.pos.set(x, y + EYE_ABOVE_FEET, z); if (!keep) { phys?.setVy?.(0); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; skid.x = skid.z = 0; } },
                     setSpectating: on => { pvpDead = on; if (on) keys.clear(); },
                     getFeetY: () => player.pos.y - EYE_ABOVE_FEET });
@@ -1700,7 +1701,7 @@ const isGuarding = () => PVP && !!pvpPowers.um && !pvpDead && (keys.has('ShiftLe
 let skidAirT = 0, skidAirShift = false;                    // how long you have been in the air, and whether Shift was down during it
 function startSkid(landing = false) {                      // landing: you came down from a jump with Shift down; that is the only slide that speeds you up
     const now = performance.now();
-    if (!PVP || !entered || pvpDead || pvpPowers.um || slide || !phys?.grounded || (!landing && now - skid.at < 900)) return;
+    if (!ARENA || !entered || pvpDead || pvpPowers.um || slide || !phys?.grounded || (!landing && now - skid.at < 900)) return;
     let f = 0, s = 0;
     if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1; if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) s += 1; if (keys.has('KeyA') || keys.has('ArrowLeft')) s -= 1;
@@ -1801,15 +1802,15 @@ function wallJump() {                                      // in the air next to
 function doJump() {
     if (slide && !canLetGo()) return;
     sfx.play('jump');
-    if (slide && PVP && phys?.vertical) {                      // the arena: leap off a rail from any point, carrying on the way you were sliding
+    if (slide && ARENA && phys?.vertical) {                      // the arena: leap off a rail from any point, carrying on the way you were sliding
         const sp = slide.speed || 5, hx = slide.hx || 0, hz = slide.hz || 0;
         slide = null; hop = null;
         phys.setVy(6.4); drift.x = hx * sp * 0.9; drift.z = hz * sp * 0.9; drift.t = 0;
         return;
     }
     slide = null;
-    if (PVP && phys?.vertical && !phys.grounded && wallJump()) return;
-    if (phys?.vertical) { phys.jump(PVP ? 6.4 : 5.2); return; }                    // museum: a real jump through the physics
+    if (ARENA && phys?.vertical && !phys.grounded && wallJump()) return;
+    if (phys?.vertical) { phys.jump(ARENA ? 6.4 : 5.2); return; }                    // museum: a real jump through the physics
     if (jumpY > 0 || jumpV !== 0) return;                              // bedroom: the floor is flat, so the eyes just hop
     jumpBase = player.pos.y; jumpV = 4.4;
 }
@@ -2565,13 +2566,13 @@ function step(dt) {
         phys?.setRailMode?.(!!slide || !!(drift.x || drift.z));      // on a rail (or in the hop off it) the invisible barrier lets you through
         if (!slide && (f || s)) {
             tmp.set(s, f); if (tmp.length() > 1) tmp.normalize();
-            const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED * (PVP ? 1.6 : 1)) * kneel) * (PVP ? (phys?.vertical && !phys.grounded ? 1.9 : 1.45) * (pvpPowers.um ? 0.68 : 1) * (pvpPowers.bm ? 2.3 : 1) : 1);      // (the arena: faster on foot, and faster still in the air so jumps carry farther)
+            const speed = WALK_SPEED * (1 - (1 - KNEEL_SPEED * (ARENA ? 1.6 : 1)) * kneel) * (ARENA ? (phys?.vertical && !phys.grounded ? 1.9 : 1.45) * (pvpPowers.um ? 0.68 : 1) * (pvpPowers.bm ? 2.3 : 1) : 1);      // (the arena: faster on foot, and faster still in the air so jumps carry farther)
             fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
             right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
             dx = (fwd.x * tmp.y + right.x * tmp.x) * speed * dt;
             dz = (fwd.z * tmp.y + right.z * tmp.x) * speed * dt;
         }
-        if (PVP && entered && phys) {                   // jumping into a slide: Shift down in the air, and the burst comes when you land
+        if (ARENA && entered && phys) {                   // jumping into a slide: Shift down in the air, and the burst comes when you land
             if (!phys.grounded) { skidAirT += dt; if (keys.has('ShiftLeft') || keys.has('ShiftRight')) skidAirShift = true; }
             else { if (skidAirT > 0.12 && (skidAirShift || keys.has('ShiftLeft') || keys.has('ShiftRight'))) startSkid(true); skidAirT = 0; skidAirShift = false; }
         }

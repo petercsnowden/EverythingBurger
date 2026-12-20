@@ -30,7 +30,7 @@ export const MULTIPLAYER = {
     nameKey: 'everythingBurger.playerName',
 };
 
-export const POTATO_HEAD_SCALE = 2;                // in the hot-potato game every head is twice its normal size
+export const POTATO_HEAD_SCALE = 3.4;              // in the hot-potato game every head is this much bigger
 export const PVP_HEAD_SCALE = 1.8;               // in the arena everybody's head is this much bigger (and the hit test follows it, see toss.js)
 const OBJ_ACTIVE_SPEED = 0.15;                 // m/s: a loose object moving faster than this counts as "being driven by me"
 const OBJ_QUIET_SPEED = 0.04;                  // m/s: below this it counts as at rest...
@@ -51,7 +51,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const wsUrl = `${base}/ws/${world}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
     const httpBase = base.replace(/^ws/, 'http');                       // the same server answers plain web requests (photo wall pictures)
     const photoUrl = id => `${httpBase}/photo/${world}/${id}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
-    let wallHandler = null, lastWall = null, tossHandler = null, pvpHandler = null, potatoHandler = null, lastPotato = null, lastPvp = [];      // the photo wall and the tossables plug in here
+    let poseSource = null, wallHandler = null, lastWall = null, tossHandler = null, pvpHandler = null, potatoHandler = null, lastPotato = null, lastPvp = [];      // the photo wall and the tossables plug in here
 
     let congaHandler = null, spudHandler = null, hauntHandler = null, paradeHandler = null, profHandler = null, myConga = null;
     /* your name-tag shape and the stickers you have earned (kept in this browser) */
@@ -746,10 +746,11 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         poseTimer += dt; heartbeat += dt;
         if (poseTimer >= 1 / MULTIPLAYER.sendHz) {
             poseTimer = 0;
-            const msg = [round(camera.position.x), round(camera.position.y), round(camera.position.z), round(player.yaw, 100), round(player.pitch, 100), guard ? 1 : 0].join(',');
+            const ps = poseSource?.() ?? { x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: player.yaw, pitch: player.pitch };     // (hot potato: the camera is far above, so the game says where the player's head is)
+            const msg = [round(ps.x), round(ps.y), round(ps.z), round(ps.yaw, 100), round(ps.pitch, 100), guard ? 1 : 0].join(',');
             if (msg !== lastPose || heartbeat > 1) {
                 lastPose = msg; heartbeat = 0;
-                send({ t: 'pose', p: [round(camera.position.x), hidden ? -9000 : round(camera.position.y), round(camera.position.z)], y: round(player.yaw, 100), pt: round(player.pitch, 100), ...(guard ? { g: 1 } : {}) });
+                send({ t: 'pose', p: [round(ps.x), hidden ? -9000 : round(ps.y), round(ps.z)], y: round(ps.yaw, 100), pt: round(ps.pitch, 100), ...(guard ? { g: 1 } : {}) });
             }
         }
 
@@ -867,8 +868,9 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         headModel(id) { const g = new THREE.Group(); g.add(headFor(id)); g.scale.setScalar(HEAD_SCALE); return g; },          // a copy of somebody's head (the arena drops it where they fall)
         avatarGroup(id) { return avatars.get(id)?.group ?? null; },
         sendPick(iid) { send({ t: 'pvppick', iid }); }, sendRaidHit(rid, n) { send({ t: 'pvpraid', rid, n }); }, sendEat(hid) { send({ t: 'pvpeat', hid }); },
-        pvpMode, potatoMode, setHearts, sendFall() { send({ t: 'pvpfall' }); },
+        pvpMode, potatoMode, headScale: HEAD_SCALE, setHearts, sendFall() { send({ t: 'pvpfall' }); },
         setPotatoHandler(h) { potatoHandler = h; if (h && lastPotato) h(lastPotato); }, sendPotatoFall() { send({ t: 'potatofall' }); },
+        setPoseSource(f) { poseSource = f; },
         setGhost(id, on) { const a = avatars.get(id); if (!a) return; a.ghost = !!on; a.group.visible = !on && !(a.hp?.dead); },          // (hot potato: somebody who has exploded is gone until the next game)
         avatarList() { return [...avatars.values()].map(a => ({ id: a.id, name: a.name, group: a.group, head: a.head })); },
         headsNear(x, y, z, r) { return [...avatars.values()].filter(a => a.group.visible && Math.hypot(a.pos.x - x, a.pos.z - z) < r && Math.abs(a.pos.y - y) < 1.2).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, others() { return [...avatars.values()].filter(a => !a.hp?.dead).map(a => ({ id: a.id, x: a.pos.x, y: a.pos.y, z: a.pos.z })); }, setPvpHandler(h) { pvpHandler = h; },
