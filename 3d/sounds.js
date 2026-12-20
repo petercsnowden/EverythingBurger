@@ -178,7 +178,7 @@ const busFor = n => buses[catOf(n)] || master;
 function ensureCtx() {
     if (ctx) return ctx;
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
-    const LOWMEM_AUDIO = (() => { try { return sessionStorage.getItem('eb_ultra') === '1'; } catch { return false; } })();      // (a device that has already had its page killed: sounds are kept at half the quality, in mono, which takes a quarter of the memory)
+    const LOWMEM_AUDIO = (() => { try { return IS_XBOX || sessionStorage.getItem('eb_ultra') === '1'; } catch { return IS_XBOX; } })();      // (a device that has already had its page killed: sounds are kept at half the quality, in mono, which takes a quarter of the memory)
     try { ctx = LOWMEM_AUDIO ? new AC({ sampleRate: 22050 }) : new AC(); } catch { try { ctx = new AC(); } catch { return null; } }
     lowAudio = LOWMEM_AUDIO;
     master = ctx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ctx.destination);
@@ -188,6 +188,7 @@ function ensureCtx() {
 let lowAudio = false;
 async function load(name) {
     if (buffers.has(name)) return buffers.get(name);
+    if (/[?&]nosound\b/.test(location.search)) { buffers.set(name, null); return null; }          // (?nosound: no sounds are loaded at all; a way to test whether sound is what runs a device out of memory)
     buffers.set(name, null);
     try {
         const res = await fetch(`${BASE}${name}.mp3`);
@@ -216,7 +217,8 @@ function variantOf(name) {
 }
 /* Background music: music_room, music_room_2 ... play one after another (the empty ones are skipped) and then start over.
    One song alone just loops, as before. */
-const SMALL_DEVICE = (() => { try { return navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches; } catch { return false; } })();
+const IS_XBOX = /Xbox/i.test(navigator.userAgent) || /[?&]xbox\b/.test(location.search);          // (a console browser has little memory too: sounds are kept lighter, like on a phone)
+const SMALL_DEVICE = (() => { try { return IS_XBOX || (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches); } catch { return IS_XBOX; } })();
 const lists = new Map();            // name -> { idx, src, gain, want, vol }
 const ducks = new Map();            // why the music is quieter right now (a radio playing, an aurora) -> a number between 0 and 1
 const duckMul = () => { let m = 1; for (const v of ducks.values()) m *= v; return m; };
@@ -256,7 +258,8 @@ export const sfx = {
         if (started) return; started = true;
         if (!ensureCtx()) return;
         ctx.resume?.();
-        const eager = Object.keys(SOUNDS).filter(n => !/^music_/.test(n));        // (the songs are long: they are loaded only when a place asks for them, one at a time on a phone)
+        const LOWMEM_NOW = IS_XBOX || (() => { try { return sessionStorage.getItem('eb_ultra') === '1'; } catch { return false; } })();
+        const eager = LOWMEM_NOW ? [] : Object.keys(SOUNDS).filter(n => !/^music_/.test(n));          // (a console, or a device that ran out of memory: sounds are loaded only when first needed, not all at once)        // (the songs are long: they are loaded only when a place asks for them, one at a time on a phone)
         (async () => { for (let i = 0; i < eager.length; i += 4) await Promise.all(eager.slice(i, i + 4).map(load)); })().then(() => { ready = true; for (const [n, l] of loops) if (l.want) this.loop(n, true, l.vol); for (const [n, L] of lists) if (L.want && !L.src) this.loop(n, true, L.vol); });
     },
     /** Make the background music quieter (1 = normal, 0.3 = much quieter) for a reason of your own, like 'radio'. Set it back to 1 when the reason is over. */

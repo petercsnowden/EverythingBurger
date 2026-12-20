@@ -167,7 +167,7 @@ try {
     if (prev && up < 150 && !params.has('hd')) { sessionStorage.setItem('eb_ultra', '1'); sessionStorage.setItem('eb_lowmsg', '1'); }
 } catch { /* fine */ }
 let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
-try { ULTRA = LITE && (params.has('ultra') || POTATO || LOWMEM || sessionStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
+try { ULTRA = LITE && (params.has('ultra') || POTATO || LOWMEM || XBOX || sessionStorage.getItem('eb_ultra') === '1') && !params.has('lite'); } catch { /* fine */ }
 const modelUrl = u => LITE ? u.replace(/\.glb$/, ULTRA ? '-ultra.glb' : '-lite.glb') : u;
 if (isTouch || iPadOS) {                                    // no pinch-zoom or double-tap zoom of the whole page (the picture and the buttons together); iPhones and iPads need the gesture events stopped by hand
     for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
