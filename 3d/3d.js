@@ -1069,7 +1069,7 @@ loader.load(
 let phys = null;
 let potatoGame = null, potatoDoorObj = null, doorSel = null;
 let pvpDead = false, pvp = null, pvpBtn = null, deadHeads = null, pvpItems = null, pvpPowers = {}, eatCool = 0;      // (pvpPowers: what I am carrying: tr triple shot, um umbrella, bm bomb ms left)
-let fish = null, toss = null, wall = null, weather = null, ties = null, mirror = null, clouds = null, flashlights = null, touchUI = null;
+let fish = null, toss = null, fwToss = null, wall = null, weather = null, ties = null, mirror = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
 let conga = null, potato = null, haunt = null, parade = null, skyfx = null;       // conga lines, egg hot potato, haunting, rat parade, rare skies
@@ -1196,7 +1196,7 @@ async function onLoaded(gltf) {
                 potatoGame = createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove: EYE_ABOVE_FEET, headScale: mp.headScale,
                     placeMe: (x, z, y, keep) => { phys?.teleportPlayer(x, z, y); player.pos.set(x, y + EYE_ABOVE_FEET, z); if (!keep) { phys?.setVy?.(0); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; skid.x = skid.z = 0; } },
                     setSpectating: on => { pvpDead = on; if (on) keys.clear(); },
-                    getFeetY: () => player.pos.y - EYE_ABOVE_FEET });
+                    getFeetY: () => player.pos.y - EYE_ABOVE_FEET, fireworks: (p, c) => fwToss?.firework(p, -1, c) });
                 camOverride = c => potatoGame.cam(c);
             } catch (e) { console.warn('Hot potato unavailable:', e); }
             if (IS_MUSEUM && !PVP && !POTATO) try {                 // the doorway on the far tower that leads to the game
@@ -1240,7 +1240,7 @@ async function onLoaded(gltf) {
             if (IS_MUSEUM && !PVP && !POTATO) {                            // the fish game: shoot the sketched bullseye on the tower (not in the arena)
                 try { const { createFishGame } = await import('./fish.js'); fish = createFishGame({ THREE, scene, camera, mp, floorY: MUSEUM.spawn.y, loader, phys, fireworks: (p, c) => { try { toss?.firework(p, -1, c); } catch {} }, bullseye: MUSEUM.bullseye, isRaining: () => !!weather?.drizzling, toast: msg => toast(msg, 900), getName: () => mp?.name ?? 'You' }); } catch (e) { console.warn('Fish game unavailable:', e); }
             }
-            if (!POTATO) toss = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, isTriple: () => !!pvpPowers.tr, shield: () => pvpPowers.um ? { front: isGuarding() } : null, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null });
+            { const tz = createToss({ THREE, scene, camera, player, phys, mp, isDead: () => pvpDead, headHit: PVP ? { r: 0.42 } : null, isTriple: () => !!pvpPowers.tr, shield: () => pvpPowers.um ? { front: isGuarding() } : null, fishGame: fish, onFirework: (p, cols) => { clouds?.glow(p, cols); weather?.glow?.(p, cols); }, knockPlayer: (vx, vz) => { knock.x += vx; knock.z += vz; }, eyeAboveFeet: EYE_ABOVE_FEET, getWeather: () => weather, hoop: IS_MUSEUM ? { wall: new THREE.Vector3(-18.9, 0, -8.1), out: new THREE.Vector3(-1, 0, 0), rimY: 8.9 } : null, overStructure: IS_MUSEUM && root.getObjectByName(MUSEUM.boundary) ? (() => { const bb = new THREE.Box3().setFromObject(root.getObjectByName(MUSEUM.boundary)); return (x, z) => x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z; })() : null }); if (POTATO) fwToss = tz; else toss = tz; }
         } catch (e) { console.warn('Tossables unavailable:', e); }
         // the red PvP button on the landing at the top of the lower stairs, and (in the arena) the hearts, clock and scores
         if (IS_MUSEUM && !POTATO) {
@@ -2653,7 +2653,7 @@ function frame() {
     outside?.update(dt);
     mp?.update(dt);
     pvpBtn?.update(dt, entered && !modalOpen && !pvpDead); pvp?.update(); deadHeads?.update(); mp?.setGuard(isGuarding()); pvpItems?.update(dt, entered && !pvpDead && !modalOpen); pvpEatCheck(dt);
-    toss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }
+    toss?.update(dt); fwToss?.update(dt); try { fish?.update(dt); } catch (e) { console.warn("fish game:", e); }
     weather?.setSprinkles?.(mp?.myTie === 9);          // (tie number 9 is the cake tie: its wearer sees sprinkles instead of rain)
     weather?.update(dt);
     rats?.update(dt);
