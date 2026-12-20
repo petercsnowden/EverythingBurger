@@ -207,6 +207,7 @@ function variantOf(name) {
 }
 /* Background music: music_room, music_room_2 ... play one after another (the empty ones are skipped) and then start over.
    One song alone just loops, as before. */
+const SMALL_DEVICE = (() => { try { return navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches; } catch { return false; } })();
 const lists = new Map();            // name -> { idx, src, gain, want, vol }
 const ducks = new Map();            // why the music is quieter right now (a radio playing, an aurora) -> a number between 0 and 1
 const duckMul = () => { let m = 1; for (const v of ducks.values()) m *= v; return m; };
@@ -216,6 +217,11 @@ function playlist(self, name, on, volume) {
     L.want = on; L.vol = volume;
     if (!ctx) return;
     const names = [name, ...[2, 3, 4, 5, 6].map(k => `${name}_${k}`)].filter(n => SOUNDS[n]);
+    if (on && !L.fetching && !L.fetched) {                              // first time this place's music is wanted: fetch its songs (a phone keeps only the first real song: decoded songs are big, and the page is closed by the phone if memory runs out)
+        L.fetching = true;
+        (async () => { for (const n of names) { const b = await load(n); if (b && SMALL_DEVICE) break; } })().finally(() => { L.fetching = false; L.fetched = true; if (L.want && !L.src) self.loop(name, true, L.vol); });
+        return;
+    }
     const target = on && !muted ? def[0] * volume * duckMul() : 0;
     if (on && !L.src) {
         const loaded = names.filter(n => buffers.get(n));
@@ -241,7 +247,8 @@ export const sfx = {
         if (started) return; started = true;
         if (!ensureCtx()) return;
         ctx.resume?.();
-        Promise.all(Object.keys(SOUNDS).map(load)).then(() => { ready = true; for (const [n, l] of loops) if (l.want) this.loop(n, true, l.vol); for (const [n, L] of lists) if (L.want && !L.src) this.loop(n, true, L.vol); });      // (the background music too: it asked to start while its file was still downloading)
+        const eager = Object.keys(SOUNDS).filter(n => !/^music_/.test(n));        // (the songs are long: they are loaded only when a place asks for them, one at a time on a phone)
+        (async () => { for (let i = 0; i < eager.length; i += 4) await Promise.all(eager.slice(i, i + 4).map(load)); })().then(() => { ready = true; for (const [n, l] of loops) if (l.want) this.loop(n, true, l.vol); for (const [n, L] of lists) if (L.want && !L.src) this.loop(n, true, L.vol); });
     },
     /** Make the background music quieter (1 = normal, 0.3 = much quieter) for a reason of your own, like 'radio'. Set it back to 1 when the reason is over. */
     setDuck(key, mult) {
