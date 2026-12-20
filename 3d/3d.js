@@ -413,6 +413,29 @@ function setPlainGlass(on) {                              // real see-through gl
         m.needsUpdate = true;
     }
 }
+/* A black box for phones that restart the page by themselves: every second this notes where the game had got to (the page cannot say anything when the phone kills it).
+   The next time the page opens, a small note at the top says what was last seen, so it can be sent back to be looked into. Tap the note to dismiss it. */
+try {
+    const prev = localStorage.getItem('eb_running') === '1' ? localStorage.getItem('eb_crumb') : null;
+    localStorage.setItem('eb_running', '1');
+    addEventListener('pagehide', () => { try { localStorage.setItem('eb_running', '0'); } catch { /* fine */ } });
+    const t0 = performance.now(); let frames = 0, last = performance.now(), fps = 0;
+    const tickCrumb = () => { frames++; };
+    const lastFrameHook = () => { requestAnimationFrame(lastFrameHook); tickCrumb(); }; requestAnimationFrame(lastFrameHook);
+    setInterval(() => {
+        try {
+            const nw = performance.now(); fps = Math.round(frames * 1000 / Math.max(1, nw - last)); frames = 0; last = nw;
+            const i = renderer?.info, m = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + 'MB heap' : '';
+            localStorage.setItem('eb_crumb', `${Math.round((nw - t0) / 1000)}s in, ${typeof entered !== 'undefined' && entered ? 'playing' : 'not entered yet'}, ${fps} fps, ${i ? `${i.render.calls} draws, ${Math.round(i.render.triangles / 1000)}k tris, ${i.memory.geometries} geometries, ${i.memory.textures} textures` : ''} ${m} | ${location.search} | ${LITE ? (ULTRA ? 'ultra' : 'lite') : 'full'} models, pixel ratio ${renderer?.getPixelRatio?.().toFixed(2)}, ${innerWidth}x${innerHeight}`);
+        } catch { /* fine */ }
+    }, 1000);
+    const showPrev = () => {
+        const d = document.createElement('div'); d.textContent = 'The page restarted. Last seen: ' + prev + '  (tap to close)';
+        d.style.cssText = 'position:fixed;left:6px;right:6px;top:6px;z-index:99999;padding:8px 10px;background:#fff3d6;color:#1c1814;border:2px solid #1c1814;border-radius:10px;font:12px/1.35 monospace;word-break:break-word';
+        d.onclick = () => d.remove(); document.body.append(d);
+    };
+    if (prev) { if (document.readyState === 'loading') addEventListener('DOMContentLoaded', showPrev); else showPrev(); }
+} catch { /* storage unavailable */ }
 if (POTATO && !params.has('perf')) params.set('perf', '3');          // (hot potato always runs at the lowest quality)
 const perf = createPerf({
     renderer, params, toast,
