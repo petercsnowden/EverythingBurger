@@ -34,8 +34,7 @@ export function createTouchUI({ prefs, savePrefs, has, grab, release, throwBall,
         <div id="t-coach" hidden>
             <span class="c-left">Drag to <b>walk</b></span>
             <span class="c-right">Drag to <b>look</b>${has.toss() ? '<br>Hold to draw the bow, let go to shoot' : ''}</span>
-        </div>
-        <div id="t-rotate" role="note" hidden><span>Turn your device sideways for the best view</span><button type="button" aria-label="Dismiss">&#10005;</button></div>`;
+        </div>`;
     document.body.append(root);
 
     const prompt = $('prompt');
@@ -150,12 +149,6 @@ export function createTouchUI({ prefs, savePrefs, has, grab, release, throwBall,
         coach.hidden = true; clearTimeout(coachTimer);
         try { localStorage.setItem('eb_touch_coach', '1'); } catch { /* fine */ }
     }
-    const rot = q('#t-rotate');
-    let rotDismissed = false;
-    const checkRotate = () => { rot.hidden = rotDismissed || innerHeight <= innerWidth || innerWidth > 900; };
-    rot.querySelector('button').addEventListener('click', () => { rotDismissed = true; checkRotate(); });
-    addEventListener('resize', checkRotate); addEventListener('orientationchange', checkRotate);
-    checkRotate();
 
     /* ---- every frame: light up Carry when there is something to pick up ---- */
     let last = '';

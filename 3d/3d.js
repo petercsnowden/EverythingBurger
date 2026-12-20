@@ -413,37 +413,6 @@ function setPlainGlass(on) {                              // real see-through gl
         m.needsUpdate = true;
     }
 }
-/* A black box for phones that restart the page by themselves: every second this notes where the game had got to (the page cannot say anything when the phone kills it).
-   The next time the page opens, a small note at the top says what was last seen, so it can be sent back to be looked into. Tap the note to dismiss it. */
-try {
-    const prev = localStorage.getItem('eb_running') === '1' ? localStorage.getItem('eb_crumb') + '\nEVENTS: ' + localStorage.getItem('eb_ring') : null;
-    localStorage.setItem('eb_running', '1');
-    addEventListener('pagehide', () => { try { localStorage.setItem('eb_running', '0'); } catch { /* fine */ } });
-    const t0 = performance.now(); let frames = 0, last = performance.now(), fps = 0, maxGap = 0, lastF = performance.now();
-    const ring = []; let ringSave = 0;
-    const note = msg => { try { ring.push(`${Math.round(performance.now() - t0)}ms ${String(msg).slice(0, 90)}`); if (ring.length > 14) ring.shift(); if (performance.now() - ringSave > 150) { ringSave = performance.now(); localStorage.setItem('eb_ring', ring.join(' / ')); } } catch { /* fine */ } };
-    window.__note = note; note('start ' + (navigator.userAgent.match(/(iPhone OS|CriOS|Version)\/?[\d_.]+/g) || []).join(' '));
-    for (const k of ['log', 'warn', 'error']) { const o = console[k]; console[k] = (...a) => { note(k + ': ' + a.map(x => (x && x.message) || String(x)).join(' ')); o.apply(console, a); }; }
-    addEventListener('error', e => note('ERROR ' + e.message)); addEventListener('unhandledrejection', e => note('REJECT ' + (e.reason?.message ?? e.reason)));
-    for (const ev of ['visibilitychange', 'resize', 'orientationchange', 'fullscreenchange', 'webkitfullscreenchange', 'pageshow', 'freeze', 'resume', 'blur', 'focus', 'webglcontextlost', 'webglcontextrestored'])
-        addEventListener(ev, () => note(`${ev} ${ev === 'resize' ? innerWidth + 'x' + innerHeight : document.visibilityState}`), true);
-    document.addEventListener('click', e => { const b = e.target?.closest?.('button'); note('tap ' + (b?.id || e.target?.tagName || '?')); }, true);
-    const tickCrumb = () => { frames++; const n = performance.now(); maxGap = Math.max(maxGap, n - lastF); if (n - lastF > 700) note('slow frame ' + Math.round(n - lastF) + 'ms'); lastF = n; };
-    const lastFrameHook = () => { requestAnimationFrame(lastFrameHook); tickCrumb(); }; requestAnimationFrame(lastFrameHook);
-    setInterval(() => {
-        try {
-            const nw = performance.now(); fps = Math.round(frames * 1000 / Math.max(1, nw - last)); frames = 0; last = nw; const mg = Math.round(maxGap); maxGap = 0;
-            const i = renderer?.info, m = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + 'MB heap' : '';
-            localStorage.setItem('eb_crumb', `${Math.round((nw - t0) / 1000)}s in, ${typeof entered !== 'undefined' && entered ? 'playing' : 'not entered yet'}, ${fps} fps (longest frame ${mg}ms), ${i ? `${i.render.calls} draws, ${Math.round(i.render.triangles / 1000)}k tris, ${i.memory.geometries} geometries, ${i.memory.textures} textures` : ''} ${m} | ${location.search} | ${LITE ? (ULTRA ? 'ultra' : 'lite') : 'full'} models, pixel ratio ${renderer?.getPixelRatio?.().toFixed(2)}, ${innerWidth}x${innerHeight}`);
-        } catch { /* fine */ }
-    }, 1000);
-    const showPrev = () => {
-        const d = document.createElement('div'); d.textContent = 'The page restarted. Last seen: ' + prev + '  (tap to close)';
-        d.style.cssText = 'white-space:pre-wrap;max-height:60vh;overflow:auto;position:fixed;left:6px;right:6px;top:6px;z-index:99999;padding:8px 10px;background:#fff3d6;color:#1c1814;border:2px solid #1c1814;border-radius:10px;font:12px/1.35 monospace;word-break:break-word';
-        d.onclick = () => d.remove(); document.body.append(d);
-    };
-    if (prev) { if (document.readyState === 'loading') addEventListener('DOMContentLoaded', showPrev); else showPrev(); }
-} catch { /* storage unavailable */ }
 if (POTATO && !params.has('perf')) params.set('perf', '3');          // (hot potato always runs at the lowest quality)
 const perf = createPerf({
     renderer, params, toast,
@@ -1469,12 +1438,12 @@ for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEve
 function enter() {
     try { if (sessionStorage.getItem('eb_lowmsg') === '1') { sessionStorage.removeItem('eb_lowmsg'); setTimeout(() => toast('Your device ran low on memory, so this is running in the lightest mode.', 5000), 1500); } } catch { /* fine */ }
     if (isTouch && fsSupported && !params.has('nofs')) goFullscreen(true);
-    window.__note?.('enter tapped'); sfx.start(); window.__note?.('sfx started'); sfx.play('enter');
+    sfx.start(); sfx.play('enter');
     sfx.loop(POTATO ? 'music_potato' : PVP ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);
     $('intro').classList.add('hidden');
-    entered = true; window.__note?.('entered');
-    mp?.start(); window.__note?.('mp started');
-    touchUI?.coach(); window.__note?.('coach shown');
+    entered = true;
+    mp?.start();
+    touchUI?.coach();
     if (!isTouch && !params.has('nolock')) {
         try { canvas.requestPointerLock?.(); } catch { /* drag-to-look still works */ }
     }
@@ -1494,8 +1463,50 @@ document.addEventListener('pointerlockchange', () => {
     }
 });
 
+
+/* the little six-point star with an exclamation mark: in the corner of the welcome card and in the "?" card; it opens a short note about how this was made */
+{
+    const note = document.createElement('div');
+    note.id = 'ai-note'; note.className = 'panel hidden'; note.setAttribute('role', 'dialog'); note.setAttribute('aria-label', 'AI Notice');
+    note.innerHTML = '<h1>AI Notice</h1><p class="ai-text">3D experience coded using artificial intelligence. Ideated, modeled, and guided by human hands and mind.</p>';
+    /* thumbs: disapprove on the left, approve on the right, drawn wobbly like the rest; the votes are kept privately on the server (only the operator can see the totals) */
+    const hand = '<path d="M3.5 10.6h3.3v9.4H3.5z"/><path d="M7.1 10.9c2.3-1.6 3.4-3.6 3.9-6.3.2-1.1 1.8-1.3 2.3-.2.5 1.2.2 3-.5 4.8h5.6c1.3 0 2.1 1.2 1.7 2.4l-1.7 6c-.3.9-1.1 1.5-2 1.5H9.7c-1 0-1.8-.3-2.6-.8z"/>';
+    const thumb = (down, label) => `<button type="button" class="ai-vote ${down ? 'down' : 'up'}" data-v="${down ? -1 : 1}" aria-label="${label}" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><defs><filter id="sk${down ? 'd' : 'u'}" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="${down ? '.06' : '.07'}" numOctaves="2" seed="${down ? 4 : 9}"/><feDisplacementMap in="SourceGraphic" scale="1.7"/></filter></defs><g filter="url(#sk${down ? 'd' : 'u'})" transform="${down ? 'translate(0 24) scale(1 -1)' : ''}" fill="currentColor" stroke="#1c1814" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round">${hand}</g><g filter="url(#sk${down ? 'd' : 'u'})" transform="${down ? 'translate(.5 23.6) scale(1 -1)' : 'translate(.5 .4)'}" fill="none" stroke="#1c1814" stroke-width=".6" stroke-linejoin="round" opacity=".55">${hand}</g></svg><span>${label}</span></button>`;
+    const votes = document.createElement('div'); votes.className = 'ai-votes';
+    votes.innerHTML = thumb(true, 'Disapprove') + thumb(false, 'Approve');
+    const thanks = document.createElement('p'); thanks.className = 'ai-thanks'; thanks.textContent = 'Was it okay to use AI like this? Your vote is private and anonymous.';
+    note.append(votes, thanks);
+    let myVote = 0; try { myVote = Number(localStorage.getItem('eb_aivote')) || 0; } catch { /* fine */ }
+    const paint = () => { for (const b of votes.querySelectorAll('.ai-vote')) { const on = Number(b.dataset.v) === myVote; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } thanks.textContent = myVote ? 'Thank you. Tap again to take your vote back.' : 'Was it okay to use AI like this? Your vote is private and anonymous.'; };
+    paint();
+    const sendVote = async v => {
+        let dev = ''; try { dev = localStorage.getItem('eb_dev') || ''; if (!/^[a-zA-Z0-9]{8,40}$/.test(dev)) { dev = Array.from(crypto.getRandomValues(new Uint8Array(12)), x => (x % 36).toString(36)).join(''); localStorage.setItem('eb_dev', dev); } } catch { dev = dev || Math.random().toString(36).slice(2, 14); }
+        try { const { MULTIPLAYER } = await import('./multiplayer.js'); const base = (params.get('mp') || MULTIPLAYER.url || '').replace(/\/+$/, '').replace(/^ws/, 'http'); if (!base) return; await fetch(`${base}/vote`, { method: 'POST', body: JSON.stringify({ d: dev, v }), headers: { 'Content-Type': 'text/plain' }, keepalive: true }); } catch { /* offline: the vote stays on this device only */ }
+    };
+    votes.addEventListener('click', e => {
+        const b = e.target.closest('.ai-vote'); if (!b) return;
+        const v = Number(b.dataset.v); myVote = myVote === v ? 0 : v;
+        try { localStorage.setItem('eb_aivote', String(myVote)); } catch { /* fine */ }
+        paint(); sendVote(myVote);
+    });
+    const ok = document.createElement('button'); ok.type = 'button'; ok.id = 'ai-close'; ok.textContent = 'Got it'; votes.insertBefore(ok, votes.lastElementChild);
+    document.body.append(note);
+    const shut = () => note.classList.add('hidden');
+    ok.addEventListener('click', shut);
+    note.addEventListener('pointerdown', e => e.stopPropagation());
+    addEventListener('keydown', e => { if (e.code === 'Escape' && !note.classList.contains('hidden')) { shut(); e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    const pts = []; for (let i = 0; i < 12; i++) { const a = (i * Math.PI) / 6 - Math.PI / 2, r = i % 2 ? 7.6 : 11.6; pts.push(`${(12 + Math.cos(a) * r).toFixed(2)},${(12 + Math.sin(a) * r).toFixed(2)}`); }
+    window.__aiStar = () => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'ai-star'; b.setAttribute('aria-label', 'About how this was made');
+        b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="${pts.join(' ')}" fill="#95D4F0" stroke="#1c1814" stroke-width="1.4" stroke-linejoin="round"/><g transform="rotate(-7 12 12)"><path d="M9.7 5.2C10.9 4.3 13.2 4.5 14 5.9C14.4 8.1 13.3 10.5 13 13.3C12.8 14.3 11.3 14.4 11 13.3C10.5 10.9 9.2 8 9.7 5.2Z" fill="#ffffff" stroke="#1c1814" stroke-width="1.1" stroke-linejoin="round"/><path d="M10.4 15.7C11.2 14.5 13.4 14.8 13.7 16.1C14.1 17.4 13.2 18.6 11.9 18.5C10.6 18.6 9.8 16.9 10.4 15.7Z" fill="#ffffff" stroke="#1c1814" stroke-width="1.1" stroke-linejoin="round"/></g></svg>`;
+        b.addEventListener('click', e => { e.stopPropagation(); note.classList.remove('hidden'); ok.focus({ preventScroll: true }); });
+        return b;
+    };
+    $('intro')?.append(window.__aiStar());
+}
 /* the "?" button: the controls list again, any time */
 {
+    let helpStar = null;
     const btn = document.createElement('button');
     btn.id = 'help-btn'; btn.type = 'button'; btn.textContent = '?'; btn.setAttribute('aria-label', 'Show the controls'); btn.setAttribute('aria-haspopup', 'dialog');
     const card = document.createElement('div');
@@ -1503,7 +1514,7 @@ document.addEventListener('pointerlockchange', () => {
     document.body.append(btn, card);
     const close = () => {
         if (card.classList.contains('hidden')) return;
-        card.classList.add('hidden'); document.body.classList.remove('help-on'); modalOpen = false; btn.setAttribute('aria-expanded', 'false');
+        card.classList.add('hidden'); helpStar?.remove(); helpStar = null; document.body.classList.remove('help-on'); modalOpen = false; btn.setAttribute('aria-expanded', 'false');
         if (!isTouch && entered) relockOnClick = true;
     };
     const open = () => {
@@ -1521,7 +1532,10 @@ document.addEventListener('pointerlockchange', () => {
         gq.addEventListener('click', () => { const next = (perf.tier + 1) % TIERS.length; perf.choose(next); try { localStorage.setItem('eb_gfx', String(next)); } catch { /* fine */ } gqShow(); });
         gqShow(); card.append(gq);
         const done = document.createElement('button'); done.type = 'button'; done.id = 'help-close'; done.textContent = 'Got it'; done.addEventListener('click', close); card.append(done);
-        card.classList.remove('hidden'); document.body.classList.add('help-on'); modalOpen = true; btn.setAttribute('aria-expanded', 'true');
+        card.classList.remove('hidden'); document.body.classList.add('help-on'); modalOpen = true;
+        helpStar?.remove(); helpStar = window.__aiStar(); helpStar.classList.add('over'); document.body.append(helpStar);
+        const placeStar = () => { if (!helpStar?.isConnected) return; const r = card.getBoundingClientRect(); helpStar.style.left = `${Math.min(r.right - 44, innerWidth - helpStar.offsetWidth - 2)}px`; helpStar.style.top = `${Math.max(2, r.top - 26)}px`; };
+        placeStar(); setTimeout(placeStar, 420); addEventListener('resize', placeStar); btn.setAttribute('aria-expanded', 'true');
         keys.clear?.(); toss?.cancel?.(); phys?.release?.();
         if (document.pointerLockElement) document.exitPointerLock();
         done.focus({ preventScroll: true });

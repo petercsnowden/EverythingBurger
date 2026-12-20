@@ -996,3 +996,34 @@ body #cam-panel.snd-on .lp-btns button { background: #ffb300; color: #2b1408; bo
 
 #help-gfx { display: block; margin: 18px auto 0; padding: 8px 22px; font: 400 17px var(--display); letter-spacing: .03em; color: var(--ink); background: var(--cream); border: var(--ink-line); border-radius: var(--wob-pill); box-shadow: 3px 4px 0 var(--ink); cursor: pointer; }
 #help-gfx:hover { background: #fff; }
+
+/* ---------- the little star: how this experience was made ---------- */
+.ai-star { position: absolute; top: -26px; right: -26px; z-index: 3; width: 74px; height: 74px; padding: 0; border: 0; background: none; cursor: pointer; transition: transform .12s ease; }
+.ai-star svg { width: 100%; height: 100%; display: block; filter: drop-shadow(1.5px 2px 0 var(--ink)); }
+.ai-star:hover { transform: rotate(12deg) scale(1.08); }
+.ai-star:active { transform: scale(.92); }
+#ai-note { z-index: 70; width: min(420px, calc(100vw - 28px)); background: var(--paper); border: var(--ink-line); border-radius: 26px; box-shadow: 6px 7px 0 var(--orange); }
+#ai-note::before { display: none; }
+#ai-note.hidden { display: none; }
+#ai-note .ai-text { font-size: 18px; line-height: 1.5; }
+#ai-close { margin-top: 20px; padding: 11px 28px; font: 400 20px var(--display); letter-spacing: .03em; color: var(--ink); background: var(--orange); border: var(--ink-line); border-radius: 14px; box-shadow: 3px 4px 0 var(--ink); cursor: pointer; }
+
+.ai-star.over { position: fixed; z-index: 57; }
+@media (max-width: 700px) { .ai-star { top: -20px; right: -14px; width: 62px; height: 62px; } }
+
+.ai-votes { display: flex; justify-content: center; gap: 26px; margin-top: 20px; }
+.ai-vote { display: grid; justify-items: center; gap: 4px; padding: 6px 10px; border: 0; background: none; cursor: pointer; font: 400 16px var(--display); letter-spacing: .03em; color: var(--ink); transition: transform .12s ease; }
+.ai-vote svg { width: 76px; height: 76px; overflow: visible; color: var(--cream); }
+.ai-vote:hover { transform: translateY(-2px) rotate(-3deg); }
+.ai-vote:active { transform: scale(.94); }
+.ai-vote.up.on svg { color: var(--orange); }
+.ai-vote.down.on svg { color: var(--blue); }
+.ai-vote.on span { text-decoration: underline wavy; text-underline-offset: 4px; }
+.ai-thanks { font-size: 13px !important; opacity: .7; margin-top: 8px !important; }
+
+/* thumbs flank the "Got it" button: smaller */
+.ai-votes { align-items: center; gap: 14px; margin-top: 18px; }
+.ai-votes #ai-close { margin-top: 0; }
+.ai-vote svg { width: 46px; height: 46px; }
+.ai-vote { font-size: 13px; padding: 2px 6px; }
+.ai-thanks { margin-top: 12px !important; }
