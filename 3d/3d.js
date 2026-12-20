@@ -416,22 +416,30 @@ function setPlainGlass(on) {                              // real see-through gl
 /* A black box for phones that restart the page by themselves: every second this notes where the game had got to (the page cannot say anything when the phone kills it).
    The next time the page opens, a small note at the top says what was last seen, so it can be sent back to be looked into. Tap the note to dismiss it. */
 try {
-    const prev = localStorage.getItem('eb_running') === '1' ? localStorage.getItem('eb_crumb') : null;
+    const prev = localStorage.getItem('eb_running') === '1' ? localStorage.getItem('eb_crumb') + '\nEVENTS: ' + localStorage.getItem('eb_ring') : null;
     localStorage.setItem('eb_running', '1');
     addEventListener('pagehide', () => { try { localStorage.setItem('eb_running', '0'); } catch { /* fine */ } });
-    const t0 = performance.now(); let frames = 0, last = performance.now(), fps = 0;
-    const tickCrumb = () => { frames++; };
+    const t0 = performance.now(); let frames = 0, last = performance.now(), fps = 0, maxGap = 0, lastF = performance.now();
+    const ring = []; let ringSave = 0;
+    const note = msg => { try { ring.push(`${Math.round(performance.now() - t0)}ms ${String(msg).slice(0, 90)}`); if (ring.length > 14) ring.shift(); if (performance.now() - ringSave > 150) { ringSave = performance.now(); localStorage.setItem('eb_ring', ring.join(' / ')); } } catch { /* fine */ } };
+    window.__note = note; note('start ' + (navigator.userAgent.match(/(iPhone OS|CriOS|Version)\/?[\d_.]+/g) || []).join(' '));
+    for (const k of ['log', 'warn', 'error']) { const o = console[k]; console[k] = (...a) => { note(k + ': ' + a.map(x => (x && x.message) || String(x)).join(' ')); o.apply(console, a); }; }
+    addEventListener('error', e => note('ERROR ' + e.message)); addEventListener('unhandledrejection', e => note('REJECT ' + (e.reason?.message ?? e.reason)));
+    for (const ev of ['visibilitychange', 'resize', 'orientationchange', 'fullscreenchange', 'webkitfullscreenchange', 'pageshow', 'freeze', 'resume', 'blur', 'focus', 'webglcontextlost', 'webglcontextrestored'])
+        addEventListener(ev, () => note(`${ev} ${ev === 'resize' ? innerWidth + 'x' + innerHeight : document.visibilityState}`), true);
+    document.addEventListener('click', e => { const b = e.target?.closest?.('button'); note('tap ' + (b?.id || e.target?.tagName || '?')); }, true);
+    const tickCrumb = () => { frames++; const n = performance.now(); maxGap = Math.max(maxGap, n - lastF); if (n - lastF > 700) note('slow frame ' + Math.round(n - lastF) + 'ms'); lastF = n; };
     const lastFrameHook = () => { requestAnimationFrame(lastFrameHook); tickCrumb(); }; requestAnimationFrame(lastFrameHook);
     setInterval(() => {
         try {
-            const nw = performance.now(); fps = Math.round(frames * 1000 / Math.max(1, nw - last)); frames = 0; last = nw;
+            const nw = performance.now(); fps = Math.round(frames * 1000 / Math.max(1, nw - last)); frames = 0; last = nw; const mg = Math.round(maxGap); maxGap = 0;
             const i = renderer?.info, m = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + 'MB heap' : '';
-            localStorage.setItem('eb_crumb', `${Math.round((nw - t0) / 1000)}s in, ${typeof entered !== 'undefined' && entered ? 'playing' : 'not entered yet'}, ${fps} fps, ${i ? `${i.render.calls} draws, ${Math.round(i.render.triangles / 1000)}k tris, ${i.memory.geometries} geometries, ${i.memory.textures} textures` : ''} ${m} | ${location.search} | ${LITE ? (ULTRA ? 'ultra' : 'lite') : 'full'} models, pixel ratio ${renderer?.getPixelRatio?.().toFixed(2)}, ${innerWidth}x${innerHeight}`);
+            localStorage.setItem('eb_crumb', `${Math.round((nw - t0) / 1000)}s in, ${typeof entered !== 'undefined' && entered ? 'playing' : 'not entered yet'}, ${fps} fps (longest frame ${mg}ms), ${i ? `${i.render.calls} draws, ${Math.round(i.render.triangles / 1000)}k tris, ${i.memory.geometries} geometries, ${i.memory.textures} textures` : ''} ${m} | ${location.search} | ${LITE ? (ULTRA ? 'ultra' : 'lite') : 'full'} models, pixel ratio ${renderer?.getPixelRatio?.().toFixed(2)}, ${innerWidth}x${innerHeight}`);
         } catch { /* fine */ }
     }, 1000);
     const showPrev = () => {
         const d = document.createElement('div'); d.textContent = 'The page restarted. Last seen: ' + prev + '  (tap to close)';
-        d.style.cssText = 'position:fixed;left:6px;right:6px;top:6px;z-index:99999;padding:8px 10px;background:#fff3d6;color:#1c1814;border:2px solid #1c1814;border-radius:10px;font:12px/1.35 monospace;word-break:break-word';
+        d.style.cssText = 'white-space:pre-wrap;max-height:60vh;overflow:auto;position:fixed;left:6px;right:6px;top:6px;z-index:99999;padding:8px 10px;background:#fff3d6;color:#1c1814;border:2px solid #1c1814;border-radius:10px;font:12px/1.35 monospace;word-break:break-word';
         d.onclick = () => d.remove(); document.body.append(d);
     };
     if (prev) { if (document.readyState === 'loading') addEventListener('DOMContentLoaded', showPrev); else showPrev(); }
@@ -1461,12 +1469,12 @@ for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEve
 function enter() {
     try { if (sessionStorage.getItem('eb_lowmsg') === '1') { sessionStorage.removeItem('eb_lowmsg'); setTimeout(() => toast('Your device ran low on memory, so this is running in the lightest mode.', 5000), 1500); } } catch { /* fine */ }
     if (isTouch && fsSupported && !params.has('nofs')) goFullscreen(true);
-    sfx.start(); sfx.play('enter');
+    window.__note?.('enter tapped'); sfx.start(); window.__note?.('sfx started'); sfx.play('enter');
     sfx.loop(POTATO ? 'music_potato' : PVP ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);
     $('intro').classList.add('hidden');
-    entered = true;
-    mp?.start();
-    touchUI?.coach();
+    entered = true; window.__note?.('entered');
+    mp?.start(); window.__note?.('mp started');
+    touchUI?.coach(); window.__note?.('coach shown');
     if (!isTouch && !params.has('nolock')) {
         try { canvas.requestPointerLock?.(); } catch { /* drag-to-look still works */ }
     }

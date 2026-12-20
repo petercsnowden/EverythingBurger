@@ -181,7 +181,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     const colourOf = id => PALETTE[Math.abs(id | 0) % PALETTE.length];
     // The outline is only a ring: the first pass marks the player's own shape in the stencil (drawing nothing), the second draws a wobbly coloured edge just outside it, on top of everything, so it shows through walls too.
     const lineMat = (hex, fill) => new THREE.ShaderMaterial({ uniforms: { c: { value: new THREE.Color(hex) }, w: { value: fill ? 0 : 0.05 }, t: { value: 0 }, a: { value: 1 } }, vertexShader: hullVS, fragmentShader: flatFS,
-        side: fill ? THREE.FrontSide : THREE.BackSide, depthTest: false, depthWrite: false, transparent: false, toneMapped: false, fog: false, colorWrite: !fill,
+        side: fill ? THREE.FrontSide : THREE.BackSide, depthTest: false, depthWrite: false, transparent: true, toneMapped: false, fog: false, colorWrite: !fill,
         stencilWrite: true, stencilRef: 1, stencilFunc: fill ? THREE.AlwaysStencilFunc : THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: fill ? THREE.ReplaceStencilOp : THREE.KeepStencilOp });
     const ghosts = new Map();      // key -> { sig, nodes, hull, fill }
     function ghostFor(key, head, hex) {
@@ -192,7 +192,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         g = { sig, head, nodes: [], hull: lineMat(hex, false), fill: lineMat(hex, true) };
         head.traverse(o => {
             if (!o.isMesh || o.userData.ghost || !o.geometry || !o.geometry.attributes.normal) return;
-            for (const [mat, order] of [[g.fill, 998], [g.hull, 999]]) {
+            for (const [mat, order] of [[g.fill, 994], [g.hull, 995]]) {
                 const m = new THREE.Mesh(o.geometry, mat); m.userData.ghost = true; m.renderOrder = order; m.raycast = () => {}; m.frustumCulled = false;
                 m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale);
                 (o.parent || head).add(m); g.nodes.push(m);
@@ -207,6 +207,27 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         const sh = mp?.self?.group?.children?.[0];
         if (sh && me != null) { live.add('me'); ghostFor('me', sh, colourOf(me)); }
         for (const [k, g] of ghosts) if (!live.has(k)) { for (const n of g.nodes) n.parent?.remove(n); ghosts.delete(k); }
+    }
+
+
+    /* ---------------------------------------------------------------- a small hard-edged shadow under each player, so you can tell where the ground is while jumping */
+    const shadowGeo = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2);
+    const shadows = new Map();                                          // id (or 'me') -> disc
+    function shadowOf(key, p) {
+        let m = shadows.get(key);
+        if (!m) { m = new THREE.Mesh(shadowGeo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false, fog: false })); m.raycast = () => {}; m.renderOrder = 2; m.frustumCulled = false; scene.add(m); shadows.set(key, m); }
+        const fy = p.y - eyeAbove, h = phys?.castStatic ? phys.castStatic({ x: p.x, y: fy + 0.4, z: p.z }, { x: 0, y: -1, z: 0 }, 70) : null;
+        if (!h) { m.visible = false; return; }
+        const gy = fy + 0.4 - h.dist, up = Math.max(0, fy - gy);          // (how far above the ground the feet are)
+        m.visible = true; m.position.set(p.x, gy + 0.04, p.z);
+        m.scale.setScalar(Math.max(0.3, 0.7 - Math.min(0.35, up * 0.04)));
+        m.material.opacity = Math.max(0.22, 0.5 - up * 0.03);
+    }
+    function updateShadows() {
+        const live = new Set(), inPlay = phase === 'pick' || phase === 'play' || phase === 'boom', me = myId();
+        for (const a of mp?.avatarList?.() ?? []) { if (!a.group.visible || (inPlay && !alive.has(a.id))) continue; live.add(a.id); shadowOf(a.id, a.group.position); }
+        if (!spectating) { live.add('me'); shadowOf('me', player.pos); }
+        for (const [k, m] of shadows) if (!live.has(k)) { scene.remove(m); m.material.dispose(); shadows.delete(k); }
     }
 
     /* ---------------------------------------------------------------- the potato (over a holder's head) and the highlight beam of the pick */
@@ -481,7 +502,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         else mp?.self?.photoShow?.(false);
         enforce(dt);
         try { sfx.loop('pvp_bomb', phase === 'play' && holders.has(myId()) && !spectating); } catch { /* no sound */ }          // (the fuse hisses while you hold it)
-        updateGhosts(); updatePotatoes(clock, dt); updatePick(clock); updateBooms(dt); updateHud(clock);
+        updateGhosts(); updateShadows(); updatePotatoes(clock, dt); updatePick(clock); updateBooms(dt); updateHud(clock);
     }
     function onFall() {                                                 // dropped off the map: back on a spot (and the server hands over a potato)
         const s = POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)];
