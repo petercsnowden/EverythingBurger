@@ -27,20 +27,24 @@ export const STICKERS = [
 export const stickerName = id => STICKERS.find(s => s.id === id)?.name ?? 'Sticker';
 
 /* ---- the pictures (loaded when first needed; tries .png, then .webp) ---- */
-const images = new Map();                                        // file -> { img, ok, tried }
+const images = new Map();                                        // file -> { img (a small canvas), ok, w, h }
+const MAX_SIDE = 384;                                            // pictures are shrunk to this as soon as they load (big pictures would use a lot of memory, and phones/tablets restart the page when that happens)
+let chain = Promise.resolve();                                   // one picture is decoded at a time
 export function stickerImage(file, onLoad) {
     let e = images.get(file);
     if (e) return e;
     e = { img: null, ok: false, w: 1, h: 1 };
     images.set(file, e);
-    const tryExt = exts => {
-        if (!exts.length) return;
-        const im = new Image(); im.decoding = 'async';
-        im.onload = () => { e.img = im; e.ok = true; e.w = im.naturalWidth || 1; e.h = im.naturalHeight || 1; onLoad?.(); };
-        im.onerror = () => tryExt(exts.slice(1));
-        im.src = `${STICKER_DIR}${file}.${exts[0]}`;
-    };
-    tryExt(['png', 'webp']);
+    const load = src => new Promise(res => { const im = new Image(); im.decoding = 'async'; im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+    chain = chain.then(async () => {
+        let im = null;
+        for (const ext of ['png', 'webp']) { im = await load(`${STICKER_DIR}${file}.${ext}`); if (im) break; }
+        if (!im) return;
+        const nw = im.naturalWidth || 1, nh = im.naturalHeight || 1, k = Math.min(1, MAX_SIDE / Math.max(nw, nh));
+        const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(nw * k)); c.height = Math.max(1, Math.round(nh * k));
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        im.src = ''; e.img = c; e.ok = true; e.w = c.width; e.h = c.height; onLoad?.();
+    }).catch(() => {});
     return e;
 }
 

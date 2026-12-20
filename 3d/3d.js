@@ -1087,11 +1087,10 @@ function earnSticker(id) {                      // a sticker for the laptop: ear
 {
     const st = document.createElement('style');
     st.textContent = `#slap{position:fixed;left:50%;top:44%;z-index:60;pointer-events:none;transform:translate(-50%,-50%);}
-#slap .s{display:block;max-width:min(62vw,300px);max-height:min(42vh,300px);filter:drop-shadow(0 0 0 #fff) drop-shadow(3px 0 0 #fff) drop-shadow(-3px 0 0 #fff) drop-shadow(0 3px 0 #fff) drop-shadow(0 -3px 0 #fff) drop-shadow(0 8px 10px rgba(0,0,0,.35));animation:slap 4s both;transform-origin:50% 50%}
+#slap .s{display:block;max-width:min(62vw,300px);max-height:min(42vh,300px);width:auto;height:auto;filter:drop-shadow(0 0 0 #fff) drop-shadow(3px 0 0 #fff) drop-shadow(-3px 0 0 #fff) drop-shadow(0 3px 0 #fff) drop-shadow(0 -3px 0 #fff) drop-shadow(0 8px 10px rgba(0,0,0,.35));animation:slap 4s both;transform-origin:50% 50%}
 #slap .f{width:min(46vw,220px);height:min(46vw,220px);border-radius:50%;background:#fff;border:4px solid #000;display:flex;align-items:center;justify-content:center;text-align:center;font:700 26px Averia Libre,sans-serif;color:#1c1814;animation:slap 4s both;box-shadow:0 8px 14px rgba(0,0,0,.35)}
 @keyframes slap{0%{transform:scale(3.2) rotate(-18deg);opacity:0}9%{transform:scale(3.2) rotate(-18deg);opacity:1}17%{transform:scale(.82,.7) rotate(5deg)}24%{transform:scale(1.07,1.1) rotate(-4deg)}32%{transform:scale(1) rotate(3deg)}30%,85%{transform:scale(1) rotate(-2deg)}100%{transform:translate(0,-30px) scale(1.05) rotate(-6deg);opacity:0}}`;
     document.head.appendChild(st);
-    setTimeout(() => { try { for (const d of STICKER_DEFS) stickerImage(d.file); } catch { /* fine */ } }, 8000);   // (pictures fetched quietly so they are ready to slap)
     var slapSticker = id => {
         try {
             const def = STICKER_DEFS.find(d => d.id === id); if (!def) return;
@@ -1099,11 +1098,11 @@ function earnSticker(id) {                      // a sticker for the laptop: ear
             const box = document.createElement('div'); box.id = 'slap';
             const e = stickerImage(def.file);
             const show = () => {
-                if (e.ok) { const im = document.createElement('img'); im.className = 's'; im.src = e.img.src; box.appendChild(im); }
+                if (e.ok) { const im = document.createElement('canvas'); im.className = 's'; im.width = e.w; im.height = e.h; im.getContext('2d').drawImage(e.img, 0, 0); box.appendChild(im); }
                 else { const f = document.createElement('div'); f.className = 'f'; f.textContent = def.name; box.appendChild(f); }
                 document.body.appendChild(box); setTimeout(() => box.remove(), 4100);
             };
-            if (e.ok) show(); else setTimeout(show, 120);                     // (a moment for the picture to be found; otherwise the plain circle)
+            if (e.ok) show(); else setTimeout(show, 400);                     // (a moment for the picture to be found; otherwise the plain circle)
         } catch { /* fine */ }
     };
 }
