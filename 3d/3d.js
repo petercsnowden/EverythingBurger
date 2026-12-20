@@ -1384,8 +1384,8 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Mirror unavailable:', e); }
         }
         if (!IS_MUSEUM && mp) { try { const { loadWornTies } = await import('./ties.js'); loadWornTies({ THREE, mp, loader }); } catch (e) { console.warn('Worn ties unavailable:', e); } }      // (the room has no rack, but you keep your tie on)
-        // weather (museum only): the same for everyone, taken from the clock
-        if (IS_MUSEUM) {
+        // weather (museum only): the same for everyone, taken from the clock. Not on the Xbox: it stays a clear day there (less memory)
+        if (IS_MUSEUM && !XBOX) {
             try {
                 const { createWeather } = await import('./weather.js');
                 weather = createWeather({ THREE, scene, camera, phys, forceNight: PVP ? 1 : null, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d.cloud; weatherDark = d.dark; weatherNight = d.night; applyLights(); } });
@@ -1394,8 +1394,8 @@ async function onLoaded(gltf) {
                 weather.setSkyOverlay?.((cv, info) => clouds?.paintSky(cv, info));      // photos: the soft clouds are painted into the sky picture
             } catch (e) { console.warn('Weather unavailable:', e); }
         }
-        // flashlights that turn up on rails at night (museum only)
-        if (IS_MUSEUM) {
+        // flashlights that turn up on rails at night (museum only; none on the Xbox, where it is always day)
+        if (IS_MUSEUM && !XBOX) {
             try {
                 const { createFlashlights } = await import('./flashlights.js');
                 flashlights = createFlashlights({ THREE, scene, root, camera, phys, getNight: () => weatherNight, spawn: { x: MUSEUM.spawn.x, y: MUSEUM.spawn.y, z: MUSEUM.spawn.z } });
