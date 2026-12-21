@@ -1,6 +1,7 @@
 import { createGamepad } from './gamepad.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { applyDomeGradient } from './skygradient.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { RAIL_PATHS } from './rails.js';
@@ -689,6 +690,48 @@ function museumSky(on) {
     for (const d of skyDome) d.mesh.material = on ? d.emissive : d.basic;
 }
 
+
+/* Hot potato / couch play: swap every textured material for the average colour of its picture, so the textures never sit in memory
+   (decoded pictures, then a second copy on the graphics card). Cut-outs (leaves, fences: anything that needs the picture's see-through
+   shape) keep theirs. The pictures are measured on a 32x32 copy, averaged in linear light and weighted by their see-through-ness. */
+function flattenTextures(root) {
+    const avgOf = new Map(), seen = new Set(), dropped = new Set();
+    const cv = document.createElement('canvas'); cv.width = cv.height = 32;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
+    const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    const average = tex => {
+        if (avgOf.has(tex)) return avgOf.get(tex);
+        let out = null;
+        try {
+            const img = tex.image;
+            if (img && (img.width || img.videoWidth) && !tex.isCompressedTexture && !tex.isDataTexture) {
+                cx.clearRect(0, 0, 32, 32); cx.imageSmoothingQuality = 'high'; cx.drawImage(img, 0, 0, 32, 32);
+                const d = cx.getImageData(0, 0, 32, 32).data; let r = 0, g = 0, b = 0, w = 0;
+                for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; r += lin(d[i]) * a; g += lin(d[i + 1]) * a; b += lin(d[i + 2]) * a; w += a; }
+                out = w > 0 ? new THREE.Color(r / w, g / w, b / w) : new THREE.Color(1, 1, 1);
+            }
+        } catch { /* leave this one alone */ }
+        avgOf.set(tex, out); return out;
+    };
+    const OTHER = ['normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'lightMap', 'bumpMap', 'displacementMap', 'specularMap', 'clearcoatMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap', 'sheenColorMap', 'sheenRoughnessMap', 'transmissionMap', 'thicknessMap', 'iridescenceMap'];
+    root.traverse(o => {
+        if (!o.isMesh) return;
+        for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+            if (!m || seen.has(m) || m.isShaderMaterial) continue;
+            seen.add(m);
+            if (m.alphaMap || m.alphaTest > 0) continue;                   // a cut-out: it needs its picture
+            if (m.map) { const a = average(m.map); if (a) { m.color.multiply(a); dropped.add(m.map); m.map = null; } }
+            if (m.emissiveMap) { const a = average(m.emissiveMap); if (a) { m.emissive.multiply(a); dropped.add(m.emissiveMap); m.emissiveMap = null; } }
+            for (const k of OTHER) if (m[k]) { dropped.add(m[k]); m[k] = null; }
+            m.needsUpdate = true;
+        }
+    });
+    const kept = new Set();                                                // (a picture still used by something that kept it is not freed)
+    root.traverse(o => { if (!o.isMesh) return; for (const m of (Array.isArray(o.material) ? o.material : [o.material])) if (m) for (const v of Object.values(m)) if (v && v.isTexture) kept.add(v); });
+    let n = 0;
+    for (const t of dropped) { if (kept.has(t)) continue; try { const im = t.image; t.dispose(); if (im && typeof im.close === 'function') im.close(); t.image = null; n++; } catch { /* fine */ } }
+    console.log(`potato: ${n} pictures replaced by average colours`);
+}
 function setupMuseum(root) {
     const M = MUSEUM;
     const boundary = root.getObjectByName(M.boundary) || null;
@@ -709,15 +752,18 @@ function setupMuseum(root) {
         const emissive = src.clone();
         emissive.color.set(0x000000);                      // no diffuse: it only emits
         emissive.emissive.set(0xffffff);
-        emissive.emissiveMap = src.emissiveMap || src.map;
+        emissive.emissiveMap = null;                       // (the sky is a gradient worked out on the graphics card: see skygradient.js)
+        emissive.emissive.setRGB(0.6, 0.3, 0.34);          // (a photo without the weather module lights the scene with the plum middle of the gradient)
         emissive.emissiveIntensity = M.skyGlow;
         emissive.side = THREE.DoubleSide;
-        const basic = new THREE.MeshBasicMaterial({ map: src.map, side: THREE.DoubleSide, depthWrite: false });
+        const basic = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, depthWrite: false });
         basic.color.setScalar(M.skyGlow);
         o.material = basic;
         o.frustumCulled = false;
         o.renderOrder = -10;
         o.castShadow = o.receiveShadow = false;
+        applyDomeGradient(basic, false); applyDomeGradient(emissive, true);
+        for (const t of [src.map, src.emissiveMap]) try { if (t) { t.image?.close?.(); t.dispose(); } } catch { /* fine */ }
         skyDome.push({ mesh: o, basic, emissive });
     });
 
@@ -744,7 +790,7 @@ function setupMuseum(root) {
     root.updateMatrixWorld(true);
     const rnd = (n) => { const x = Math.sin(n * 91.7 + 3.1) * 43758.5453; return x - Math.floor(x); };
     const woods = [0xe0b87c, 0xd3a566, 0xe8c895, 0xc99658];
-    for (let layer = 0; layer < (PVP ? 0 : J.layers); layer++) {            // (no Jenga in the arena)
+    for (let layer = 0; layer < (PVP || POTATO ? 0 : J.layers); layer++) {            // (no Jenga in the arenas: 54 loose blocks of physics nobody needs)
         for (let k = 0; k < 3; k++) {
             const alongX = layer % 2 === 0, off = (k - 1) * (J.W + 0.004);
             const m = new THREE.Mesh(
@@ -774,11 +820,11 @@ function setupMuseum(root) {
         rackBox(-2.51, 2.63, 4.45, 4.69, -0.1, 0.1),                                                   // the bar the ties hang from
         rackBox(-2.5, 2.6, 1.3, 4.45, -0.35, 0.35, { playerOnly: true }),                              // the row of ties (you can't walk through them; a thrown ball can)
     ];
-    if (!PVP) {                                          // the mirror leaning on the rack's end
+    if (!PVP && !POTATO) {                               // the mirror leaning on the rack's end (hot potato has no mirror)
         const Mi = M.mirror, c = Math.abs(Math.cos(Mi.yaw)), sn = Math.abs(Math.sin(Mi.yaw)), hx = 0.5 * c + 0.2 * sn + 0.04, hz = 0.5 * sn + 0.2 * c + 0.04;
         solidBoxes.push({ minX: Mi.x - hx, maxX: Mi.x + hx, minZ: Mi.z - hz, maxZ: Mi.z + hz, minY: M.spawn.y, maxY: M.spawn.y + 1.85 });
     }
-    return { boundary, blocks, statics, blockFloor, solidBoxes, floorPads: [{ minX: J.x - 4.4, maxX: J.x + 5.1, minZ: J.z - 4.45, maxZ: J.z + 4.45, top: J.floorY }] };
+    return { boundary, blocks, statics, blockFloor, solidBoxes, floorPads: POTATO ? [] : [{ minX: J.x - 4.4, maxX: J.x + 5.1, minZ: J.z - 4.45, maxZ: J.z + 4.45, top: J.floorY }] };
 }
 
 /* ------------------------------------------------------------------ museum lighting (code settings, no panel)
@@ -1228,11 +1274,12 @@ async function onLoaded(gltf) {
     let physicsArgs;
     if (IS_MUSEUM) {
         const museum = setupMuseum(root);
+        if (POTATO) flattenTextures(root);       // hot potato (and couch play): every textured material becomes its average colour
         placeStart();
         physicsArgs = {
             THREE, chairNodes: [], propNodes: [], blockNodes: museum.blocks, floorPads: museum.floorPads, solidBoxes: museum.solidBoxes, statics: museum.statics, boundary: PVP || POTATO ? null : museum.boundary,          // (the arena has no invisible wall: walk off the edge and you fall)
             outOfBounds: (PVP || POTATO) && museum.boundary ? (() => { const bb = new THREE.Box3().setFromObject(museum.boundary).expandByScalar(5); return (x, z) => !(x > bb.min.x && x < bb.max.x && z > bb.min.z && z < bb.max.z); })() : null,      // (and too far from the museum counts as out)
-            scenery: [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
+            scenery: POTATO ? [] : [{ node: root.getObjectByName('Plane015'), tag: 'mountain' }, { node: root.getObjectByName('Cube'), tag: 'tower' }],      // far-off scenery that balls and arrows can hit
             room: null, floorTop: museum.blockFloor, vertical: true, respawnBelow: MUSEUM.spawn.y - (PVP || POTATO ? 22 : MUSEUM.fallLimit),
             respawn: MUSEUM.respawn, onRespawn: () => { sfx.play('fall'); if (POTATO) { if (potatoGame) potatoGame.onFall(); else placeStart(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } if (PVP && mp) { if (pvp?.playing) mp.sendFall(); else respawnInArena(); slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; return; } player.yaw = MUSEUM.respawn.yaw; player.pitch = 0; slide = null; drift.x = drift.z = 0; knock.x = knock.z = 0; toast('Back to the museum', 1500); earnSticker(12); },
             playerStart: { x: player.pos.x, y: player.pos.y - EYE_ABOVE_FEET, z: player.pos.z },
@@ -1279,7 +1326,7 @@ async function onLoaded(gltf) {
         try {
             if (insideLaptop) throw new Error('inside the laptop: no multiplayer');
             const { createMultiplayer } = await import('./multiplayer.js');
-            mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch, focusAid: installFocusAid });
+            mp = await createMultiplayer({ THREE, scene, camera, player, getPhys: () => phys, world: IS_MUSEUM ? 'museum' : 'room', loader, isTouch, focusAid: installFocusAid, flatten: POTATO ? flattenTextures : null });
             if (POTATO && mp) try {                                  // hot potato: the overhead camera, the rounds, the potato, the explosions
                 const { createPotatoGame } = await import('./potatogame.js');
                 potatoGame = createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, loader, toast, eyeAbove: EYE_ABOVE_FEET, headScale: mp.headScale,
@@ -1323,7 +1370,7 @@ async function onLoaded(gltf) {
         // tossables (Q = ball, hold left click = bow)
         try {
             const { createToss } = await import('./toss.js');
-            if (IS_MUSEUM && !isTouch) {              // solid clouds that light up when fireworks burst near them (desktop only: phones keep it light)
+            if (IS_MUSEUM && !isTouch && !POTATO) {              // solid clouds that light up when fireworks burst near them (desktop only: phones keep it light)
                 try { const { createClouds } = await import('./clouds.js'); clouds = createClouds({ THREE, scene, camera, floorY: MUSEUM.spawn.y }); } catch (e) { console.warn('Clouds unavailable:', e); }
             }
             if (IS_MUSEUM && !PVP && !POTATO) {                            // the fish game: shoot the sketched bullseye on the tower (not in the arena)

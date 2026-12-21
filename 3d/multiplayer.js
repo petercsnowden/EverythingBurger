@@ -39,7 +39,7 @@ const SETTLE_TIME = 2.0;                       // seconds after joining before m
 
 const round = (n, d = 1000) => Math.round(n * d) / d;
 
-export async function createMultiplayer({ THREE, scene, camera, player, getPhys, world, loader, isTouch, focusAid }) {
+export async function createMultiplayer({ THREE, scene, camera, player, getPhys, world, loader, isTouch, focusAid, flatten }) {
     const params = new URLSearchParams(location.search);
     const base = (params.get('mp') || MULTIPLAYER.url || '').replace(/\/+$/, '');
     if (!base) return null;
@@ -363,6 +363,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             const gltf = await loader.loadAsync(spec.model);
             const wrap = new THREE.Group();
             const m = gltf.scene;
+            try { flatten?.(m); } catch { /* fine */ }       // (hot potato: the heads are plain colours too)
             m.scale.setScalar(spec.scale);
             m.rotation.y = THREE.MathUtils.degToRad(spec.rotationY);
             m.position.set(...spec.offset);

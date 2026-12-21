@@ -1,4 +1,5 @@
 import { sfx } from './sounds.js';
+import { skyBase } from './skygradient.js';
 /* Weather for the museum: drizzle, rain, storms, snow and fog, drawn as hand-drawn marker strokes.
    Everyone sees the same weather: it follows the clock (a new spell every few minutes, picked from the time of day),
    so nothing has to be sent between players. Rain and snow stop at roofs, so it stays dry indoors.
@@ -234,13 +235,14 @@ function createCloudLayer(THREE, skyDomes) {
             return vec4(col, oa);
         }`;
     for (const dm of skyDomes) {
-        const m = dm.basic;
-        m.onBeforeCompile = shader => {
+        const m = dm.basic, prevCompile = m.onBeforeCompile;
+        m.onBeforeCompile = (shader, rnd) => {
+            prevCompile?.call(m, shader, rnd);
             Object.assign(shader.uniforms, U);
             shader.vertexShader = 'varying vec3 vSkyDir;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vSkyDir = (modelMatrix * vec4(transformed, 1.0)).xyz - cameraPosition;');
             shader.fragmentShader = frag + shader.fragmentShader.replace('#include <colorspace_fragment>', '#include <colorspace_fragment>\n { vec4 w = weatherSky(); gl_FragColor.rgb = mix(gl_FragColor.rgb, w.rgb, w.a); }');
         };
-        m.customProgramCacheKey = () => 'weatherSky1';
+        const gradKey = m.customProgramCacheKey?.bind(m); m.customProgramCacheKey = () => (gradKey ? gradKey() : '') + 'weatherSky1';
         m.needsUpdate = true;
     }
     return {
@@ -267,7 +269,7 @@ function paintSkySphere(THREE, { cloud, hazeLinear, night, dark, shift }) {
     const hz = hazeLinear.map(c => Math.pow(Math.max(0, c), 1 / 2.2));
     const sheetA = Math.min(0.96, Math.max(0, (cloud - 0.04) / 0.4) * 0.96), cover = 0.12 + cloud * 0.62, op = 0;      // (no painted cloud shapes any more: the soft 3D clouds paint themselves in afterwards)
     const dk = (1 - 0.55 * cloud * cloud) * (1 - 0.42 * dark) * (1 - 0.9 * night);
-    const an = night * 0.985;
+    const an = night * 0.985, plain = sheetA <= 0 && an <= 0;      // (a clear day: just the gradient, no cloud maths)
     for (let y = 0; y < H; y++) {
         const th = (y + 0.5) / H * Math.PI, dy = Math.cos(th), sy = Math.sin(th);
         for (let x = 0; x < W; x++) {
@@ -275,7 +277,8 @@ function paintSkySphere(THREE, { cloud, hazeLinear, night, dark, shift }) {
             const el = Math.max(dy, 0);
             // the sunset picture underneath: orange at the horizon, through plum, to deep violet overhead
             const g1 = sm(0, 0.18, el), g2 = sm(0.1, 0.9, el);
-            let br = mix(mix(0.98, 0.62, g1), 0.2, g2), bg = mix(mix(0.62, 0.24, g1), 0.1, g2), bb = mix(mix(0.3, 0.36, g1), 0.34, g2);
+            const [br, bg, bb] = skyBase(el, sm, mix);                        // (the gradient from skygradient.js)
+            if (plain) { const below0 = dy < 0 ? 1 : 0, p0 = (y * W + x) * 4; px[p0] = Math.min(255, mix(br, hz[0], below0) * 255); px[p0 + 1] = Math.min(255, mix(bg, hz[1], below0) * 255); px[p0 + 2] = Math.min(255, mix(bb, hz[2], below0) * 255); px[p0 + 3] = 255; continue; }
             // the live shader's cloud layer
             const px2 = dx / (el + 0.14) * 2.2 + shift[0], py2 = dz / (el + 0.14) * 2.2 + shift[1];
             const n = (fbm(px2, py2) - 0.5) * 2.3 + 0.5, nb = (fbm(px2 + 0.03, py2 + 0.03) - 0.5) * 2.3 + 0.5;
@@ -575,7 +578,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
         const stormy = target === 'storm' && cur.cloud > 0.6;
 
         // 1. the sky: a full sphere picture of the same clouds / overcast / night as the live sky, standing in for the dome (the dome lights the scene in a photo)
-        if ((cur.cloud > 0.02 || night > 0.02 || cur.dark > 0.02) && !dbg.includes('nosky')) {
+        if (!dbg.includes('nosky')) {          // (always: the dome is a gradient worked out on the graphics card, which the ray tracer cannot run)
             try {
                 const tex = paintSkySphere(THREE, { cloud: cur.cloud, hazeLinear: haze, night, dark: cur.dark, shift: [clock * 0.0085, clock * 0.003] });
                 const ref = skyDomes[0]?.emissive;
