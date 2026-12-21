@@ -2,7 +2,7 @@ import Stripe from "stripe";
 import { buildConfig } from "../shared/config.js";
 import { toErrorResponse } from "../shared/http-error.js";
 import { createSession, readSession, handleWebhook, health } from "../shared/handlers.js";
-import { radioNow } from "../shared/radio.js";
+import { radioApi } from "../shared/radio.js";
 
 const MAX_BODY_BYTES = 24 * 1024;
 
@@ -53,8 +53,8 @@ function logOrder(record) {
 }
 
 async function route(request, env, url) {
-    if (url.pathname === "/api/radio/now" && request.method === "GET") {
-        return radioNow(url.searchParams.get("station"));
+    if (url.pathname.startsWith("/api/radio/") && request.method === "GET") {
+        return radioApi(url.pathname.slice("/api/radio/".length), url.searchParams, request.cf?.country);
     }
 
     const config = buildConfig(env);

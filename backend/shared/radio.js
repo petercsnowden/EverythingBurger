@@ -3,7 +3,7 @@ import { HttpError } from "./http-error.js";
 
 /* What is on each radio station right now. Browsers may not read this from the
  * stations directly, so the page asks here. Only stations in
- * radio/stations.js are ever contacted. */
+ * radio/stations.js or in the Radio Browser directory are ever contacted. */
 
 const FRESH_MS = 10 * 1000;
 const EPISODE_MS = 30 * 60 * 1000;
@@ -179,6 +179,9 @@ export function parseStreamTitle(raw) {
 }
 
 async function fromStream(station) {
+    if (station.hls) {
+        return { kind: "none" };          /* these come in pieces, with no titles inside */
+    }
     const { res, done } = await get(station.stream, { "icy-metadata": "1" });
     try {
         const every = Number(res.headers.get("icy-metaint"));
@@ -271,12 +274,157 @@ async function fromSchedule(station) {
     return { kind: "show", title: show, artist: subject ? "Latest: " + subject : "", show, scheduled: true };
 }
 
+/* ---------------------------------------------------------------- the directory (radio-browser.info)
+ *
+ * A free, community-run list of about 70,000 stations. It asks apps to say who
+ * they are (USER_AGENT) and to report when a station is played. */
+
+const DIRECTORY = ["https://de1.api.radio-browser.info", "https://fi1.api.radio-browser.info", "https://all.api.radio-browser.info"];
+const SEARCH_MS = 10 * 60 * 1000;
+const STATION_MS = 24 * 60 * 60 * 1000;
+const MAX_RESULTS = 60;
+
+async function directory(path) {
+    let failure;
+    for (const host of DIRECTORY) {
+        try {
+            const { res, done } = await get(host + path);
+            try {
+                return await res.json();
+            } finally {
+                done();
+            }
+        } catch (err) {
+            failure = err;
+        }
+    }
+    throw failure;
+}
+
+/* Anyone can add to the directory, so an address must look like a real one on
+ * the public internet. A page on https can't play plain http anyway. */
+export function isPublicStream(address) {
+    try {
+        const { protocol, hostname, username } = new URL(address);
+        return protocol === "https:" && !username && hostname.includes(".") && !/^[\d.]+$|^\[|(^|\.)(localhost|local|internal|lan|home|test)$/i.test(hostname);
+    } catch {
+        return false;
+    }
+}
+
+export function tidyStation(raw) {
+    const stream = String(raw?.url_resolved || raw?.url || "");
+    const name = String(raw?.name || "").replace(/\s+/g, " ").trim().slice(0, 90);
+    if (!name || !isPublicStream(stream) || !/^[0-9a-f-]{36}$/i.test(raw.stationuuid)) {
+        return null;
+    }
+    return {
+        id: "rb:" + raw.stationuuid.toLowerCase(),
+        name,
+        stream,
+        state: String(raw.state || "").trim().slice(0, 40),
+        country: /^[A-Z]{2}$/.test(raw.countrycode) ? raw.countrycode : "",
+        tags: String(raw.tags || "").split(",").map((t) => t.trim()).filter((t) => t && t.length < 24).slice(0, 3),
+        codec: String(raw.codec || "").slice(0, 12),
+        bitrate: Number(raw.bitrate) || 0,
+        hls: Boolean(raw.hls)
+    };
+}
+
+function uuidOf(stationId) {
+    return (/^rb:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(stationId || "") || [])[1];
+}
+
+async function fromDirectory(stationId) {
+    const uuid = uuidOf(stationId);
+    if (!uuid) {
+        return null;
+    }
+    return cached("station:" + uuid, STATION_MS, async () => {
+        const station = tidyStation((await directory("/json/stations/byuuid/" + uuid))[0]);
+        return station && { ...station, nowPlaying: { type: "icy" } };
+    });
+}
+
+const find = (terms) => directory("/json/stations/search?" + new URLSearchParams({
+    hidebroken: "true", is_https: "true", order: "clickcount", reverse: "true", limit: "60", ...terms
+}));
+
+async function searchDirectory(q, country) {
+    if (!q) {
+        return find(country ? { countrycode: country } : {});
+    }
+    /* The words might be a name, a kind of music or a place. */
+    const asked = await Promise.allSettled([find({ name: q }), find({ tag: q }), find({ state: q })]);
+    if (asked.every((a) => a.status === "rejected")) {
+        throw asked[0].reason;
+    }
+    const found = asked.flatMap((a) => a.value || []);
+    const words = q.toLowerCase().split(/\s+/);
+    if (words.length > 1 && found.length < 8) {
+        /* "jazz memphis": look one word up, keep what matches the others too. */
+        const lead = words.reduce((a, b) => (b.length > a.length ? b : a));
+        const wide = await Promise.allSettled(["name", "tag", "state"].map((key) => find({ [key]: lead, limit: "400" })));
+        found.push(...wide.flatMap((a) => a.value || []).filter((s) => {
+            const text = [s.name, s.tags, s.state, s.country].join(" ").toLowerCase();
+            return words.every((w) => text.includes(w));
+        }));
+    }
+    return found;
+}
+
+async function radioSearch(query, country) {
+    const q = String(query || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    const where = /^[A-Z]{2}$/.test(country || "") ? country : "US";
+    try {
+        const stations = await cached("search:" + (q.toLowerCase() || "@" + where), SEARCH_MS, async () => {
+            const seen = new Set();
+            const out = [];
+            for (const raw of await searchDirectory(q, where)) {
+                const s = tidyStation(raw);
+                const same = s && plain(s.name) + "|" + s.state + s.country;
+                if (s && !seen.has(same) && !seen.has(s.stream)) {
+                    seen.add(same).add(s.stream);
+                    out.push(s);
+                }
+            }
+            return out.slice(0, MAX_RESULTS);
+        });
+        return { status: 200, body: { ok: true, stations } };
+    } catch (err) {
+        console.warn("radio search", err?.message || String(err));
+        return { status: 502, body: { ok: false, error: "The station directory isn't answering." } };
+    }
+}
+
+async function radioPlayed(stationId) {
+    const uuid = uuidOf(stationId);
+    if (uuid) {
+        await cached("played:" + uuid, 60 * 1000, () => directory("/json/url/" + uuid)).catch(() => {});
+    }
+    return { status: 200, body: { ok: true } };
+}
+
 /* ---------------------------------------------------------------- the endpoint */
 
 const SOURCES = { wyxr: fromWyxr, icy: fromStream, schedule: fromSchedule, none: async () => ({ kind: "none" }) };
 
-export async function radioNow(stationId) {
-    const station = STATIONS.find((s) => s.id === stationId);
+export async function radioApi(action, params, country) {
+    if (action === "now") {
+        return radioNow(params.get("station"));
+    }
+    if (action === "search") {
+        return radioSearch(params.get("q"), country);
+    }
+    if (action === "played") {
+        return radioPlayed(params.get("station"));
+    }
+    throw new HttpError(404, "Not found.");
+}
+
+async function radioNow(stationId) {
+    const listed = STATIONS.find((s) => s.id === stationId);
+    const station = listed || await fromDirectory(stationId).catch(() => null);
     if (!station) {
         throw new HttpError(404, "Unknown station.");
     }

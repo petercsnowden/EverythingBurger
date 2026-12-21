@@ -6,7 +6,7 @@ import rateLimit from "express-rate-limit";
 import Stripe from "stripe";
 import { toErrorResponse } from "../shared/http-error.js";
 import { createSession, readSession, handleWebhook, health } from "../shared/handlers.js";
-import { radioNow } from "../shared/radio.js";
+import { radioApi } from "../shared/radio.js";
 
 /* Local mirror of the Worker. Same shared handlers, Express plumbing. */
 
@@ -94,10 +94,10 @@ export function createApp(config, rootDir) {
         }
     });
 
-    app.get("/api/radio/now", async (req, res) => {
+    app.get("/api/radio/:action", async (req, res) => {
         try {
             res.set("cache-control", "no-store");
-            send(res, await radioNow(req.query.station));
+            send(res, await radioApi(req.params.action, new URLSearchParams(req.url.split("?")[1])));
         } catch (err) {
             fail(res, err);
         }
