@@ -31,11 +31,9 @@
     <h1>Couch play</h1>
     <p>Hot potato on one screen: up to four players, one controller each.</p>
     <div id="slots"></div>
-    <p>Press <b>A</b> on each controller to join (on a keyboard: <b>Enter</b>).</p>
+    <p>Press <b>A</b> on each controller to join (on a keyboard: <b>Enter</b>). The first player gets the main view.</p>
     <p id="go">Waiting for players\u2026</p>
 </div></div>
-<div id="stage"></div>
-<div id="hint">Hold View + Menu on any controller (or press Esc) to go back to the lobby</div>
 <script>
 try { navigator.gamepadInputEmulation = 'gamepad'; } catch (e) { /* (the Xbox browser: the page gets the controllers itself) */ }
 const TAG = Math.random().toString(36).slice(2, 4);          // (names in a room must be different: this keeps two sofas from clashing)
@@ -49,22 +47,13 @@ function drawLobby() {
     $('go').textContent = players.length ? `Press Menu (or Enter) to start with ${players.length} player${players.length > 1 ? 's' : ''}` : 'Waiting for players\u2026';
     $('go').className = players.length ? 'ready' : '';
 }
-function join(pad) { if (players.length >= 4 || players.some(p => p.pad === pad)) return; players.push({ pad }); drawLobby(); }
+function join(pad) { if (players.length >= 4 || players.some(p => p.pad === pad)) return; if (pad < 0) players.unshift({ pad }); else players.push({ pad }); drawLobby(); }          // (a keyboard player is always the first: the keyboard goes with the main view)
 function start() {
-    if (!players.length || started) return; started = true; startedAt = performance.now();
-    $('lobby').style.display = 'none'; $('stage').style.display = 'block'; $('hint').style.display = 'block';
-    players.forEach((p, i) => {                       // the first player's page fills the screen and shows everybody; the others run beside it, out of sight, each steered by its own controller
-        const f = document.createElement('iframe');
-        f.style.cssText = i === 0 ? 'left:0;top:0;width:100%;height:100%' : 'right:0;bottom:0;width:32px;height:32px;opacity:.02;pointer-events:none';
-        f.allow = 'gamepad; autoplay; fullscreen';
-        const q = new URLSearchParams({ potato: '1', split: '1', xbox: '1', nolock: '1', enter: '1', pname: `Player ${i + 1} ${TAG}` });
-        q.set(i === 0 ? 'lead' : 'follow', '1');
-        const own = new URLSearchParams(location.search); for (const k of ['mp', 'room']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, or a private room, can be named in couch.html's own address)
-        if (p.pad >= 0) q.set('pad', String(p.pad)); if (i > 0) q.set('nosound', '1');
-        f.src = 'museum.html?' + q.toString().replace(/potato=1/, 'potato');
-        $('stage').append(f); frames.push(f);
-    });
-    (frames[players.findIndex(p => p.pad < 0)] || frames[0])?.focus();
+    if (!players.length || started) return; started = true;
+    /* Everybody plays on ONE page: the first player's. The other controllers drive extra characters inside it (see potatogame.js). */
+    const q = new URLSearchParams({ potato: '1', enter: '1', nolock: '1', pname: `Player 1 ${TAG}`, ctag: TAG, couch: players.map(p => p.pad >= 0 ? String(p.pad) : 'k').join(',') });
+    const own = new URLSearchParams(location.search); for (const k of ['mp', 'room']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, or a private room, can be named in couch.html's own address)
+    location.href = 'museum.html?' + q.toString().replace(/potato=1/, 'potato');
 }
 function loop() {
     const gs = pads();
@@ -75,22 +64,10 @@ function loop() {
             if (isDown(g, 9) && !held['m' + g.index] && players.some(p => p.pad === g.index)) start();
             held['m' + g.index] = isDown(g, 9);
         }
-    } else {
-        for (const g of gs) { if (isDown(g, 8) && isDown(g, 9)) location.reload(); }
-        players.forEach((p, i) => {                                // each controller's state goes to its own player's screen
-            if (p.pad < 0 || performance.now() - startedAt < 4000) return; const g = gs.find(x => x.index === p.pad), w = frames[i]?.contentWindow; if (!g || !w) return;
-            w.postMessage({ t: 'pad', i: p.pad, axes: [...g.axes], buttons: g.buttons.map(b => ({ pressed: b.pressed, value: b.value })) }, '*');
-        });
     }
     requestAnimationFrame(loop);
 }
-addEventListener('message', e => {                  // the first player's camera direction goes to the other players; a player leaving takes everybody back to the lobby
-    if (!started) return;
-    if (e.data?.t === 'camyaw' && e.source === frames[0]?.contentWindow) frames.slice(1).forEach(f => f.contentWindow?.postMessage(e.data, '*'));
-    if (e.data?.t === 'leave') location.reload();
-});
 addEventListener('keydown', e => {
-    if (e.code === 'Escape' && started) { location.reload(); return; }
     if (started) return;
     if (e.code === 'Enter') { if (!players.some(p => p.pad < 0)) join(-1); else start(); }
 });

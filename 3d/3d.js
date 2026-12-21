@@ -335,7 +335,7 @@ function potatoHref(on) {                                  // the museum's addre
     return 'museum.html' + (t ? '?' + t : '');
 }
 function leaveTo(href) {
-    if (params.has('split')) { try { parent.postMessage({ t: 'leave' }, '*'); } catch { /* fine */ } return; }          // (couch play: everyone goes back to the sofa lobby together)
+    if (params.has('couch')) href = 'couch.html';          // (couch play: everybody goes back to the sofa lobby together)          // (couch play: everyone goes back to the sofa lobby together)
     sfx.play('door');
     phys?.release();
     if (document.pointerLockElement) document.exitPointerLock();
@@ -2761,7 +2761,7 @@ function step(dt) {
 function frame() {
     requestAnimationFrame(frame);
     { const gn = performance.now(); if (gn - (frame.glT ?? 0) > 3000) { frame.glT = gn; try { const gl = renderer.getContext(); if (gl.getError() === gl.OUT_OF_MEMORY && !ULTRA) lowMemory('gl error'); } catch { /* fine */ } } }
-    { const pn = performance.now(); if (!(params.has('split') && !entered)) pad.update(Math.min(0.1, (pn - (frame.pt ?? pn)) / 1000)); frame.pt = pn; }          // (couch play: the controller does nothing until the page has entered the game by itself, so no stray press lands on a menu)          // (before anything that returns early: menus and the album are driven by the controller too)
+    { const pn = performance.now(); if (!((params.has('split') || params.has('couch')) && !entered)) pad.update(Math.min(0.1, (pn - (frame.pt ?? pn)) / 1000)); frame.pt = pn; }          // (couch play: the controller does nothing until the page has entered the game by itself, so no stray press lands on a menu)          // (before anything that returns early: menus and the album are driven by the controller too)
     if (!insideLaptop && document.getElementById('laptop-ui')?.classList.contains('on')) { clock.getDelta(); return; }      // the laptop is open: the room waits while the world on its screen runs
     const now = performance.now();
 

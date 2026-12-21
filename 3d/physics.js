@@ -753,8 +753,42 @@ export async function createPhysics({
         }
         return out;
     }
+
+    /* ---------- couch play: more people on the same screen. Each one is another body in this world (it walks, jumps and falls like the visitor, but takes no part in pushing chairs, rails or bouncing) ---------- */
+    function makeGuest(sx, sz, sFeetY) {
+        const GG = 0x0400FFFA;                                           // (its own group: it does not bump the visitor or the other guests, and everything else treats it like the visitor)
+        const gbody = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(sx, sFeetY + FOOT + 0.02, sz));
+        const gcol = world.createCollider(RAPIER.ColliderDesc.capsule(HALF, RADIUS).setCollisionGroups(GG), gbody);
+        const gcc = world.createCharacterController(0.01);
+        gcc.setSlideEnabled(true); gcc.setApplyImpulsesToDynamicBodies(false);
+        if (vertical) { gcc.enableAutostep(0.4, 0.12, false); gcc.enableSnapToGround(0.35); gcc.setMaxSlopeClimbAngle(Math.PI * 0.3); gcc.setMinSlopeSlideAngle(Math.PI * 0.4); }
+        const g = { x: sx, z: sz, y: sFeetY + FOOT + 0.02 };
+        let gvy = 0, gground = false, gsince = 1, ggrace = 0;
+        return {
+            move(dx, dz, dt = 1 / 60) {
+                let dy = 0;
+                if (vertical && dt > 0) { gvy = Math.max(gvy - 9.81 * dt, -(fallCap ?? 30)); dy = gvy * dt; }
+                gcc.computeColliderMovement(gcol, { x: dx, y: dy, z: dz }, undefined, GG);
+                const m = gcc.computedMovement();
+                g.x += m.x; g.z += m.z;
+                if (vertical) {
+                    g.y += m.y; gground = gcc.computedGrounded();
+                    if (gground) gsince = 0; else gsince += dt;
+                    if (ggrace > 0) ggrace -= dt;
+                    if (gvy > 0) { if (m.y < dy - 0.03 && ggrace <= 0) gvy = 0; } else if (gground || m.y > dy + 1e-4) gvy = 0;
+                }
+                gbody.setNextKinematicTranslation({ x: g.x, y: vertical ? g.y : gbody.translation().y, z: g.z });
+                return { x: g.x, y: g.y - FOOT, z: g.z, grounded: gground };
+            },
+            jump(speed = 5) { if (vertical && ggrace <= 0 && (gground || gsince < 0.25)) { gvy = speed; gground = false; gsince = 1; ggrace = 0.14; return true; } return false; },
+            teleport(x, z, feetY, keepVy = false) { g.x = x; g.z = z; if (feetY !== undefined) g.y = feetY + FOOT + 0.02; if (!keepVy) gvy = 0; gbody.setTranslation({ x, y: g.y, z }, true); gbody.setNextKinematicTranslation({ x, y: g.y, z }); },
+            get grounded() { return gground; },
+            get feet() { return { x: g.x, y: g.y - FOOT, z: g.z }; },
+            dispose() { try { world.removeCollider(gcol, false); world.removeRigidBody(gbody); } catch { /* fine */ } },
+        };
+    }
     return {
-        RAPIER, world, chairs: items, resetItem: i => { const it = items[i]; if (!it) return; if (grabbed === it) release(); putBack(it); syncMeshes(); }, movePlayer, teleportPlayer, setFallCap: v => { fallCap = v; }, step, addBox: (a, b, c, d, e, f) => fixedBox(a, b, c, d, e, f), resetChairs,
+        RAPIER, world, makeGuest, chairs: items, resetItem: i => { const it = items[i]; if (!it) return; if (grabbed === it) release(); putBack(it); syncMeshes(); }, movePlayer, teleportPlayer, setFallCap: v => { fallCap = v; }, step, addBox: (a, b, c, d, e, f) => fixedBox(a, b, c, d, e, f), resetChairs,
         pickChair, grab, release, shove, jump, findRail, railSteer, barrierBetween, placePlayer, setVy, setPlayerSolid, railSnap, slideMove, groundAt: (x, z, fromY) => groundY(x, fromY, z), setRailMode: v => { railMode = !!v; }, addSnowball, resizeSnowball, addProp, findLedges, chairsMoving, focusDistance, vertical, hooks, syncMeshes, resetJenga, addBall, guardBall, removeBody, addFishBody, castStatic, castShot, castSurface, pushItem,
         get grabbed() { return grabbed; },
         get grounded() { return grounded; },

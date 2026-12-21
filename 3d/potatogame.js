@@ -409,8 +409,8 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     }
 
     /* ---------------------------------------------------------------- messages from the server */
-    function spotFor(order) {                          // each player gets their own place at the start of a game
-        const list = POTATO_SPOTS.map((s, i) => [s, ((i + 1) * 2654435761 * (game + 3)) % 997]).sort((a, b) => a[1] - b[1]).map(e => e[0]);
+    function spotFor(order, gameNo = game) {                          // each player gets their own place at the start of a game
+        const list = POTATO_SPOTS.map((s, i) => [s, ((i + 1) * 2654435761 * (gameNo + 3)) % 997]).sort((a, b) => a[1] - b[1]).map(e => e[0]);
         return list[order % list.length];
     }
     function applyGhosts() {                           // exploded players (and those who came in mid-game) are not drawn
@@ -463,6 +463,101 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     }
     mp?.setPotatoHandler?.(onMsg);
 
+
+    /* ---------------------------------------------------------------- couch play: more people on this same screen
+       couch.html sends everybody to this page with ?couch=<controller of the first player>,<controller of the second>,... The first player is you, as always.
+       Each other controller drives a "guest": its own body in the physics world and its own connection to the server (so the server counts it as one more player),
+       and the guest is drawn on this page straight from where it is here, so there is no lag. They walk, jump, fall off and get the potato like anybody else. */
+    const guests = [];
+    const GUEST_WALK = 3.8 * 1.45 * 2.0, GUEST_AIR = 3.8 * 1.9 * 2.0;          // (the same speeds as the first player)
+    const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+    function guestPlace(g, spot, jitter = 0.5) { g.body.teleport(spot[0] + (Math.random() - 0.5) * jitter, spot[2] + (Math.random() - 0.5) * jitter, spot[1] + 0.1); g.safe = { x: spot[0], z: spot[2], y: spot[1] }; g.prevOk = null; }
+    function guestOut(g) { const inPlay = g.phase === 'pick' || g.phase === 'play' || g.phase === 'boom'; g.out = inPlay && g.id != null && !g.alive.has(g.id); }
+    function guestMsg(g, m) {
+        if (m.t === 'welcome') { g.id = m.id; mp.markLocal(m.id); return; }
+        if (m.t !== 'potato') return;
+        if (m.op === 'state') {
+            g.phase = m.phase; g.alive = new Set(m.alive);
+            if (!g.started) { g.started = true; guestPlace(g, POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]); }
+            guestOut(g);
+        } else if (m.op === 'start') {
+            g.alive = new Set(m.alive); g.out = false;
+            if (g.alive.has(g.id)) { const ids = m.alive.slice().sort((a, b) => a - b); guestPlace(g, spotFor(Math.max(0, ids.indexOf(g.id)), m.game), 0.6); }
+            else guestPlace(g, POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]);
+        } else if (m.op === 'pick') { g.phase = 'pick'; g.alive = new Set(m.alive); guestOut(g); }
+        else if (m.op === 'boom') { for (const id of m.ids) g.alive.delete(id); if (m.ids.includes(g.id)) g.out = true; }
+        else if (m.op === 'end') { g.out = false; g.phase = 'break'; }
+    }
+    function guestConnect(g) {
+        const code = mp.roomCode, url = `${mp.wsBase}/ws/${mp.worldName}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
+        let ws; try { ws = new WebSocket(url); } catch { setTimeout(() => guestConnect(g), 3000); return; }
+        g.ws = ws;
+        ws.addEventListener('open', () => ws.send(JSON.stringify({ t: 'hello', name: g.name })));
+        ws.addEventListener('message', e => { let m; try { m = JSON.parse(e.data); } catch { return; } guestMsg(g, m); });
+        ws.addEventListener('close', () => { g.id = null; g.started = false; g.alive = new Set(); setTimeout(() => guestConnect(g), 2000); });
+    }
+    function guestFall(g) {
+        guestPlace(g, POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]);
+        if (g.id != null && !g.out && g.phase === 'play' && g.alive.has(g.id) && g.ws?.readyState === 1) { g.ws.send(JSON.stringify({ t: 'potatofall' })); sfx.play('fall'); }
+    }
+    function guestUpdate(g, dt) {
+        const gp = navigator.getGamepads?.()[g.pad];
+        let f = 0, s = 0, jumpDown = false;
+        if (gp?.connected && !g.out) {
+            const dz = v => { const a = Math.abs(v); return a < 0.2 ? 0 : Math.sign(v) * (a - 0.2) / 0.8; };
+            s = dz(gp.axes[0] ?? 0); f = -dz(gp.axes[1] ?? 0); jumpDown = !!gp.buttons[0]?.pressed;
+            const len = Math.hypot(f, s); if (len > 1) { f /= len; s /= len; }
+        }
+        if (jumpDown && !g.jumpWas) g.body.jump(6.4);
+        g.jumpWas = jumpDown;
+        let dx = 0, dz = 0;
+        if (f || s) {                                                   // (the direction you set off in is kept while you hold it, as for the first player)
+            const sig = `${Math.sign(f)},${Math.sign(s)}`;
+            if (g.latch.sig !== sig) { g.latch.sig = sig; g.latch.yaw = camYaw; }
+            const y = g.latch.yaw, sp = (g.body.grounded ? GUEST_WALK : GUEST_AIR) * dt;
+            dx = (-Math.sin(y) * f + Math.cos(y) * s) * sp; dz = (-Math.cos(y) * f - Math.sin(y) * s) * sp;
+        } else g.latch.sig = '';
+        const before = g.body.feet;
+        const r = g.body.move(dx, dz, dt);
+        // off the map, or somewhere closed off: the same rules as for the first player
+        g.lastCheck -= dt;
+        if (g.lastCheck <= 0) {
+            g.lastCheck = 0.1;
+            const offMap = r.y < -8 || (r.y < -2 && (r.x < -64 || r.x > -10 || r.z < -16 || r.z > 12));
+            if (offMap && now() - g.lastFall > 2500) { g.lastFall = now(); guestFall(g); return; }
+        }
+        if (!g.out && phys?.castStatic) {
+            if (!blockedAt(r.x, r.y, r.z)) { g.prevOk = { x: r.x, z: r.z }; if (r.grounded) g.safe = { x: r.x, z: r.z, y: r.y }; }
+            else if (!g.prevOk) guestPlace(g, POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]);
+            else {
+                let nx = g.prevOk.x, nz = g.prevOk.z;
+                if (!blockedAt(r.x, r.y, g.prevOk.z)) { nx = r.x; nz = g.prevOk.z; } else if (!blockedAt(g.prevOk.x, r.y, r.z)) { nx = g.prevOk.x; nz = r.z; }
+                g.body.teleport(nx, nz, r.y, true);
+            }
+        }
+        const feet = g.body.feet;
+        if (dt > 0) {                                                   // the head turns the way you are going
+            const vx = (feet.x - before.x) / dt, vz = (feet.z - before.z) / dt, sp = Math.hypot(vx, vz);
+            if (sp > 0.7 && sp < 45) { const want = Math.atan2(-vx, -vz); const d = wrapA(want - g.heading); g.heading = wrapA(g.heading + d * (1 - Math.exp(-14 * dt))); }
+        }
+        const eye = [feet.x, feet.y + eyeAbove, feet.z];
+        if (g.id != null) mp.driveAvatar(g.id, eye, g.heading);
+        g.poseT += dt;
+        if (g.poseT >= 1 / 15 && g.ws?.readyState === 1 && g.id != null) {
+            g.poseT = 0; g.ws.send(JSON.stringify({ t: 'pose', p: eye.map(v => Math.round(v * 1000) / 1000), y: Math.round(g.heading * 100) / 100, pt: 0 }));
+        }
+    }
+    try { window.__couchGuests = guests; } catch { /* fine */ }
+    function addGuest(pad, name) {
+        const s0 = POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)];
+        const g = { pad, name, body: phys.makeGuest(s0[0], s0[2], s0[1] + 0.1), id: null, ws: null, alive: new Set(), phase: 'wait', out: false, started: false, heading: 0, prevOk: null, safe: { x: s0[0], z: s0[2], y: s0[1] }, lastFall: 0, lastCheck: 0, latch: { sig: '', yaw: 0 }, jumpWas: false, poseT: 0 };
+        guests.push(g); guestConnect(g);
+    }
+    try {
+        const cq = new URLSearchParams(location.search), list = (cq.get('couch') || '').split(',').filter(Boolean), tag = (cq.get('ctag') || '').slice(0, 4);
+        if (mp && phys?.makeGuest) list.slice(1).forEach((e, i) => { const pad = parseInt(e, 10); if (Number.isInteger(pad)) addGuest(pad, `Player ${i + 2}${tag ? ' ' + tag : ''}`); });
+    } catch (e) { console.warn('Couch guests unavailable:', e); }
+
     /* ---------------------------------------------------------------- text on the page */
     function updateHud(t) {
         const secs = Math.ceil(msLeft() / 1000), me = myId(), mine = holders.has(me);
@@ -506,6 +601,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         if (!spectating && mp?.self?.photoShow) mp.self.photoShow(true, player.pos, heading, 0, 0);         // you are in the picture too: your own head, drawn at your eyes
         else mp?.self?.photoShow?.(false);
         enforce(dt);
+        for (const g of guests) { try { guestUpdate(g, dt); } catch (e) { console.warn('guest', e); } }
         try { sfx.loop('pvp_bomb', phase === 'play' && holders.has(myId()) && !spectating); } catch { /* no sound */ }          // (the fuse hisses while you hold it)
         updateGhosts(); updateShadows(); updatePotatoes(clock, dt); updatePick(clock); updateBooms(dt); updateHud(clock);
     }

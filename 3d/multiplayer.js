@@ -443,6 +443,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     /* ------------------------------------------------------------ the connection */
     let fishHandler = null;
     let ws = null, connected = false, started = false, asleep = false, hiddenTimer = null, myId = null, retry = 1000, retryTimer = null, joinedAt = 0;
+    const localIds = new Set();                       // couch play: people on this same screen; they are drawn from where this page says they are, not from the server's copy
     let lastPose = '', poseTimer = 0, objTimer = 0, heartbeat = 0;
 
     function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -544,7 +545,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'opok': case 'opno': case 'opforce': case 'opsay': case 'optally': opHandler?.(m); break;
             case 'head': { const a = avatars.get(m.id); if (a) { a.headIdx = Number.isInteger(m.i) ? m.i : -1; a.head.clear(); a.head.add(headFor(a.id, a.headIdx)); a.fadeMats = null; } break; }
             case 'tie': { const a = avatars.get(m.id); if (a) { a.tie = Number.isInteger(m.i) ? m.i : -1; applyTie(a); } break; }
-            case 'pose': { const a = avatars.get(m.id); if (a) { setPose(a, m.p, m.y, m.pt); a.guard = !!m.g; } break; }
+            case 'pose': { if (localIds.has(m.id)) break; const a = avatars.get(m.id); if (a) { setPose(a, m.p, m.y, m.pt); a.guard = !!m.g; } break; }
             case 'own': {                                          // someone else is driving this object
                 if (m.id === myId) break;
                 follow(m.i, m.tf);
@@ -858,7 +859,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         setSpudHandler(h) { spudHandler = h; }, sendSpud(op, to) { send({ t: 'spud', op, ...(Number.isInteger(to) ? { to } : {}) }); },
         setHauntHandler(h) { hauntHandler = h; }, opHaunt(on) { send({ t: 'ophaunt', on }); },
         setParadeHandler(h) { paradeHandler = h; }, opParade(on) { send({ t: 'opparade', on }); },
-        get wsBase() { return base; }, get roomCode() { return code; },
+        get wsBase() { return base; }, get roomCode() { return code; }, get worldName() { return world; },
+        markLocal(id) { localIds.add(id); }, driveAvatar(id, p, yaw) { const a = avatars.get(id); if (a) setPose(a, p, yaw, 0); },
         get players() { return [...avatars.values()].map(a => ({ id: a.id, name: a.name, pos: a.pos.clone() })); },
         get states() { return state.slice(); },
         get myId() { return myId; },
