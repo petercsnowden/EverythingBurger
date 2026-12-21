@@ -119,7 +119,7 @@ function start() {
     if (!players.length || started) return; started = true;
     /* Everybody plays on ONE page: the first player's. The other controllers drive extra characters inside it (see potatogame.js). */
     const q = new URLSearchParams({ potato: '1', enter: '1', nolock: '1', hub: '1', pname: players[0].name.slice(0, 20), cnames: players.map(p => p.name).join('|'), couch: players.map(p => p.pad >= 0 ? String(p.pad) : 'k').join(',') });
-    const own = new URLSearchParams(location.search); for (const k of ['mp', 'room']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, or a private room, can be named in couch.html's own address)
+    const own = new URLSearchParams(location.search); for (const k of ['mp', 'room', 'nosound', 'nofs', 'nopreload', 'lite', 'ultra', 'hd', 'perf', 'night']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, a private room, or one of the game's test switches can be put in couch.html's own address)
     frame = document.createElement('iframe'); frame.id = 'game'; frame.setAttribute('allow', 'gamepad *; autoplay; fullscreen; clipboard-write');
     frame.addEventListener('load', () => { try { frame.contentWindow.focus(); } catch (e) { /* fine */ } });
     frame.src = 'museum.html?' + q.toString().replace(/potato=1/, 'potato');
@@ -148,7 +148,8 @@ function updateWarn(gs) {
 function loop() {
     const gs = livePads();
     present = new Set(gs.map(g => g.index));
-    /* every button is tracked every frame (so a button held while coming back from the game does not count as a new press) */
+    /* (the controller state is only sent on when someone has a controller seat: nothing to send on a touch-only sofa)
+       every button is tracked every frame (so a button held while coming back from the game does not count as a new press) */
     const edge = {};
     for (const g of gs) for (let i = 0; i < 12; i++) {
         const k = g.index + ':' + i, down = !!g.buttons[i]?.pressed;
@@ -156,7 +157,7 @@ function loop() {
         held[k] = down;
     }
     for (const k of Object.keys(held)) if (!present.has(+k.split(':')[0])) delete held[k];
-    if (frame?.contentWindow) { try { frame.contentWindow.postMessage({ t: 'pads', list: gs.map(copyPad) }, location.origin); } catch (e) { /* fine */ } }
+    if (frame?.contentWindow && players.some(p => p.pad >= 0)) { try { frame.contentWindow.postMessage({ t: 'pads', list: gs.map(copyPad) }, location.origin); } catch (e) { /* fine */ } }
     if (!started) {
         for (const g of gs) {
             const e = i => edge[g.index + ':' + i], seat = players.findIndex(p => p.pad === g.index);
@@ -181,6 +182,13 @@ addEventListener('keydown', e => {
 $('go').addEventListener('click', () => start());          // (a mouse or a tap can start it too: on the Xbox, in "browsing" mode, the pointer and A work as a mouse)
 if (TOUCH) { $('roll').innerHTML = 'Tap a card to play on this screen \u00b7 tap a face for a new name \u00b7 \u00d7 to leave'; $('howto').innerHTML = 'Controllers: connect one in your device\u2019s Bluetooth settings, then press <b>A</b> on it to join.'; }
 if (IS_XBOX) $('howto').innerHTML += ' <b>On Xbox:</b> first hold <b>Menu</b> and pick \u201cUse game controls\u201d.';
+
+/* If the tab was killed while the game ran (a phone running out of memory), the game's own note about its last moments is still in this tab's storage: show it, so it can be read and sent to me.
+   The game reads it too, on its next start, to drop itself into the lightest setting, so it is only shown here, not removed. */
+try {
+    const note = sessionStorage.getItem('eb_crumb');
+    if (note) { const d = document.createElement('div'); d.textContent = 'The page restarted. Last seen: ' + note; d.style.cssText = 'position:fixed;left:8px;right:8px;top:max(8px,env(safe-area-inset-top));z-index:99999;background:#1c1814;color:#FFE49F;font:12px/1.35 sans-serif;padding:8px 10px;border-radius:8px;opacity:.95'; d.onclick = () => d.remove(); document.body.append(d); }
+} catch (e) { /* fine */ }
 drawLobby(); requestAnimationFrame(loop);
 </script>
 </body>

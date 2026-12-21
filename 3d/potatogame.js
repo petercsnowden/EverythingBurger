@@ -61,6 +61,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     /* ---------------------------------------------------------------- game state (as the server last said) */
     let phase = 'wait', game = 0, round = 0, endsAt = 0, alive = new Set(), holders = new Set(), players = 0, fuseTotal = 20000;
     let spectating = false, started = false, lastGameSeen = -1, winnerNote = null;
+    const PHONE = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch { return false; } })();          // (held in the hand: shorter words, no death messages)
     const now = () => performance.now();
     const msLeft = () => Math.max(0, endsAt - now());
     const iAmIn = () => alive.has(myId());
@@ -92,6 +93,15 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     body.touch #leave-btn.door-btn { left: 50%; right: auto; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 12px; padding: 4px 12px 3px; }
     #pt-vig { position: fixed; inset: 0; z-index: 25; pointer-events: none; box-shadow: inset 0 0 120px 40px rgba(255,60,20,0); transition: box-shadow .25s; }
     #pt-vig.on { box-shadow: inset 0 0 140px 50px rgba(255,60,20,.45); }
+    /* a phone or a tablet held in the hand: everything much smaller and shorter, and no Slide or More buttons in this game */
+    body.touch #t-more, body.touch #t-slide { display: none !important; }
+    body.touch #pt-top { gap: 6px; padding: 9px 12px 4px 8px; border-width: 3px; border-radius: 0 0 14px 14px; box-shadow: 0 3px 0 #1c1814; }
+    body.touch #pt-top .mid { font-size: 14px; line-height: 1.1; } body.touch #pt-top .sm { display: none; }
+    body.touch #pt-top .flipclock .fc-card, body.touch .flipclock .fc-card { --h: 26px; --w: 19px; font-size: 19px; border-width: 2px; border-radius: 6px; box-shadow: 0 2px 0 #1c1814; } body.touch .flipclock .fc-cards { gap: 4px; }
+    body.touch .flipclock:not(.inline) .fc-label { font-size: 11px; } body.touch .flipclock:not(.inline) { top: max(6px, env(safe-area-inset-top)); }
+    body.touch #pt-pick, body.touch #pt-win { top: 28%; font-size: 28px; text-shadow: -2px -2px 0 #1c1814, 2px -2px 0 #1c1814, -2px 2px 0 #1c1814, 2px 2px 0 #1c1814, 0 3px 0 #1c1814; }
+    body.touch #pt-roster { top: 48px; right: 8px; gap: 2px; font-size: 10.5px; max-width: 130px; } body.touch #pt-roster div { border-width: 2px; border-left-width: 6px; border-radius: 7px; padding: 0 6px; box-shadow: 1px 2px 0 #1c1814; }
+    body.touch #pt-feed { top: 8px; left: 8px; bottom: auto; gap: 2px; font-size: 11px; } body.touch #pt-feed div { border-width: 2px; border-radius: 7px; padding: 0 8px; box-shadow: 1px 2px 0 #1c1814; }
     @media (max-width: 700px) { #pt-top .mid { font-size: 17px; } #pt-top .big { width: 44px; height: 44px; font-size: 24px; } #pt-roster { top: 74px; font-size: 12px; max-width: 150px; } }`;
     document.head.append(st);
     const mk = (id, tag = 'div') => { const e = document.createElement(tag); e.id = id; document.body.append(e); return e; };
@@ -102,7 +112,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     topBody.style.display = 'contents'; top.append(fuse.el, topBody);
     const note = text => {
         const d = document.createElement('div'); d.textContent = text; feed.append(d);
-        while (feed.children.length > 5) feed.firstChild.remove();
+        while (feed.children.length > (PHONE ? 2 : 5)) feed.firstChild.remove();
         setTimeout(() => { d.style.opacity = '0'; setTimeout(() => d.remove(), 700); }, 6000);
     };
 
@@ -469,7 +479,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
             for (const id of m.ids) {
                 const p = posOf(id); if (p) { explode(p.clone(), id); lingering.push({ p: p.clone(), until: now() + 3200 }); }
                 alive.delete(id); holders.delete(id);
-                note(`${nameOf(id)} exploded!`);
+                if (!PHONE) note(`${nameOf(id)} exploded!`);
                 if (id !== myId()) mp?.setGhost?.(id, true);
             }
             holders = new Set();
@@ -604,7 +614,14 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     function updateHud(t) {
         const secs = Math.ceil(msLeft() / 1000), me = myId(), mine = holders.has(me);
         let big = '', mid = '', sm = '', cls = '';
-        if (phase === 'wait') { mid = 'Waiting for another player\u2026'; sm = 'Hot potato starts when two people are here'; }
+        if (PHONE) {          // (a phone: a few words, and nothing about who blew up)
+            if (phase === 'wait') mid = 'Waiting for players\u2026';
+            else if (phase === 'lobby') { big = String(secs); mid = 'Starting\u2026'; }
+            else if (phase === 'pick') mid = `Round ${round}: who\u2019s it?`;
+            else if (phase === 'play') { big = String(secs); cls = secs <= 5 ? 'hot' : ''; if (mine) { mid = 'You have it!'; cls += ' me'; } else if (spectating) mid = `${alive.size} left`; else mid = 'Stay away!'; }
+            else if (phase === 'boom') mid = spectating ? '' : 'Boom!';
+        }
+        else if (phase === 'wait') { mid = 'Waiting for another player\u2026'; sm = 'Hot potato starts when two people are here'; }
         else if (phase === 'lobby') { big = String(secs); mid = 'Game starting\u2026'; sm = `${players} players here`; }
         else if (phase === 'pick') { mid = `Round ${round}: who gets the potato?`; sm = `${alive.size} players left`; }
         else if (phase === 'play') {
