@@ -40,7 +40,7 @@ const MUSEUM = {
     boundary: 'barrier',       // the invisible wall that keeps you inside the structure
     door: { x: -56, z: 7.08, y: 5.69, range: 2.6 },   // the "My bedroom" door: walk up to it (within this many metres) and look at it to go back
     fallLimit: 32,             // fall this far below the start and you are put back (it used to be 12, which caught people standing on the lower floors)
-    potatoDoor: { x: -18.95, y: 5.7, z: -10.8, yaw: -Math.PI / 2, range: 4, bare: true },     // the doorway to the hot-potato game: the blue "Exhibition Closed" door on the east tower, at the end of the bridge (yaw: -90 degrees faces west, back down the bridge; bare: keep the model's own door and just light it up)
+    potatoDoor: { x: -18.95, y: 5.69, z: -10.995, yaw: -Math.PI / 2, range: 4, bare: true },     // the doorway to the hot-potato game: the blue box on the east tower, at the end of the bridge, with a black door drawn inside it like the bedroom door (z is the middle of the blue box; yaw: -90 degrees faces west, back down the bridge)
     pvpButton: { x: -45.5, y: -3.5, z: -1.0, scale: 0.2, yaw: 0 },     // the red PvP button: in the middle of the lower platform at the bottom of the stairs (y = that floor)
     respawn: { x: -56, y: 17, z: -3.4, yaw: 0 },     // where you reappear: in the air just south of the west gable tower, facing its roof; run forward and you drop onto the lower edge of the roof (stand still and you land on the platform)
 };
@@ -1339,7 +1339,7 @@ async function onLoaded(gltf) {
             if (IS_MUSEUM && !PVP && !POTATO) try {                 // the doorway on the far tower that leads to the game
                 const { createPotatoDoor } = await import('./potatogame.js');
                 potatoDoorObj = createPotatoDoor({ THREE, scene, spot: MUSEUM.potatoDoor });
-                const closed = root.getObjectByName('Text.006'); if (closed) closed.visible = false;          // (the "Exhibition Closed" sign: it is open now)
+                const closed = root.getObjectByName('Text006') || root.getObjectByName('Text.006'); if (closed) closed.visible = false;          // (the "Exhibition Closed" sign: it is open now. The loader drops the dot from a node's name: Text.006 becomes Text006)
             } catch (e) { console.warn('Potato door unavailable:', e); }
             if (!PVP && !POTATO) try {                                         // operator mode (press 8): fly around and move other visitors (needs the server key)
                 const { createOperator } = await import('./operator.js');

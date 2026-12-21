@@ -24,24 +24,33 @@ const CAM = { yaw: 0, pitch: -0.9, fov: 52, minD: 11, maxD: 95, margin: 1.1, loo
 
 export function createPotatoDoor({ THREE, scene, spot }) {            // the doorway on the far tower that leads to the game
     const g = new THREE.Group(); g.position.set(spot.x, spot.y, spot.z); g.rotation.y = spot.yaw || 0; g.name = 'potato_door';
+    if (spot.bare) {
+        /* Like the bedroom door: a plain flat black rectangle on the wall, standing on the floor. It sits inside the model's own blue box (1.75 m wide, 2.4 m tall), with a blue border all round
+           except at the floor. Nothing glows or fades; the only lettering is a small black label just above the blue box, where the model's "Exhibition Closed" sign used to be. */
+        const DW = 1.2, DH = 2.0;
+        const black = new THREE.Mesh(new THREE.PlaneGeometry(DW, DH), new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false, fog: false }));
+        black.position.set(0, DH / 2, 0); g.add(black);
+        const cv = document.createElement('canvas'); cv.width = 640; cv.height = 160;
+        const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+        const draw = () => {
+            const c = cv.getContext('2d'); c.clearRect(0, 0, cv.width, cv.height);
+            c.font = '700 84px "Averia Serif Libre", serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#000'; c.fillText('HOT POTATO', 320, 84);
+            tex.needsUpdate = true;
+        };
+        draw(); try { document.fonts?.load('700 84px "Averia Serif Libre"').then(draw).catch(() => {}); } catch { /* fine */ }
+        const label = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.3), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, fog: false }));
+        label.position.set(0, 2.5, 0.005); label.raycast = () => {}; g.add(label);
+        scene.add(g);
+        return { group: g, update() {}, dispose() { scene.remove(g); } };
+    }
     const stone = new THREE.MeshStandardMaterial({ color: 0xe0d2bc, roughness: 0.95 }), trim = new THREE.MeshStandardMaterial({ color: 0x9cc4e0, roughness: 0.8 });
     const box = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); g.add(o); return o; };
-    if (!spot.bare) {
-        box(0.45, 3.1, 0.7, stone, -0.95, 1.55, 0); box(0.45, 3.1, 0.7, stone, 0.95, 1.55, 0);
-        box(2.35, 0.45, 0.7, stone, 0, 3.3, 0);
-        box(0.12, 3.0, 0.75, trim, -0.74, 1.5, 0); box(0.12, 3.0, 0.75, trim, 0.74, 1.5, 0); box(1.6, 0.12, 0.75, trim, 0, 3.02, 0);
-    }
-    const glow = new THREE.MeshBasicMaterial({ color: 0xff7a2a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, toneMapped: false, fog: false });
-    const pw = spot.bare ? 1.9 : 1.5, ph = spot.bare ? 3.2 : 3.0;
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), glow); pane.position.set(0, ph / 2, 0); g.add(pane);
-    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128;
-    const c = cv.getContext('2d'); c.font = '700 70px "Averia Serif Libre", serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.lineWidth = 12; c.lineJoin = 'round'; c.strokeStyle = '#2b1408'; c.strokeText('HOT POTATO', 256, 66); c.fillStyle = '#ffb300'; c.fillText('HOT POTATO', 256, 66);
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, toneMapped: false, depthWrite: false }));
-    sign.scale.set(2.8, 0.7, 1); sign.position.set(0, spot.bare ? 3.9 : 4.15, 0.1); sign.raycast = () => {}; g.add(sign);
+    box(0.45, 3.1, 0.7, stone, -0.95, 1.55, 0); box(0.45, 3.1, 0.7, stone, 0.95, 1.55, 0);
+    box(2.35, 0.45, 0.7, stone, 0, 3.3, 0);
+    box(0.12, 3.0, 0.75, trim, -0.74, 1.5, 0); box(0.12, 3.0, 0.75, trim, 0.74, 1.5, 0); box(1.6, 0.12, 0.75, trim, 0, 3.02, 0);
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 3.0), new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false, fog: false, side: THREE.DoubleSide })); pane.position.set(0, 1.5, 0); g.add(pane);
     scene.add(g);
-    return { group: g, update(t) { glow.opacity = (spot.bare ? 0.3 : 0.62) + 0.2 * Math.sin(t * 3.1); glow.color.setHSL(0.06 + 0.02 * Math.sin(t * 1.7), 1, 0.55); }, dispose() { scene.remove(g); } };
+    return { group: g, update() {}, dispose() { scene.remove(g); } };
 }
 
 export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, toast, eyeAbove, headScale = 3.4, placeMe, setSpectating, getFeetY, onNote, fireworks, loader }) {
