@@ -531,6 +531,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         if (gp?.connected && !g.out) {
             const dz = v => { const a = Math.abs(v); return a < 0.2 ? 0 : Math.sign(v) * (a - 0.2) / 0.8; };
             s = dz(gp.axes[0] ?? 0); f = -dz(gp.axes[1] ?? 0); jumpDown = !!gp.buttons[0]?.pressed;
+            if (!f && !s) { const bp = i => gp.buttons[i]?.pressed ? 1 : 0; f = bp(12) - bp(13); s = bp(15) - bp(14); }          // (the D-pad walks too: a stick that does not reach the page still leaves a way to move)
             const len = Math.hypot(f, s); if (len > 1) { f /= len; s /= len; }
         }
         if (jumpDown && !g.jumpWas) g.body.jump(6.4);
@@ -558,6 +559,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
                 let nx = g.prevOk.x, nz = g.prevOk.z;
                 if (!blockedAt(r.x, r.y, g.prevOk.z)) { nx = r.x; nz = g.prevOk.z; } else if (!blockedAt(g.prevOk.x, r.y, r.z)) { nx = g.prevOk.x; nz = r.z; }
                 g.body.teleport(nx, nz, r.y, true);
+                if (now() - (g.closedAt || 0) > 3000) { g.closedAt = now(); note(`${g.name.replace(/ \w{1,4}$/, '')}: that way is closed off`); }
             }
         }
         const feet = g.body.feet;

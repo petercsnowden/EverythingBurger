@@ -133,6 +133,7 @@ function loop() {
         if (down && !held[k]) { edge[k] = true; if (i < 10) lastInput = `controller ${g.index + 1} ${BTN[i]}`; }
         held[k] = down;
     }
+    for (const g of gs) { const x = g.axes[0] || 0, y = g.axes[1] || 0; if (Math.hypot(x, y) > 0.5) lastInput = `controller ${g.index + 1} stick ${x.toFixed(1)}, ${y.toFixed(1)}`; }
     for (const k of Object.keys(held)) if (!present.has(+k.split(':')[0])) delete held[k];
     if (frame?.contentWindow) { try { frame.contentWindow.postMessage({ t: 'pads', list: gs.map(copyPad) }, location.origin); } catch (e) { /* fine */ } }
     if (!started) {
