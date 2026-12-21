@@ -349,7 +349,7 @@ function leaveTo(href) {
 {
     const btn = $('leave-btn');
     if (btn) {
-        const to = POTATO ? { label: '\u2190 Back to the museum', href: potatoHref(false) } : PVP ? { label: '\u2190 Back to the museum', href: pvpHref(false) } : IS_MUSEUM ? { label: '\u2190 Back to the room', href: '3d.html' } : { label: 'Leave through the door \u2192', href: 'museum.html' };
+        const to = POTATO ? { label: params.has('couch') ? '\u2190 Back to the lobby' : '\u2190 Back to the museum', href: potatoHref(false) } : PVP ? { label: '\u2190 Back to the museum', href: pvpHref(false) } : IS_MUSEUM ? { label: '\u2190 Back to the room', href: '3d.html' } : { label: 'Leave through the door \u2192', href: 'museum.html' };
         btn.textContent = to.label;
         doorTo = to;
         btn.addEventListener('click', e => { leaveTo((doorTo || to).href); e.currentTarget.blur(); });
