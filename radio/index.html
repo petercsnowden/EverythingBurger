@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="robots" content="noindex">
+    <meta name="theme-color" content="#e6ecea">
+    <title>Radio</title>
+    <link rel="stylesheet" href="radio.css">
+    <link rel="stylesheet" href="more-looks.css">
+    <script>
+        /* Before first paint, so the page never flashes the wrong look. */
+        (function () {
+            var look = new URLSearchParams(location.search).get("look");
+            try { look = look || localStorage.getItem("eb_radio_look"); } catch (e) { /* fine */ }
+            document.documentElement.dataset.look = /^(dial|board|dash|pals|receipt|stretch|bounce)$/.test(look) ? look : "dial";
+        })();
+    </script>
+</head>
+<body>
+    <audio id="audio" preload="none"></audio>
+
+    <!-- LOOK 1: DIAL -->
+    <main class="look dial" data-for="dial">
+        <header class="dial-head">
+            <p class="dial-station" data-bind="station"></p>
+            <p class="dial-status" data-bind="status"></p>
+        </header>
+        <section class="dial-now">
+            <h1 data-bind="title"></h1>
+            <p class="dial-artist" data-bind="artist"></p>
+            <p class="dial-album" data-bind="album"></p>
+        </section>
+        <div class="tuner">
+            <div class="tuner-strip" id="tuner" role="group" aria-label="Stations"></div>
+            <span class="tuner-needle" aria-hidden="true"></span>
+        </div>
+        <button class="dial-play" data-act="toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span data-bind="action"></span></button>
+    </main>
+
+    <!-- LOOK 2: BOARD -->
+    <main class="look board" data-for="board">
+        <h1 class="sr">Stations</h1>
+        <ul id="board"></ul>
+    </main>
+
+    <!-- LOOK 3: DASH -->
+    <main class="look dash" data-for="dash">
+        <img class="dash-art" data-bind="art" alt="">
+        <section class="dash-now">
+            <p class="dash-station"><span data-bind="station"></span><span data-bind="status"></span></p>
+            <h1 data-bind="title"></h1>
+            <p class="dash-artist" data-bind="artist"></p>
+            <p class="dash-album" data-bind="album"></p>
+        </section>
+        <nav class="dash-keys" aria-label="Player">
+            <button data-act="prev" aria-label="Previous station"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z"/></svg></button>
+            <button data-act="toggle" class="dash-play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span class="sr" data-bind="action"></span></button>
+            <button data-act="next" aria-label="Next station"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5H18v14h-2.5zM4 5l10.5 7L4 19z"/></svg></button>
+        </nav>
+    </main>
+
+    <!-- LOOK 4: PALS -->
+    <main class="look pals" data-for="pals">
+        <button class="pal-stage" id="pal" data-act="toggle"></button>
+        <section class="pals-now">
+            <h1 data-bind="title"></h1>
+            <p class="pals-artist" data-bind="artist"></p>
+            <p class="pals-album" data-bind="album"></p>
+        </section>
+        <div class="pals-line" id="pals" role="group" aria-label="Stations"></div>
+    </main>
+
+    <!-- LOOK 5: RECEIPT -->
+    <main class="look receipt" data-for="receipt">
+        <div class="printer"><div class="paper-wrap"><div class="paper" id="paper"></div></div></div>
+        <div class="till">
+            <div class="till-slot" aria-hidden="true"></div>
+            <div class="till-keys" id="till"></div>
+        </div>
+    </main>
+
+    <!-- LOOK 6: STRETCH -->
+    <main class="look stretch" data-for="stretch">
+        <h1 class="sr" data-bind="title"></h1>
+        <button class="stretch-type" id="stretch" data-act="toggle"><span class="sr" data-bind="action"></span></button>
+        <div class="stretch-foot">
+            <p class="stretch-full" id="stretch-full" aria-hidden="true"></p>
+            <p class="stretch-artist" data-bind="artist"></p>
+            <p class="stretch-album" data-bind="album"></p>
+        </div>
+        <div class="stretch-keys">
+            <button class="stretch-play" data-act="toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span class="sr" data-bind="action"></span></button>
+            <div class="stretch-stations" id="stretch-stations" role="group" aria-label="Stations"></div>
+        </div>
+    </main>
+
+    <!-- LOOK 7: BOUNCE -->
+    <main class="look bounce" data-for="bounce">
+        <section class="bounce-now">
+            <h1 data-bind="title"></h1>
+            <p class="bounce-artist" data-bind="artist"></p>
+            <p class="bounce-album" data-bind="album"></p>
+        </section>
+        <div class="pit" id="pit" role="group" aria-label="Stations"></div>
+    </main>
+
+    <!-- Remove this once a look is chosen. -->
+    <nav class="looks" aria-label="Look">
+        <button data-look="dial">Dial</button>
+        <button data-look="board">Board</button>
+        <button data-look="dash">Dash</button>
+        <button data-look="pals">Pals</button>
+        <button data-look="receipt">Receipt</button>
+        <button data-look="stretch">Stretch</button>
+        <button data-look="bounce">Bounce</button>
+    </nav>
+
+    <p class="sr" role="status" id="announce"></p>
+    <script type="module" src="radio.js"></script>
+</body>
+</html>

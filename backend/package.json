@@ -1,0 +1,12 @@
+{
+  "name": "everything-burger-multiplayer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "local": "node dev-server.js"
+  },
+  "devDependencies": { "wrangler": "^4" },
+  "dependencies": { "ws": "^8" }
+}

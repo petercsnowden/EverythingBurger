@@ -2,6 +2,7 @@ import Stripe from "stripe";
 import { buildConfig } from "../shared/config.js";
 import { toErrorResponse } from "../shared/http-error.js";
 import { createSession, readSession, handleWebhook, health } from "../shared/handlers.js";
+import { radioNow } from "../shared/radio.js";
 
 const MAX_BODY_BYTES = 24 * 1024;
 
@@ -52,6 +53,10 @@ function logOrder(record) {
 }
 
 async function route(request, env, url) {
+    if (url.pathname === "/api/radio/now" && request.method === "GET") {
+        return radioNow(url.searchParams.get("station"));
+    }
+
     const config = buildConfig(env);
     const stripe = createStripe(config.stripeSecretKey);
     const { pathname } = url;
@@ -92,6 +97,10 @@ async function route(request, env, url) {
 export default {
     async fetch(request, env) {
         const url = new URL(request.url);
+
+        if (url.pathname === "/radio") {
+            return Response.redirect(new URL("/radio/" + url.search, url).href, 302);
+        }
 
         if (!url.pathname.startsWith("/api/")) {
             /* Assets are served by exact filename, so directory URLs like "/"
