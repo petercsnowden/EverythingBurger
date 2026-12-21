@@ -519,7 +519,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
             if (c.buttons.some(b => b.pressed) || c.axes.some(a => Math.abs(a) > 0.5)) { g.pad = c.index; g.padHint = false; note(`${g.name.replace(/ \w{1,4}$/, '')}'s controller is connected`); return c; }
         }
         if (!g.padHint || (now() - padHintAt > 8000 && !g.out)) {
-            if (now() - padHintAt > 8000) { padHintAt = now(); g.padHint = true; note(`${g.name.replace(/ \w{1,4}$/, '')}: press a button on your controller`); }
+            if (now() - padHintAt > 8000) { padHintAt = now(); g.padHint = true; note(/Xbox/i.test(navigator.userAgent) ? `${g.name.replace(/ \w{1,4}$/, '')}: press a button (if nothing happens, press Menu until it says \u201cUse game controls\u201d)` : `${g.name.replace(/ \w{1,4}$/, '')}: press a button on your controller`); }
         }
         return null;
     }

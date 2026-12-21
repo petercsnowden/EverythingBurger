@@ -27,6 +27,8 @@
     .slot .num { font-size: clamp(40px, 8vh, 62px); font-weight: 700; line-height: 1; }
     .slot .who { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 15px; font-weight: 700; }
     .slot .ready { background: var(--ink); color: #fff; border-radius: 999px; padding: 4px 16px; font-size: 14px; letter-spacing: 2px; font-weight: 700; }
+    #padwarn { max-width: 640px; margin: 0; padding: 10px 18px; font-size: 16px; font-weight: 700; background: #fff; border: 3px solid var(--ink); border-radius: 18px; box-shadow: 3px 4px 0 var(--ink); }
+    #padwarn[hidden] { display: none; }
     #roll { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,.92); border: 3px solid var(--ink); border-radius: 999px; padding: 5px 16px; font-size: 15px; font-weight: 700; }
     #roll kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; font: 700 15px 'Averia Libre', Georgia, serif; background: #fff; border: 2.5px solid var(--ink); border-radius: 7px; box-shadow: 0 2px 0 var(--ink); }
     #go { display: inline-flex; align-items: center; gap: 10px; font: inherit; font-size: clamp(18px, 3vw, 24px); font-weight: 700; background: #e3c78f; color: #6e6455; border: 3px solid var(--ink); border-radius: 999px; box-shadow: 4px 5px 0 var(--ink); padding: 11px 34px; cursor: default; }
@@ -40,7 +42,8 @@
     <p id="sub">Hot potato on one screen</p>
     <div id="slots"></div>
     <button id="go" type="button">Waiting for players…</button>
-    <div id="roll"><kbd>Y</kbd> new name · or tap the face <kbd>B</kbd> leave</div>
+    <div id="roll"><kbd>A</kbd> again: new name <kbd>B</kbd> leave <kbd>X</kbd> start</div>
+    <p id="padwarn" hidden></p>
     <p id="howto">Press <b>A</b> on each controller to join (on a keyboard: <b>Enter</b>, then <b>R</b> for a new name).</p>
 </div>
 <script type="module">
@@ -77,18 +80,30 @@ function start() {
     const own = new URLSearchParams(location.search); for (const k of ['mp', 'room']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, or a private room, can be named in couch.html's own address)
     location.href = 'museum.html?' + q.toString().replace(/potato=1/, 'potato');
 }
+const XBOX = /Xbox/i.test(navigator.userAgent);
+let seenPad = false, noPadSince = performance.now();
+function padWarn(n) {
+    const w = $('padwarn'); if (!w) return;
+    if (n > 0) { seenPad = true; noPadSince = 0; w.hidden = true; return; }
+    if (!noPadSince) noPadSince = performance.now();
+    if (performance.now() - noPadSince > 1500) {
+        w.hidden = false;
+        w.textContent = XBOX ? 'No controller seen. Press the Menu button until it says \u201cUse game controls\u201d, then press A.' : 'No controller seen yet. Press a button on it.';
+    }
+}
 function loop() {
     const gs = pads();
+    if (!started) padWarn(gs.length);
     if (!started) {
         for (const g of gs) {
-            if (isDown(g, 0) && !held['a' + g.index]) join(g.index);
+            if (isDown(g, 0) && !held['a' + g.index]) { const j = players.findIndex(p => p.pad === g.index); if (j >= 0) reroll(j); else join(g.index); }          // (A joins; A again on a seat rolls a new name)
             held['a' + g.index] = isDown(g, 0);
             { const i = players.findIndex(p => p.pad === g.index);
               if (i >= 0 && isDown(g, 3) && !held['y' + g.index]) reroll(i);
               if (i >= 0 && isDown(g, 1) && !held['b' + g.index]) leave(i);
               held['y' + g.index] = isDown(g, 3); held['b' + g.index] = isDown(g, 1); }
-            if (isDown(g, 9) && !held['m' + g.index] && players.some(p => p.pad === g.index)) start();
-            held['m' + g.index] = isDown(g, 9);
+            if ((isDown(g, 9) && !held['m' + g.index] || isDown(g, 2) && !held['x' + g.index]) && players.some(p => p.pad === g.index)) start();          // (Menu starts, and so does X: on the Xbox, Menu is the browser's own "use game controls" switch)
+            held['m' + g.index] = isDown(g, 9); held['x' + g.index] = isDown(g, 2);
         }
     }
     requestAnimationFrame(loop);
