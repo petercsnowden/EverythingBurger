@@ -164,6 +164,7 @@ addEventListener('error', e => { if (OOM_TEXT.test(String(e.message || ''))) low
 addEventListener('unhandledrejection', e => { if (OOM_TEXT.test(String(e.reason?.message ?? e.reason ?? ''))) lowMemory('rejection'); });
 const LITE = (isTouch || iPadOS || XBOX || insideLaptop || LOWMEM || params.has('lite')) && !params.has('hd');
 const LITE_NOW = () => LITE;
+const COUCH_PHONE = params.has('couch') && (isTouch || iPadOS);          // couch play on a phone or an iPad: no weather and no music (less memory); the sound effects stay
 const CRUMB_KEY = 'eb_crumb' + (params.get('pad') ?? (params.has('follow') ? 'f' : ''));          // (couch play: every player's page keeps its own note; they share one tab's storage)
 const FOLLOW = params.has('follow');                 // couch play: a player who is only steered here, their picture shown on the first player's page: nothing is drawn
 /* A device that gets its page killed shortly after starting (not enough memory) is switched to the lightest setting by itself, for this visit only. Other devices keep the normal setting. */
@@ -1434,8 +1435,8 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Mirror unavailable:', e); }
         }
         if (!IS_MUSEUM && mp) { try { const { loadWornTies } = await import('./ties.js'); loadWornTies({ THREE, mp, loader }); } catch (e) { console.warn('Worn ties unavailable:', e); } }      // (the room has no rack, but you keep your tie on)
-        // weather (museum only): the same for everyone, taken from the clock. Not on the Xbox: it stays a clear day there (less memory)
-        if (IS_MUSEUM && !XBOX) {
+        // weather (museum only): the same for everyone, taken from the clock. Not on the Xbox, nor in couch play on a phone: it stays a clear day there (less memory)
+        if (IS_MUSEUM && !XBOX && !COUCH_PHONE) {
             try {
                 const { createWeather } = await import('./weather.js');
                 weather = createWeather({ THREE, scene, camera, phys, forceNight: PVP ? 1 : null, skyDomes: skyDome, getPT: () => PT, onDim: d => { weatherDim = d.cloud; weatherDark = d.dark; weatherNight = d.night; applyLights(); } });
@@ -1562,7 +1563,7 @@ function enter() {
     try { if (sessionStorage.getItem('eb_lowmsg') === '1') { sessionStorage.removeItem('eb_lowmsg'); setTimeout(() => toast('Your device ran low on memory, so this is running in the lightest mode.', 5000), 1500); } } catch { /* fine */ }
     if (isTouch && fsSupported && !params.has('nofs')) goFullscreen(true);
     sfx.start(); sfx.play('enter');
-    sfx.loop(POTATO ? 'music_potato' : PVP ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);
+    if (!COUCH_PHONE) sfx.loop(POTATO ? 'music_potato' : PVP ? 'music_pvp' : IS_MUSEUM ? 'music_museum' : 'music_room', true);          // (no music in couch play on a phone)
     $('intro').classList.add('hidden');
     entered = true;
     mp?.start();
