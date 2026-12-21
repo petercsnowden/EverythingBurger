@@ -48,7 +48,6 @@
     <div id="slots"></div>
     <button id="go" type="button">Waiting for players…</button>
     <div id="roll"><kbd>A</kbd> join, again for a new name <kbd>B</kbd> leave <kbd>X</kbd> start</div>
-    <p id="padinfo"></p>
     <p id="howto">Press <b>A</b> on each controller to join (on a keyboard: <b>Enter</b>, then <b>R</b> for a new name).</p>
 </div>
 <script type="module">
@@ -56,18 +55,17 @@ import { randomName, faceSvg, FACE_KINDS } from './welcome.js';
 import { livePads, copyPad, IS_XBOX } from './padhub.js';
 /* The sofa page owns the controllers for the whole session. It stays open, shows the game in a frame (so the browser's controller mode and the controller numbers never start over), and
    posts every frame's controller state to that frame (see padhub.js). */
-let TAG = Math.random().toString(36).slice(2, 4);          // (names in a room must be different: a new tag for every game keeps two sofas, and two rounds, from clashing)
 const players = [];                        // { pad: gamepad index, or -1 for the keyboard }
-let started = false, frame = null, held = {}, present = new Set(), seatSig = '', noPadSince = performance.now(), missSince = 0, lastInput = '';
+let started = false, frame = null, held = {}, present = new Set(), seatSig = '', noPadSince = performance.now(), missSince = 0;
 const $ = id => document.getElementById(id);
-const BTN = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu'];
 const PAD_SVG = c => `<svg width="56" height="38" viewBox="0 0 44 30" aria-hidden="true"><path d="M12 4h20c5 0 8 3 9 9l2 9c1 4-3 6-6 3l-5-5H12l-5 5c-3 3-7 1-6-3l2-9c1-6 4-9 9-9z" fill="none" stroke="${c}" stroke-width="2.6" stroke-linejoin="round"/><path d="M13 11v6M10 14h6" stroke="${c}" stroke-width="2.4" stroke-linecap="round"/><circle cx="29" cy="11" r="1.9" fill="${c}"/><circle cx="33" cy="15" r="1.9" fill="${c}"/></svg>`;
 const SLOT_COLOURS = ['#ff7aa8', '#7fe3f2', '#ffd75e', '#9be37a'];          // (a seat's colour in the lobby; the in-game outline colours come from the server)
 const REFRESH = '<svg viewBox="0 0 32 32" width="13" height="13" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M26 15a10 10 0 1 0-2.5 7.5"/><path d="M26 6v9h-9"/></svg>';
 const XBOX_TIP = 'Hold the Menu button, pick \u201cUse game controls\u201d with the left stick, then press A.';
+const freshName = () => { let n; do n = randomName(16); while (players.some(p => p.name === n)); return n; };          // (names in a room must be different: no two seats here share one)
 const pickKind = () => FACE_KINDS[Math.floor(Math.random() * FACE_KINDS.length)];
 const seatOff = p => p.pad >= 0 && !present.has(p.pad);          // (a seat whose controller the browser cannot see right now)
-function reroll(i) { const p = players[i]; if (!p) return; p.name = randomName(16); let k = p.kind; while (k === p.kind) k = pickKind(); p.kind = k; drawLobby(i); }
+function reroll(i) { const p = players[i]; if (!p) return; p.name = freshName(); let k = p.kind; while (k === p.kind) k = pickKind(); p.kind = k; drawLobby(i); }
 function leave(i) { if (players[i]) { players.splice(i, 1); drawLobby(); } }
 function drawLobby(spinIdx = -1) {
     $('slots').innerHTML = [0, 1, 2, 3].map(i => players[i]
@@ -86,14 +84,14 @@ function join(pad) {
         if (lost >= 0) { players[lost].pad = pad; drawLobby(); return; }
     }
     if (players.length >= 4 || players.some(p => p.pad === pad)) return;
-    const p = { pad, name: randomName(16), kind: pickKind() };
+    const p = { pad, name: freshName(), kind: pickKind() };
     if (pad < 0) players.unshift(p); else players.push(p);          // (a keyboard player is always the first: the keyboard goes with the main view)
     drawLobby();
 }
 function start() {
-    if (!players.length || started) return; started = true; TAG = Math.random().toString(36).slice(2, 4);
+    if (!players.length || started) return; started = true;
     /* Everybody plays on ONE page: the first player's. The other controllers drive extra characters inside it (see potatogame.js). */
-    const q = new URLSearchParams({ potato: '1', enter: '1', nolock: '1', hub: '1', pname: `${players[0].name.slice(0, 16)} ${TAG}`, ctag: TAG, cnames: players.map(p => p.name).join('|'), couch: players.map(p => p.pad >= 0 ? String(p.pad) : 'k').join(',') });
+    const q = new URLSearchParams({ potato: '1', enter: '1', nolock: '1', hub: '1', pname: players[0].name.slice(0, 20), cnames: players.map(p => p.name).join('|'), couch: players.map(p => p.pad >= 0 ? String(p.pad) : 'k').join(',') });
     const own = new URLSearchParams(location.search); for (const k of ['mp', 'room']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, or a private room, can be named in couch.html's own address)
     frame = document.createElement('iframe'); frame.id = 'game'; frame.setAttribute('allow', 'gamepad *; autoplay; fullscreen; clipboard-write');
     frame.addEventListener('load', () => { try { frame.contentWindow.focus(); } catch (e) { /* fine */ } });
@@ -119,9 +117,6 @@ function updateWarn(gs) {
         if (lost.length && performance.now() - missSince > 1500) msg = `Player ${lost.map(([, i]) => i + 1).join(' and ')}: your controller is not reaching the game. ${IS_XBOX ? XBOX_TIP : 'Press a button on it.'}`;
     }
     if (w.textContent !== msg) w.textContent = msg; w.hidden = !msg;
-    const info = $('padinfo');
-    const txt = `Controllers the browser can see: ${gs.length}${gs.length ? ' (' + gs.map(g => '#' + g.index + (g.mapping && g.mapping !== 'standard' ? ' non-standard' : '')).join(', ') + ')' : ''}${lastInput ? ' \u00b7 last press: ' + lastInput : ''}`;
-    if (info.textContent !== txt) info.textContent = txt;
 }
 function loop() {
     const gs = livePads();
@@ -130,10 +125,9 @@ function loop() {
     const edge = {};
     for (const g of gs) for (let i = 0; i < 12; i++) {
         const k = g.index + ':' + i, down = !!g.buttons[i]?.pressed;
-        if (down && !held[k]) { edge[k] = true; if (i < 10) lastInput = `controller ${g.index + 1} ${BTN[i]}`; }
+        if (down && !held[k]) edge[k] = true;
         held[k] = down;
     }
-    for (const g of gs) { const x = g.axes[0] || 0, y = g.axes[1] || 0; if (Math.hypot(x, y) > 0.5) lastInput = `controller ${g.index + 1} stick ${x.toFixed(1)}, ${y.toFixed(1)}`; }
     for (const k of Object.keys(held)) if (!present.has(+k.split(':')[0])) delete held[k];
     if (frame?.contentWindow) { try { frame.contentWindow.postMessage({ t: 'pads', list: gs.map(copyPad) }, location.origin); } catch (e) { /* fine */ } }
     if (!started) {

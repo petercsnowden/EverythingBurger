@@ -1,5 +1,6 @@
 import { createFlipClock } from './flipclock.js';
 import { getPads, getPad, HUB } from './padhub.js';
+import { randomName } from './welcome.js';
 /* Hot potato: the museum seen from above, with a game that never stops (see multiplayer-server/potato-logic.js for the rules).
    This file is the page's half: the doorway on the far tower, the overhead camera, the random-pick animation, the potato over a holder's head,
    the explosions, the scoreboard text, the see-through outlines, and the rule that nobody may go indoors (except through the domed tower). */
@@ -88,6 +89,8 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     const flip = createFlipClock('Next game in'), winEl = mk('pt-win');
     winEl.style.display = 'none';
     const top = mk('pt-top'), pickEl = mk('pt-pick'), roster = mk('pt-roster'), feed = mk('pt-feed'), vig = mk('pt-vig');
+    const fuse = createFlipClock('', { inline: true }), topBody = document.createElement('div');          // (the countdown in the top card is a flip clock too)
+    topBody.style.display = 'contents'; top.append(fuse.el, topBody);
     const note = text => {
         const d = document.createElement('div'); d.textContent = text; feed.append(d);
         while (feed.children.length > 5) feed.firstChild.remove();
@@ -482,6 +485,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     function guestPlace(g, spot, jitter = 0.5) { g.body.teleport(spot[0] + (Math.random() - 0.5) * jitter, spot[2] + (Math.random() - 0.5) * jitter, spot[1] + 0.1); g.safe = { x: spot[0], z: spot[2], y: spot[1] }; g.prevOk = null; }
     function guestOut(g) { const inPlay = g.phase === 'pick' || g.phase === 'play' || g.phase === 'boom'; g.out = inPlay && g.id != null && !g.alive.has(g.id); }
     function guestMsg(g, m) {
+        if (m.t === 'taken') { g.name = randomName(16); try { g.ws?.send(JSON.stringify({ t: 'hello', name: g.name })); } catch { /* fine */ } return; }          // (somebody in the room already has that name: take another and say hello again)
         if (m.t === 'welcome') { g.id = m.id; mp.markLocal(m.id); return; }
         if (m.t !== 'potato') return;
         if (m.op === 'state') {
@@ -517,10 +521,10 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         const list = getPads();
         for (const c of list) {
             if (!c?.connected || c.index === g.pad || padTaken(c.index)) continue;
-            if (c.buttons.some(b => b.pressed) || c.axes.some(a => Math.abs(a) > 0.5)) { g.pad = c.index; g.padHint = false; note(`${g.name.replace(/ \w{1,4}$/, '')}'s controller is connected`); return c; }
+            if (c.buttons.some(b => b.pressed) || c.axes.some(a => Math.abs(a) > 0.5)) { g.pad = c.index; g.padHint = false; note(`${g.name}'s controller is connected`); return c; }
         }
         if (!g.padHint || (now() - padHintAt > 8000 && !g.out)) {
-            if (now() - padHintAt > 8000) { padHintAt = now(); g.padHint = true; if (!HUB) note(/Xbox/i.test(navigator.userAgent) ? `${g.name.replace(/ \w{1,4}$/, '')}: press a button (if nothing happens, press Menu until it says \u201cUse game controls\u201d)` : `${g.name.replace(/ \w{1,4}$/, '')}: press a button on your controller`); }
+            if (now() - padHintAt > 8000) { padHintAt = now(); g.padHint = true; if (!HUB) note(/Xbox/i.test(navigator.userAgent) ? `${g.name}: press a button (if nothing happens, press Menu until it says \u201cUse game controls\u201d)` : `${g.name}: press a button on your controller`); }
         }
         return null;
     }
@@ -559,7 +563,7 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
                 let nx = g.prevOk.x, nz = g.prevOk.z;
                 if (!blockedAt(r.x, r.y, g.prevOk.z)) { nx = r.x; nz = g.prevOk.z; } else if (!blockedAt(g.prevOk.x, r.y, r.z)) { nx = g.prevOk.x; nz = r.z; }
                 g.body.teleport(nx, nz, r.y, true);
-                if (now() - (g.closedAt || 0) > 3000) { g.closedAt = now(); note(`${g.name.replace(/ \w{1,4}$/, '')}: that way is closed off`); }
+                if (now() - (g.closedAt || 0) > 3000) { g.closedAt = now(); note(`${g.name}: that way is closed off`); }
             }
         }
         const feet = g.body.feet;
@@ -581,9 +585,9 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         guests.push(g); guestConnect(g);
     }
     try {
-        const cq = new URLSearchParams(location.search), list = (cq.get('couch') || '').split(',').filter(Boolean), tag = (cq.get('ctag') || '').slice(0, 4);
+        const cq = new URLSearchParams(location.search), list = (cq.get('couch') || '').split(',').filter(Boolean);
         const cn = (cq.get('cnames') || '').split('|');
-        if (mp && phys?.makeGuest) list.slice(1).forEach((e, i) => { const pad = parseInt(e, 10); if (Number.isInteger(pad)) addGuest(pad, `${(cn[i + 1] || `Player ${i + 2}`).slice(0, 16)}${tag ? ' ' + tag : ''}`); });
+        if (mp && phys?.makeGuest) list.slice(1).forEach((e, i) => { const pad = parseInt(e, 10); if (Number.isInteger(pad)) addGuest(pad, (cn[i + 1] || `Player ${i + 2}`).slice(0, 20)); });
     } catch (e) { console.warn('Couch guests unavailable:', e); }
 
     /* ---------------------------------------------------------------- text on the page */
@@ -608,9 +612,10 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         flip.show(phase === 'break' && !winShow); if (phase === 'break' && !winShow) flip.set(msLeft() / 1000);
         if (spectating && !wasOut) { try { dispatchEvent(new CustomEvent('eb-sticker', { detail: 5 })); } catch { /* fine */ } }
         wasOut = spectating;
-        top.className = (phase === 'break' ? 'none ' : '') + cls.trim();
-        const html = (phase === 'break' || (!big && !mid && !sm)) ? '' : `${big ? `<div class="big">${big}</div>` : ''}<div class="txt"><div class="mid">${mid}</div><div class="sm">${sm}</div></div>`;
-        if (top.dataset.h !== html) { top.dataset.h = html; top.innerHTML = html; }
+        const html = (phase === 'break' || (!big && !mid && !sm)) ? '' : `<div class="txt"><div class="mid">${mid}</div><div class="sm">${sm}</div></div>`;
+        top.className = (!html ? 'none ' : '') + cls.trim();
+        if (topBody.dataset.h !== html) { topBody.dataset.h = html; topBody.innerHTML = html; }
+        fuse.show(!!html && !!big); if (big) { fuse.set(secs); fuse.setHot(phase === 'play' && secs <= 5); }
         vig.classList.toggle('on', phase === 'play' && mine && secs <= 8);
         // the list of who is still in
         const rows = [...(phase === 'pick' || phase === 'play' || phase === 'boom' ? alive : [])].sort((a, b) => a - b).map(id => `<div class="${holders.has(id) ? 'h' : ''}" style="border-left: 7px solid #${colourOf(id).toString(16).padStart(6, '0')}"><span>${nameOf(id).replace(/</g, '&lt;')}</span><span>${holders.has(id) ? '\ud83e\udd54' : ''}</span></div>`).join('');
@@ -648,5 +653,5 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         safe = { x: s[0], z: s[2], y: s[1] };
         if (!spectating && iAmIn() && phase === 'play') { mp?.sendPotatoFall?.(); sfx.play('fall'); }
     }
-    return { update, cam: camPlace, onFall, get spectating() { return spectating; }, get phase() { return phase; }, dispose() { st.remove(); for (const e of [top, pickEl, roster, feed, vig, winEl]) e.remove(); flip.remove(); } };
+    return { update, cam: camPlace, onFall, get spectating() { return spectating; }, get phase() { return phase; }, dispose() { st.remove(); for (const e of [top, pickEl, roster, feed, vig, winEl, fuse.el]) e.remove(); flip.remove(); } };
 }

@@ -12,7 +12,7 @@ export const POTATO = {
     minPlayers: 2,
     twoAbove: 10,             // more than this many at the start of a game: two potatoes...
     oneAtOrBelow: 8,          // ...until this many are left
-    passRange: 2.6,           // metres (sideways) between two players for a hand-over
+    passRange: 1.7,           // metres (sideways) between two players for a hand-over: close enough to nearly touch
     passHeight: 3.2,          // metres (up/down)
     passGapMs: 1400,          // somebody who has just been handed it can't hand it on at once...
     noBackMs: 2600,           // ...and can't give it straight back to the one who gave it
