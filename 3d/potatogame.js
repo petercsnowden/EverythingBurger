@@ -486,6 +486,10 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     }
 
     /* ---------------------------------------------------------------- every frame */
+    /* couch play (couch.html): everyone shares the first player's screen, so the other players' keys follow that screen's camera, not their own hidden one */
+    const couchQ = new URLSearchParams(location.search), couchLead = couchQ.has('lead');
+    let extYaw = null;
+    if (couchQ.has('follow')) addEventListener('message', e => { if (e.source === parent && e.data?.t === 'camyaw' && Number.isFinite(e.data.yaw)) extYaw = e.data.yaw; });
     let clock = 0, heading = 0, hPrev = null;
     mp?.setPoseSource?.(() => ({ x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: heading, pitch: 0 }));           // other players see where your head is, and the way it faces
     function updateHeading(dt) {                                       // the head turns the way you are going
@@ -497,7 +501,8 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     }
     function update(dt) {
         clock += dt;
-        player.yaw = camYaw; player.pitch = 0; updateHeading(dt);                        // (the keys follow the camera: forward is up the screen)
+        if (couchLead) { try { parent.postMessage({ t: 'camyaw', yaw: camYaw }, '*'); } catch { /* fine */ } }
+        player.yaw = extYaw ?? camYaw; player.pitch = 0; updateHeading(dt);                        // (the keys follow the camera: forward is up the screen)
         if (!spectating && mp?.self?.photoShow) mp.self.photoShow(true, player.pos, heading, 0, 0);         // you are in the picture too: your own head, drawn at your eyes
         else mp?.self?.photoShow?.(false);
         enforce(dt);

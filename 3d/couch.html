@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Couch play · Everything Burger</title>
+<style>
+    :root { --ink: #1c1814; --cream: #FFF2CF; --orange: #FF6031; --blue: #95D4F0; }
+    html, body { margin: 0; height: 100%; background: #0d0d0d; color: var(--ink); font-family: 'Averia Libre', Georgia, serif; overflow: hidden; }
+    #lobby { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+    #card { background: var(--cream); border: 4px solid var(--ink); border-radius: 18px 24px 16px 22px; box-shadow: 8px 10px 0 var(--ink); padding: 28px 40px 30px; width: min(92vw, 760px); text-align: center; }
+    h1 { margin: 0 0 4px; font-size: 44px; }
+    p { margin: 6px 0; font-size: 20px; }
+    #slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 20px 0 16px; }
+    .slot { border: 3px dashed var(--ink); border-radius: 14px; padding: 18px 6px; font-size: 18px; opacity: .55; min-height: 64px; display: flex; flex-direction: column; justify-content: center; }
+    .slot.on { border-style: solid; background: var(--blue); opacity: 1; font-weight: 700; }
+    .slot small { font-weight: 400; font-size: 14px; display: block; margin-top: 4px; }
+    #games { display: flex; justify-content: center; gap: 12px; margin: 14px 0; }
+    .game { border: 3px solid var(--ink); border-radius: 12px; padding: 10px 16px; font-size: 20px; background: #fff; }
+    .game.sel { background: var(--orange); color: #fff; box-shadow: 3px 4px 0 var(--ink); }
+    #go { margin-top: 12px; font-size: 22px; font-weight: 700; }
+    #go.ready { color: var(--orange); }
+    #stage { position: fixed; inset: 0; display: none; background: #000; }
+    #stage iframe { position: absolute; border: 0; background: #000; }
+    #stage .tag { position: absolute; z-index: 5; left: 8px; top: 6px; font: 700 13px sans-serif; color: #fff; background: rgba(0,0,0,.55); padding: 2px 8px; border-radius: 8px; pointer-events: none; }
+    #hint { position: fixed; left: 0; right: 0; bottom: 4px; text-align: center; font: 12px sans-serif; color: rgba(255,255,255,.7); z-index: 6; pointer-events: none; display: none; }
+</style>
+</head>
+<body>
+<div id="lobby"><div id="card">
+    <h1>Couch play</h1>
+    <p>Hot potato on one screen: up to four players, one controller each.</p>
+    <div id="slots"></div>
+    <p>Press <b>A</b> on each controller to join (on a keyboard: <b>Enter</b>).</p>
+    <p id="go">Waiting for players\u2026</p>
+</div></div>
+<div id="stage"></div>
+<div id="hint">Hold View + Menu on any controller (or press Esc) to go back to the lobby</div>
+<script>
+try { navigator.gamepadInputEmulation = 'gamepad'; } catch (e) { /* (the Xbox browser: the page gets the controllers itself) */ }
+const players = [];                        // { pad: gamepad index, or -1 for the keyboard }
+let started = false, frames = [], held = {};
+const $ = id => document.getElementById(id);
+const pads = () => { try { return [...navigator.getGamepads()].filter(Boolean); } catch (e) { return []; } };
+const isDown = (g, i) => !!g.buttons[i]?.pressed;
+function drawLobby() {
+    $('slots').innerHTML = [0, 1, 2, 3].map(i => players[i] ? `<div class="slot on">Player ${i + 1}<small>${players[i].pad >= 0 ? 'Controller ' + (players[i].pad + 1) : 'Keyboard'}</small></div>` : `<div class="slot">Player ${i + 1}<small>press A</small></div>`).join('');
+    $('go').textContent = players.length ? `Press Menu (or Enter) to start with ${players.length} player${players.length > 1 ? 's' : ''}` : 'Waiting for players\u2026';
+    $('go').className = players.length ? 'ready' : '';
+}
+function join(pad) { if (players.length >= 4 || players.some(p => p.pad === pad)) return; players.push({ pad }); drawLobby(); }
+function start() {
+    if (!players.length || started) return; started = true;
+    $('lobby').style.display = 'none'; $('stage').style.display = 'block'; $('hint').style.display = 'block';
+    players.forEach((p, i) => {                       // the first player's page fills the screen and shows everybody; the others run beside it, out of sight, each steered by its own controller
+        const f = document.createElement('iframe');
+        f.style.cssText = i === 0 ? 'left:0;top:0;width:100%;height:100%' : 'right:0;bottom:0;width:32px;height:32px;opacity:.02;pointer-events:none';
+        f.allow = 'gamepad; autoplay; fullscreen';
+        const q = new URLSearchParams({ potato: '1', split: '1', xbox: '1', nolock: '1', enter: '1', pname: 'Player ' + (i + 1) });
+        q.set(i === 0 ? 'lead' : 'follow', '1');
+        const own = new URLSearchParams(location.search); for (const k of ['mp', 'room']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, or a private room, can be named in couch.html's own address)
+        if (p.pad >= 0) q.set('pad', String(p.pad)); if (i > 0) q.set('nosound', '1');
+        f.src = 'museum.html?' + q.toString().replace(/potato=1/, 'potato');
+        $('stage').append(f); frames.push(f);
+    });
+    (frames[players.findIndex(p => p.pad < 0)] || frames[0])?.focus();
+}
+function loop() {
+    const gs = pads();
+    if (!started) {
+        for (const g of gs) {
+            if (isDown(g, 0) && !held['a' + g.index]) join(g.index);
+            held['a' + g.index] = isDown(g, 0);
+            if (isDown(g, 9) && !held['m' + g.index] && players.some(p => p.pad === g.index)) start();
+            held['m' + g.index] = isDown(g, 9);
+        }
+    } else {
+        for (const g of gs) { if (isDown(g, 8) && isDown(g, 9)) location.reload(); }
+        players.forEach((p, i) => {                                // each controller's state goes to its own player's screen
+            if (p.pad < 0) return; const g = gs.find(x => x.index === p.pad), w = frames[i]?.contentWindow; if (!g || !w) return;
+            w.postMessage({ t: 'pad', i: p.pad, axes: [...g.axes], buttons: g.buttons.map(b => ({ pressed: b.pressed, value: b.value })) }, '*');
+        });
+    }
+    requestAnimationFrame(loop);
+}
+addEventListener('message', e => {                  // the first player's camera direction goes to the other players; a player leaving takes everybody back to the lobby
+    if (!started) return;
+    if (e.data?.t === 'camyaw' && e.source === frames[0]?.contentWindow) frames.slice(1).forEach(f => f.contentWindow?.postMessage(e.data, '*'));
+    if (e.data?.t === 'leave') location.reload();
+});
+addEventListener('keydown', e => {
+    if (e.code === 'Escape' && started) { location.reload(); return; }
+    if (started) return;
+    if (e.code === 'Enter') { if (!players.some(p => p.pad < 0)) join(-1); else start(); }
+});
+drawLobby(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>

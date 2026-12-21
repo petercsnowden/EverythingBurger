@@ -333,6 +333,7 @@ function potatoHref(on) {                                  // the museum's addre
     return 'museum.html' + (t ? '?' + t : '');
 }
 function leaveTo(href) {
+    if (params.has('split')) { try { parent.postMessage({ t: 'leave' }, '*'); } catch { /* fine */ } return; }          // (couch play: everyone goes back to the sofa lobby together)
     sfx.play('door');
     phys?.release();
     if (document.pointerLockElement) document.exitPointerLock();
@@ -1529,7 +1530,7 @@ function enter() {
     entered = true;
     mp?.start();
     touchUI?.coach();
-    if (XBOX && !document.fullscreenElement) { try { document.documentElement.requestFullscreen?.().catch?.(() => {}); } catch { /* fine */ } }          // (the Xbox browser: the whole screen for the game)
+    if (XBOX && !params.has('split') && !document.fullscreenElement) { try { document.documentElement.requestFullscreen?.().catch?.(() => {}); } catch { /* fine */ } }          // (the Xbox browser: the whole screen for the game)
     if (!isTouch && !params.has('nolock')) {
         try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag-to-look still works */ }
     }

@@ -133,6 +133,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         enterBtn.before(row);
     }
     try { if (nameInput) nameInput.value = localStorage.getItem(MULTIPLAYER.nameKey) || ''; } catch { /* storage unavailable */ }
+    try { const pn = params.get('pname'); if (pn && nameInput) nameInput.value = pn.slice(0, 20); } catch { /* fine */ }          // (couch play gives each person on the sofa a name)
     const myName = () => (nameInput?.value || '').trim().slice(0, 20);
     const saveName = () => { try { localStorage.setItem(MULTIPLAYER.nameKey, myName()); } catch { /* storage unavailable */ } };
 
