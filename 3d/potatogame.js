@@ -1,4 +1,5 @@
 import { createFlipClock } from './flipclock.js';
+import { getPads, getPad, HUB } from './padhub.js';
 /* Hot potato: the museum seen from above, with a game that never stops (see multiplayer-server/potato-logic.js for the rules).
    This file is the page's half: the doorway on the far tower, the overhead camera, the random-pick animation, the potato over a holder's head,
    the explosions, the scoreboard text, the see-through outlines, and the rule that nobody may go indoors (except through the domed tower). */
@@ -513,18 +514,18 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     function leadPadIndex() { try { return window.__couchLeadPad ?? -1; } catch { return -1; } }
     let padHintAt = 0;
     function claimPad(g) {
-        const list = navigator.getGamepads?.() ?? [];
+        const list = getPads();
         for (const c of list) {
             if (!c?.connected || c.index === g.pad || padTaken(c.index)) continue;
             if (c.buttons.some(b => b.pressed) || c.axes.some(a => Math.abs(a) > 0.5)) { g.pad = c.index; g.padHint = false; note(`${g.name.replace(/ \w{1,4}$/, '')}'s controller is connected`); return c; }
         }
         if (!g.padHint || (now() - padHintAt > 8000 && !g.out)) {
-            if (now() - padHintAt > 8000) { padHintAt = now(); g.padHint = true; note(/Xbox/i.test(navigator.userAgent) ? `${g.name.replace(/ \w{1,4}$/, '')}: press a button (if nothing happens, press Menu until it says \u201cUse game controls\u201d)` : `${g.name.replace(/ \w{1,4}$/, '')}: press a button on your controller`); }
+            if (now() - padHintAt > 8000) { padHintAt = now(); g.padHint = true; if (!HUB) note(/Xbox/i.test(navigator.userAgent) ? `${g.name.replace(/ \w{1,4}$/, '')}: press a button (if nothing happens, press Menu until it says \u201cUse game controls\u201d)` : `${g.name.replace(/ \w{1,4}$/, '')}: press a button on your controller`); }
         }
         return null;
     }
     function guestUpdate(g, dt) {
-        let gp = navigator.getGamepads?.()[g.pad];
+        let gp = getPad(g.pad);
         if (!gp?.connected) gp = claimPad(g);          // (a controller the page cannot see yet, or one that came back under another number: take the next one that is being used)
         let f = 0, s = 0, jumpDown = false;
         if (gp?.connected && !g.out) {

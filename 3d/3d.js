@@ -1,4 +1,5 @@
 import { createGamepad } from './gamepad.js';
+import { getPads, HUB } from './padhub.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { applyDomeGradient } from './skygradient.js';
@@ -337,11 +338,12 @@ function potatoHref(on) {                                  // the museum's addre
     return 'museum.html' + (t ? '?' + t : '');
 }
 function leaveTo(href) {
-    if (params.has('couch')) href = 'couch.html';          // (couch play: everybody goes back to the sofa lobby together)          // (couch play: everyone goes back to the sofa lobby together)
+    if (params.has('couch')) href = 'couch.html';          // (couch play: everybody goes back to the sofa lobby together)
     sfx.play('door');
     phys?.release();
     if (document.pointerLockElement) document.exitPointerLock();
     $('fade')?.classList.add('on');
+    if (HUB && params.has('couch')) { setTimeout(() => { try { window.parent.postMessage({ t: 'couch-back' }, location.origin); } catch { location.href = href; } }, 480); return; }          // (the sofa page shows this game in a frame: it takes the frame away, and everybody is still on the sofa)
     setTimeout(() => { location.href = href; }, 480);
 }
 {
@@ -1679,7 +1681,7 @@ document.addEventListener('pointerlockchange', () => {
         let n = items.length;
         const extra = [];
         if (isTouch) extra.push(list('On a touch screen', n++, [['Left thumb', 'Walk'], ['Right thumb', 'Look around'], ['Tap', 'Shove, or open a photo'], ['Hold on right', 'Draw the bow, let go to shoot'], ['Carry', 'Hold to carry or use'], ['Ball', 'Throw a ball'], ['Photo', 'Take a photo'], ['More', 'Faces, album and the rest']]));
-        if (pad?.used || [...(navigator.getGamepads?.() ?? [])].some(Boolean)) extra.push(list('Controller', n++, [['Left stick', 'Walk'], ['Right stick', 'Look'], ['A', 'Jump'], ['B', 'Kneel (hold)'], ['X', 'Use / sit'], ['Y', 'Pick up (hold)'], ['RT', 'Shove / draw the bow'], ['LT', 'Put the bow away'], ['LB', 'Throw a ball'], ['RB', 'Take a photo'], ['D-pad', 'Left / up / right: happy, angry, laughing'], ['D-pad down', 'This list'], ['View', 'Photo album'], ['Menu', 'Camera settings, or through a door'], ['R3', 'Conga line']]));
+        if (pad?.used || getPads().length > 0) extra.push(list('Controller', n++, [['Left stick', 'Walk'], ['Right stick', 'Look'], ['A', 'Jump'], ['B', 'Kneel (hold)'], ['X', 'Use / sit'], ['Y', 'Pick up (hold)'], ['RT', 'Shove / draw the bow'], ['LT', 'Put the bow away'], ['LB', 'Throw a ball'], ['RB', 'Take a photo'], ['D-pad', 'Left / up / right: happy, angry, laughing'], ['D-pad down', 'This list'], ['View', 'Photo album'], ['Menu', 'Camera settings, or through a door'], ['R3', 'Conga line']]));
         const grid = (isTouch ? extra.splice(0, 1) : []);
         html += `<div class="hp-grid">${grid.join('')}${items.map((it, i) => sq(it[0], i, it[1], it[2])).join('')}${extra.join('')}</div>`;
         card.innerHTML = html;

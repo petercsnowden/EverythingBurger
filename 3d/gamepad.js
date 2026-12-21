@@ -10,6 +10,7 @@
      View  photo album (L)            Menu  camera settings (and back, in menus)
      R3  conga line (J)
 */
+import { getPads, getPad, IS_XBOX, HUB } from './padhub.js';
 const DEAD = 0.2;
 /* Couch play (couch.html): each player's screen is its own page inside a split screen, and the page above reads the controllers and passes each one its controller's state (?pad=0, ?pad=1 ...). */
 const SPLIT_PAD = (() => { const m = location.search.match(/[?&]pad=(\d+)/); return m ? +m[1] : -1; })();
@@ -24,6 +25,8 @@ const BUTTON_KEYS = { 0: 'Space', 1: 'ShiftLeft', 2: 'KeyE', 3: 'KeyG', 4: 'KeyQ
 export function createGamepad({ menuOpen, look, fire, cancelBow, openHelp, openMenu, toast = () => {} }) {
     try { navigator.gamepadInputEmulation = 'gamepad'; } catch { /* (the Xbox browser: let the page have the controller instead of a mouse pointer) */ }
     const move = { f: 0, s: 0 };
+    /* The Xbox browser only hands a page its controllers in "Use game controls" mode, which the player switches on by HOLDING Menu (a page cannot do it). If nothing shows up, say so once. */
+    if (IS_XBOX && !HUB && COUCH_PAD === -1 && SPLIT_PAD < 0) setTimeout(() => { if (!used && !getPads().length) toast('Using a controller? Hold the Menu button, choose \u201cUse game controls\u201d, then press A.', 7000); }, 12000);
     let used = false, pad = null, prev = [], focusEl = null, navT = 0, wasMenu = false, lastName = '';
     const style = document.createElement('style');
     style.textContent = '.pad-focus { outline: 4px solid #FF6031 !important; outline-offset: 3px !important; border-radius: 6px; box-shadow: 0 0 0 7px rgba(255,255,255,.85) !important; }';
@@ -75,7 +78,7 @@ export function createGamepad({ menuOpen, look, fire, cancelBow, openHelp, openM
     }
 
     function update(dt) {
-        const pads = SPLIT_PAD >= 0 ? (splitSnap ? [{ connected: true, axes: splitSnap.axes, buttons: splitSnap.buttons }] : []) : COUCH_PAD === -2 ? [] : COUCH_PAD >= 0 ? [navigator.getGamepads?.()[COUCH_PAD]].filter(Boolean) : navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+        const pads = SPLIT_PAD >= 0 ? (splitSnap ? [{ connected: true, axes: splitSnap.axes, buttons: splitSnap.buttons }] : []) : COUCH_PAD === -2 ? [] : COUCH_PAD >= 0 ? [getPad(COUCH_PAD)].filter(Boolean) : getPads();
         pad = pads.find(p => p.connected && p.axes.length >= 2) || null;
         if (COUCH_PAD >= 0 && pad) { try { window.__couchLeadPad = pad.index; } catch { /* fine */ } }
         move.f = move.s = 0;

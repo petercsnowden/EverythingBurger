@@ -27,7 +27,11 @@
     .slot .num { font-size: clamp(40px, 8vh, 62px); font-weight: 700; line-height: 1; }
     .slot .who { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 15px; font-weight: 700; }
     .slot .ready { background: var(--ink); color: #fff; border-radius: 999px; padding: 4px 16px; font-size: 14px; letter-spacing: 2px; font-weight: 700; }
-    #padwarn { max-width: 640px; margin: 0; padding: 10px 18px; font-size: 16px; font-weight: 700; background: #fff; border: 3px solid var(--ink); border-radius: 18px; box-shadow: 3px 4px 0 var(--ink); }
+    #padwarn { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 50; width: max-content; max-width: min(680px, calc(100vw - 28px)); margin: 0; padding: 10px 20px; box-sizing: border-box; text-align: center; font-size: 17px; font-weight: 700; background: #fff; border: 3px solid var(--ink); border-radius: 18px; box-shadow: 3px 4px 0 var(--ink); }
+    #padinfo { margin: 0; font-size: 13px; color: #6e6455; }
+    #lobby.hide { display: none; }
+    #game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #000; z-index: 10; }
+    .slot.off { opacity: .6; } .slot.off .ready { background: var(--orange); }
     #padwarn[hidden] { display: none; }
     #roll { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,.92); border: 3px solid var(--ink); border-radius: 999px; padding: 5px 16px; font-size: 15px; font-weight: 700; }
     #roll kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; font: 700 15px 'Averia Libre', Georgia, serif; background: #fff; border: 2.5px solid var(--ink); border-radius: 7px; box-shadow: 0 2px 0 var(--ink); }
@@ -37,33 +41,37 @@
 </style>
 </head>
 <body>
+<p id="padwarn" hidden></p>
 <div id="lobby">
     <h1 id="title">Couch play</h1>
     <p id="sub">Hot potato on one screen</p>
     <div id="slots"></div>
     <button id="go" type="button">Waiting for players…</button>
-    <div id="roll"><kbd>A</kbd> again: new name <kbd>B</kbd> leave <kbd>X</kbd> start</div>
-    <p id="padwarn" hidden></p>
+    <div id="roll"><kbd>A</kbd> join, again for a new name <kbd>B</kbd> leave <kbd>X</kbd> start</div>
+    <p id="padinfo"></p>
     <p id="howto">Press <b>A</b> on each controller to join (on a keyboard: <b>Enter</b>, then <b>R</b> for a new name).</p>
 </div>
 <script type="module">
 import { randomName, faceSvg, FACE_KINDS } from './welcome.js';
-try { navigator.gamepadInputEmulation = 'gamepad'; } catch (e) { /* (the Xbox browser: the page gets the controllers itself) */ }
-const TAG = Math.random().toString(36).slice(2, 4);          // (names in a room must be different: this keeps two sofas from clashing)
+import { livePads, copyPad, IS_XBOX } from './padhub.js';
+/* The sofa page owns the controllers for the whole session. It stays open, shows the game in a frame (so the browser's controller mode and the controller numbers never start over), and
+   posts every frame's controller state to that frame (see padhub.js). */
+let TAG = Math.random().toString(36).slice(2, 4);          // (names in a room must be different: a new tag for every game keeps two sofas, and two rounds, from clashing)
 const players = [];                        // { pad: gamepad index, or -1 for the keyboard }
-let startedAt = 0, started = false, frames = [], held = {};
+let started = false, frame = null, held = {}, present = new Set(), seatSig = '', noPadSince = performance.now(), missSince = 0, lastInput = '';
 const $ = id => document.getElementById(id);
-const pads = () => { try { return [...navigator.getGamepads()].filter(Boolean); } catch (e) { return []; } };
-const isDown = (g, i) => !!g.buttons[i]?.pressed;
+const BTN = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu'];
 const PAD_SVG = c => `<svg width="56" height="38" viewBox="0 0 44 30" aria-hidden="true"><path d="M12 4h20c5 0 8 3 9 9l2 9c1 4-3 6-6 3l-5-5H12l-5 5c-3 3-7 1-6-3l2-9c1-6 4-9 9-9z" fill="none" stroke="${c}" stroke-width="2.6" stroke-linejoin="round"/><path d="M13 11v6M10 14h6" stroke="${c}" stroke-width="2.4" stroke-linecap="round"/><circle cx="29" cy="11" r="1.9" fill="${c}"/><circle cx="33" cy="15" r="1.9" fill="${c}"/></svg>`;
 const SLOT_COLOURS = ['#ff7aa8', '#7fe3f2', '#ffd75e', '#9be37a'];          // (a seat's colour in the lobby; the in-game outline colours come from the server)
 const REFRESH = '<svg viewBox="0 0 32 32" width="13" height="13" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M26 15a10 10 0 1 0-2.5 7.5"/><path d="M26 6v9h-9"/></svg>';
+const XBOX_TIP = 'Hold the Menu button, pick \u201cUse game controls\u201d with the left stick, then press A.';
 const pickKind = () => FACE_KINDS[Math.floor(Math.random() * FACE_KINDS.length)];
-function reroll(i, spin) { const p = players[i]; if (!p) return; p.name = randomName(16); let k = p.kind; while (k === p.kind) k = pickKind(); p.kind = k; drawLobby(i); }
+const seatOff = p => p.pad >= 0 && !present.has(p.pad);          // (a seat whose controller the browser cannot see right now)
+function reroll(i) { const p = players[i]; if (!p) return; p.name = randomName(16); let k = p.kind; while (k === p.kind) k = pickKind(); p.kind = k; drawLobby(i); }
 function leave(i) { if (players[i]) { players.splice(i, 1); drawLobby(); } }
 function drawLobby(spinIdx = -1) {
     $('slots').innerHTML = [0, 1, 2, 3].map(i => players[i]
-        ? `<div class="slot on" data-i="${i}" style="background:${SLOT_COLOURS[i]}"><button class="x" type="button" data-leave="${i}" aria-label="Disconnect player ${i + 1}">\u00d7</button><button class="face${i === spinIdx ? ' spin' : ''}" type="button" data-roll="${i}" aria-label="New random name">${faceSvg(players[i].kind, 60)}<span class="rf">${REFRESH}</span></button><div class="nm">${players[i].name}</div><div class="num">${i + 1}</div><div class="who">${PAD_SVG('#1c1814')}<span>${players[i].pad >= 0 ? 'Controller ' + (players[i].pad + 1) : 'Keyboard'}</span></div><div class="ready">READY</div></div>`
+        ? `<div class="slot on${seatOff(players[i]) ? ' off' : ''}" data-i="${i}" style="background:${SLOT_COLOURS[i]}"><button class="x" type="button" data-leave="${i}" aria-label="Disconnect player ${i + 1}">\u00d7</button><button class="face${i === spinIdx ? ' spin' : ''}" type="button" data-roll="${i}" aria-label="New random name">${faceSvg(players[i].kind, 60)}<span class="rf">${REFRESH}</span></button><div class="nm">${players[i].name}</div><div class="num">${i + 1}</div><div class="who">${PAD_SVG('#1c1814')}<span>${players[i].pad >= 0 ? 'Controller ' + (players[i].pad + 1) : 'Keyboard'}</span></div><div class="ready">${seatOff(players[i]) ? 'PRESS A' : 'READY'}</div></div>`
         : `<div class="slot"><div class="plus">+</div><div class="hint">Press A</div></div>`).join('');
     $('go').textContent = players.length ? `Start with ${players.length} player${players.length > 1 ? 's' : ''} \u25B6` : 'Waiting for players\u2026';
     $('go').className = players.length ? 'ready' : '';
@@ -72,40 +80,74 @@ $('slots').addEventListener('click', e => {
     const l = e.target.closest('[data-leave]'), r = e.target.closest('[data-roll]');
     if (l) leave(+l.dataset.leave); else if (r) reroll(+r.dataset.roll);
 });
-function join(pad) { if (players.length >= 4 || players.some(p => p.pad === pad)) return; const p = { pad, name: randomName(16), kind: pickKind() }; if (pad < 0) players.unshift(p); else players.push(p); drawLobby(); }          // (a keyboard player is always the first: the keyboard goes with the main view)
-function start() {
-    if (!players.length || started) return; started = true;
-    /* Everybody plays on ONE page: the first player's. The other controllers drive extra characters inside it (see potatogame.js). */
-    const q = new URLSearchParams({ potato: '1', enter: '1', nolock: '1', pname: `${players[0].name.slice(0, 16)} ${TAG}`, ctag: TAG, cnames: players.map(p => p.name).join('|'), couch: players.map(p => p.pad >= 0 ? String(p.pad) : 'k').join(',') });
-    const own = new URLSearchParams(location.search); for (const k of ['mp', 'room']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, or a private room, can be named in couch.html's own address)
-    location.href = 'museum.html?' + q.toString().replace(/potato=1/, 'potato');
-}
-const XBOX = /Xbox/i.test(navigator.userAgent);
-let seenPad = false, noPadSince = performance.now();
-function padWarn(n) {
-    const w = $('padwarn'); if (!w) return;
-    if (n > 0) { seenPad = true; noPadSince = 0; w.hidden = true; return; }
-    if (!noPadSince) noPadSince = performance.now();
-    if (performance.now() - noPadSince > 1500) {
-        w.hidden = false;
-        w.textContent = XBOX ? 'No controller seen. Press the Menu button until it says \u201cUse game controls\u201d, then press A.' : 'No controller seen yet. Press a button on it.';
+function join(pad) {
+    if (pad >= 0) {                                                // a controller that came back under another number takes over a seat that lost its controller
+        const lost = players.findIndex(seatOff);
+        if (lost >= 0) { players[lost].pad = pad; drawLobby(); return; }
     }
+    if (players.length >= 4 || players.some(p => p.pad === pad)) return;
+    const p = { pad, name: randomName(16), kind: pickKind() };
+    if (pad < 0) players.unshift(p); else players.push(p);          // (a keyboard player is always the first: the keyboard goes with the main view)
+    drawLobby();
+}
+function start() {
+    if (!players.length || started) return; started = true; TAG = Math.random().toString(36).slice(2, 4);
+    /* Everybody plays on ONE page: the first player's. The other controllers drive extra characters inside it (see potatogame.js). */
+    const q = new URLSearchParams({ potato: '1', enter: '1', nolock: '1', hub: '1', pname: `${players[0].name.slice(0, 16)} ${TAG}`, ctag: TAG, cnames: players.map(p => p.name).join('|'), couch: players.map(p => p.pad >= 0 ? String(p.pad) : 'k').join(',') });
+    const own = new URLSearchParams(location.search); for (const k of ['mp', 'room']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, or a private room, can be named in couch.html's own address)
+    frame = document.createElement('iframe'); frame.id = 'game'; frame.setAttribute('allow', 'gamepad *; autoplay; fullscreen; clipboard-write');
+    frame.addEventListener('load', () => { try { frame.contentWindow.focus(); } catch (e) { /* fine */ } });
+    frame.src = 'museum.html?' + q.toString().replace(/potato=1/, 'potato');
+    document.body.append(frame); $('lobby').classList.add('hide');
+}
+function backToLobby() {
+    if (!frame) return; frame.remove(); frame = null; started = false;
+    $('lobby').classList.remove('hide'); drawLobby(); try { window.focus(); } catch (e) { /* fine */ }
+}
+addEventListener('message', e => { if (frame && e.source === frame.contentWindow && e.data?.t === 'couch-back') backToLobby(); });
+
+/* ---- what to tell the player when the browser is not handing over a controller ---- */
+function updateWarn(gs) {
+    const w = $('padwarn'); let msg = '';
+    const idle = performance.now() - noPadSince;
+    if (gs.length) noPadSince = 0; else if (!noPadSince) noPadSince = performance.now();
+    if (!started) {
+        if (!gs.length && (IS_XBOX || idle > 2000)) msg = document.hasFocus() ? (IS_XBOX ? `No controller is reaching this page. ${XBOX_TIP}` : 'No controller seen yet. Press a button on one.') : (IS_XBOX ? 'This page lost focus. Press the Xbox button, then close the guide.' : 'Click this page, then press a button on a controller.');
+    } else {
+        const lost = players.map((p, i) => [p, i]).filter(([p]) => seatOff(p));
+        if (lost.length) { if (!missSince) missSince = performance.now(); } else missSince = 0;
+        if (lost.length && performance.now() - missSince > 1500) msg = `Player ${lost.map(([, i]) => i + 1).join(' and ')}: your controller is not reaching the game. ${IS_XBOX ? XBOX_TIP : 'Press a button on it.'}`;
+    }
+    if (w.textContent !== msg) w.textContent = msg; w.hidden = !msg;
+    const info = $('padinfo');
+    const txt = `Controllers the browser can see: ${gs.length}${gs.length ? ' (' + gs.map(g => '#' + g.index + (g.mapping && g.mapping !== 'standard' ? ' non-standard' : '')).join(', ') + ')' : ''}${lastInput ? ' \u00b7 last press: ' + lastInput : ''}`;
+    if (info.textContent !== txt) info.textContent = txt;
 }
 function loop() {
-    const gs = pads();
-    if (!started) padWarn(gs.length);
+    const gs = livePads();
+    present = new Set(gs.map(g => g.index));
+    /* every button is tracked every frame (so a button held while coming back from the game does not count as a new press) */
+    const edge = {};
+    for (const g of gs) for (let i = 0; i < 12; i++) {
+        const k = g.index + ':' + i, down = !!g.buttons[i]?.pressed;
+        if (down && !held[k]) { edge[k] = true; if (i < 10) lastInput = `controller ${g.index + 1} ${BTN[i]}`; }
+        held[k] = down;
+    }
+    for (const k of Object.keys(held)) if (!present.has(+k.split(':')[0])) delete held[k];
+    if (frame?.contentWindow) { try { frame.contentWindow.postMessage({ t: 'pads', list: gs.map(copyPad) }, location.origin); } catch (e) { /* fine */ } }
     if (!started) {
         for (const g of gs) {
-            if (isDown(g, 0) && !held['a' + g.index]) { const j = players.findIndex(p => p.pad === g.index); if (j >= 0) reroll(j); else join(g.index); }          // (A joins; A again on a seat rolls a new name)
-            held['a' + g.index] = isDown(g, 0);
-            { const i = players.findIndex(p => p.pad === g.index);
-              if (i >= 0 && isDown(g, 3) && !held['y' + g.index]) reroll(i);
-              if (i >= 0 && isDown(g, 1) && !held['b' + g.index]) leave(i);
-              held['y' + g.index] = isDown(g, 3); held['b' + g.index] = isDown(g, 1); }
-            if ((isDown(g, 9) && !held['m' + g.index] || isDown(g, 2) && !held['x' + g.index]) && players.some(p => p.pad === g.index)) start();          // (Menu starts, and so does X: on the Xbox, Menu is the browser's own "use game controls" switch)
-            held['m' + g.index] = isDown(g, 9); held['x' + g.index] = isDown(g, 2);
+            const e = i => edge[g.index + ':' + i], seat = players.findIndex(p => p.pad === g.index);
+            if (e(0)) { if (seat >= 0) reroll(seat); else join(g.index); }          // (A joins; A again on a seat rolls a new name)
+            else if (seat >= 0) {
+                if (e(1)) leave(seat);
+                else if (e(9) || e(2)) { start(); break; }          // (Menu or X starts)
+            }
         }
+        const sig = players.map(p => (seatOff(p) ? 1 : 0)).join('');
+        if (sig !== seatSig) { seatSig = sig; drawLobby(); }
     }
+    updateWarn(gs);
     requestAnimationFrame(loop);
 }
 addEventListener('keydown', e => {
@@ -114,7 +156,8 @@ addEventListener('keydown', e => {
     if (e.code === 'Escape') { const i = players.findIndex(p => p.pad < 0); if (i >= 0) leave(i); return; }
     if (e.code === 'Enter') { if (!players.some(p => p.pad < 0)) join(-1); else start(); }
 });
-$('go').addEventListener('click', () => start());          // (a mouse or a tap can start it too)
+$('go').addEventListener('click', () => start());          // (a mouse or a tap can start it too: on the Xbox, in "browsing" mode, the pointer and A work as a mouse)
+if (IS_XBOX) $('howto').innerHTML += ' <b>On Xbox:</b> first hold <b>Menu</b> and pick \u201cUse game controls\u201d.';
 drawLobby(); requestAnimationFrame(loop);
 </script>
 </body>
