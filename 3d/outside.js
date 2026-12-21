@@ -7,6 +7,7 @@
 
 import { drawTag } from './tagshapes.js';
 import { weatherAt, nightAt } from './weather.js';
+import { applyDomeGradient, skyBase, FAR_BRIGHTNESS } from './skygradient.js';
 
 export const OUTSIDE = {
     // The bedroom is the room inside the museum's west gable tower (the one over the "My bedroom" door), and its window is that tower's
@@ -69,9 +70,11 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
     }
     if (dome) {                                              // the museum's sky: a glowing dome around everything, drawn unlit and behind all
         const src = dome.material;
-        dome.material = new THREE.MeshBasicMaterial({ map: src.map || src.emissiveMap, side: THREE.DoubleSide, depthWrite: false, fog: false });
+        dome.material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, depthWrite: false, fog: false });      // (no sky picture: the same gradient as the museum's sky, worked out on the graphics card)
+        applyDomeGradient(dome.material, false);
+        for (const t of [src.map, src.emissiveMap]) try { if (t) { t.image?.close?.(); t.dispose(); } } catch { /* fine */ }
         domeLive = dome.material;
-        domeGlow = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: domeLive.map, emissiveIntensity: 1, side: THREE.DoubleSide, fog: false });      // (for a photo, as in the museum: the sky itself gives off the light)
+        domeGlow = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveIntensity: 1, side: THREE.DoubleSide, fog: false });      // (for a photo, as in the museum: the sky itself gives off the light)
         dome.frustumCulled = false; dome.renderOrder = -10; dome.castShadow = dome.receiveShadow = false;
         camera.far = Math.max(camera.far, 8000); camera.updateProjectionMatrix();                  // (the dome is far away)
     }
@@ -81,6 +84,7 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
             if (!m?.isMeshStandardMaterial) continue;
             if (m.map) { m.emissive.setRGB(1, 1, 1); m.emissiveMap = m.map; } else m.emissive.copy(m.color);
             m.emissiveIntensity = 0.5; m.needsUpdate = true;
+            if (m.name === 'Material.003' || m.name === 'Material.004') { m.emissiveIntensity *= FAR_BRIGHTNESS; m.color.multiplyScalar(FAR_BRIGHTNESS); }      // (the far mountain ring and ground: dimmer, to sit with the gradient sky)
         }
     });
     view.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = true; } });
@@ -274,6 +278,24 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
     }
     let photoOn = false, wxFirst = true, wxPhoto = null;
     /* for a ray-traced photo: the same rain, snow and haze as real geometry (the points above can't be traced) */
+    /* A photo: the ray tracer cannot run the gradient on the graphics card, so the gradient is painted onto a small sphere picture that stands in for the dome. */
+    let photoSky = null;
+    function photoSkyOn(on) {
+        if (photoSky) { scene.remove(photoSky); photoSky.geometry.dispose(); photoSky.material.emissiveMap?.dispose(); photoSky.material.dispose(); photoSky = null; }
+        if (dome) dome.visible = !on;
+        if (!on || !domeGlow) return;
+        const W = 256, H = 128, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+        const g = cv.getContext('2d'), img = g.createImageData(W, H);
+        const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, mix = (a, b, t) => a + (b - a) * t;
+        for (let y = 0; y < H; y++) { const [r, gg, b] = skyBase(Math.max(Math.cos((y + 0.5) / H * Math.PI), 0), sm, mix); for (let x = 0; x < W; x++) { const p = (y * W + x) * 4; img.data[p] = r * 255; img.data[p + 1] = gg * 255; img.data[p + 2] = b * 255; img.data[p + 3] = 255; } }
+        g.putImageData(img, 0, 0);
+        const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+        const mat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: tex, side: THREE.BackSide, fog: false });
+        mat.emissive.copy(domeGlow.emissive); mat.emissiveIntensity = domeGlow.emissiveIntensity;
+        photoSky = new THREE.Mesh(new THREE.SphereGeometry(3000, 48, 24), mat);
+        photoSky.position.copy(camera.position); photoSky.renderOrder = -10; photoSky.raycast = () => {};
+        scene.add(photoSky);
+    }
     function photoWeather(on) {
         if (wxPhoto) { for (const o of wxPhoto) { scene.remove(o); o.geometry.dispose(); o.material.dispose(); } wxPhoto = null; }
         if (!on) return;
@@ -350,7 +372,7 @@ export async function createOutside({ THREE, scene, camera, renderer = null, loa
                 if (b.age > LIFE) { fwGroup.remove(b.mesh); b.mesh.geometry.dispose(); bursts.splice(i, 1); }
             }
         },
-        setPhotoMode(on) { photoOn = on; wx.visible = haze.visible = false; try { photoWeather(on); } catch (e) { console.warn('window weather for the photo:', e); } fwGroup.visible = !on; if (dome) dome.material = on ? domeGlow : domeLive; },          // (no fireworks in a photo: the path tracer can't draw them)
+        setPhotoMode(on) { photoOn = on; wx.visible = haze.visible = false; try { photoWeather(on); } catch (e) { console.warn('window weather for the photo:', e); } fwGroup.visible = !on; try { photoSkyOn(on); } catch (e) { console.warn('window sky for the photo:', e); } },          // (no fireworks in a photo: the path tracer can't draw them)
         get bursts() { return bursts.length; },
         dispose() { stopped = true; scene.remove(wx, haze, stars); sfx?.loop?.('rain', false); try { ws?.close(); } catch { /* fine */ } },
     };

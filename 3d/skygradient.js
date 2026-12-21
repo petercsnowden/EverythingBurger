@@ -5,10 +5,14 @@ export const SKY_GRADIENT = {
     horizon: [0.98, 0.62, 0.30],
     mid: [0.62, 0.24, 0.36],
     top: [0.20, 0.10, 0.34],
-    midAt: 0.18,         // how high above the horizon (0 = horizon, 1 = straight up) the plum band sits
+    midAt: 0.5,         // how high above the horizon (0 = horizon, 1 = straight up) the plum band sits
     topFrom: 0.10,       // the violet starts to take over here...
     topTo: 0.90,         // ...and is complete here
 };
+
+/* How bright the far mountain ring and ground are, compared with how they came out of the model (1 = as before, lower = dimmer).
+   Used by the museum (live view and photos) and the bedroom window. */
+export const FAR_BRIGHTNESS = 0.7;
 
 const f = n => Number(n).toFixed(5);
 const v3 = a => `vec3(${a.map(f).join(', ')})`;

@@ -1,5 +1,5 @@
 import { sfx } from './sounds.js';
-import { skyBase } from './skygradient.js';
+import { skyBase, FAR_BRIGHTNESS } from './skygradient.js';
 /* Weather for the museum: drizzle, rain, storms, snow and fog, drawn as hand-drawn marker strokes.
    Everyone sees the same weather: it follows the clock (a new spell every few minutes, picked from the time of day),
    so nothing has to be sent between players. Rain and snow stop at roofs, so it stays dry indoors.
@@ -278,7 +278,7 @@ function paintSkySphere(THREE, { cloud, hazeLinear, night, dark, shift }) {
             // the sunset picture underneath: orange at the horizon, through plum, to deep violet overhead
             const g1 = sm(0, 0.18, el), g2 = sm(0.1, 0.9, el);
             const [br, bg, bb] = skyBase(el, sm, mix);                        // (the gradient from skygradient.js)
-            if (plain) { const below0 = dy < 0 ? 1 : 0, p0 = (y * W + x) * 4; px[p0] = Math.min(255, mix(br, hz[0], below0) * 255); px[p0 + 1] = Math.min(255, mix(bg, hz[1], below0) * 255); px[p0 + 2] = Math.min(255, mix(bb, hz[2], below0) * 255); px[p0 + 3] = 255; continue; }
+            if (plain) { const below0 = sm(0, 0.5, -dy), p0 = (y * W + x) * 4; px[p0] = Math.min(255, mix(br, hz[0], below0) * 255); px[p0 + 1] = Math.min(255, mix(bg, hz[1], below0) * 255); px[p0 + 2] = Math.min(255, mix(bb, hz[2], below0) * 255); px[p0 + 3] = 255; continue; }
             // the live shader's cloud layer
             const px2 = dx / (el + 0.14) * 2.2 + shift[0], py2 = dz / (el + 0.14) * 2.2 + shift[1];
             const n = (fbm(px2, py2) - 0.5) * 2.3 + 0.5, nb = (fbm(px2 + 0.03, py2 + 0.03) - 0.5) * 2.3 + 0.5;
@@ -295,7 +295,7 @@ function paintSkySphere(THREE, { cloud, hazeLinear, night, dark, shift }) {
             const oa = a + an * (1 - a);
             if (oa > 1e-4) { cr = (cr * a + nr * an * (1 - a)) / oa; cg = (cg * a + ng * an * (1 - a)) / oa; cb = (cb * a + nbl * an * (1 - a)) / oa; }
             // below the horizon everything is just haze
-            const below = dy < 0 ? 1 : 0;
+            const below = sm(0, 0.5, -dy);       // (fades into the haze over the first ~30 degrees below the horizon, so there is no hard line behind the mountain peaks)
             const R = mix(mix(br, cr, oa), hz[0], below), G = mix(mix(bg, cg, oa), hz[1], below), B = mix(mix(bb, cb, oa), hz[2], below);
             const p = (y * W + x) * 4; px[p] = Math.min(255, R * 255); px[p + 1] = Math.min(255, G * 255); px[p + 2] = Math.min(255, B * 255); px[p + 3] = 255;
         }
@@ -445,7 +445,7 @@ export function createWeather({ THREE, scene, camera, phys = null, onDim = null,
             for (const [key, base] of [['color', f.color], ['emissive', f.emissive]]) {
                 const l = base.r * 0.3 + base.g * 0.59 + base.b * 0.11;
                 _t.setRGB(haze[0], haze[1], haze[2]).multiplyScalar(l * 1.25);
-                f.mat[key].copy(base).lerp(_t, amount).multiplyScalar((1 - 0.3 * dim * dim) * (1 - 0.4 * stormDark) * (1 - 0.72 * night));
+                f.mat[key].copy(base).lerp(_t, amount).multiplyScalar(FAR_BRIGHTNESS * (1 - 0.3 * dim * dim) * (1 - 0.4 * stormDark) * (1 - 0.72 * night));
             }
         }
     }
