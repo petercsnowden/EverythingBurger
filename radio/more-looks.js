@@ -179,7 +179,7 @@ export function setUpMoreLooks(radio) {
                 const data = radio.data(station);
                 const n = now();
                 const recent = data.recent || [];
-                const key = JSON.stringify([station.id, n.title, n.artist, n.album, data.show, data.host, recent]);
+                const key = JSON.stringify([station.id, n.title, n.artist, n.album, data.show, data.host, recent, data.site]);
                 if (key !== printed) {
                     printed = key;
                     const title = el("h1", "", n.title);
@@ -187,7 +187,7 @@ export function setUpMoreLooks(radio) {
                     const date = new Date();
                     const pair = (a, b) => b ? el("p", "paper-pair", el("span", "dim", a), el("span", "", b)) : null;
                     paper.replaceChildren(...[
-                        el("div", "paper-head", el("b", "", station.name),
+                        el("div", "paper-head", el("b", "", radio.siteLink(station, station.name)),
                             el("p", "dim", date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + "  " + date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))),
                         el("hr"), title,
                         n.artist ? el("p", "paper-artist", n.artist) : null,

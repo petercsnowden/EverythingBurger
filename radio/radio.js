@@ -1,6 +1,7 @@
 import { STATIONS } from "./stations.js";
 import { setUpMoreLooks } from "./more-looks.js";
 import { setUpCatalog } from "./catalog.js";
+import { setUpSongs } from "./songs.js";
 
 const NOW_EVERY = 12 * 1000;          /* the station that's playing */
 const OTHERS_EVERY = 60 * 1000;       /* the rest, only while the Board is on screen */
@@ -47,6 +48,35 @@ function lines(station) {
         art: data.art || tile(station),
         isSong
     };
+}
+
+/* The station's website, if it's known: { href, host } */
+function siteOf(station) {
+    try {
+        const { protocol, href, hostname } = new URL(station.site || info.get(station.id)?.data?.site);
+        return /^https?:$/.test(protocol) ? { href, host: hostname.replace(/^www\./, "") } : null;
+    } catch {
+        return null;
+    }
+}
+function siteLink(station, text) {
+    const link = document.createElement("a");
+    link.dataset.site = "";
+    link.textContent = text;
+    pointToSite(link, station);
+    return link;
+}
+function pointToSite(link, station) {
+    const site = siteOf(station);
+    if (!site) {
+        link.removeAttribute("href");
+        link.removeAttribute("aria-label");
+    } else if (link.href !== site.href || !link.target) {
+        link.href = site.href;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.setAttribute("aria-label", station.name + " website");
+    }
 }
 
 /* A plain square with the station's label, for when there is no cover. */
@@ -210,7 +240,7 @@ function choose(i) {
 
 function saveAdded() {
     store.set("eb_radio_added", JSON.stringify(STATIONS.filter((s) => s.added)
-        .map(({ id, name, dial, place, stream, hls }) => ({ id, name, dial, place, stream, hls }))));
+        .map(({ id, name, dial, place, stream, site, hls }) => ({ id, name, dial, place, stream, site, hls }))));
 }
 
 function redraw() {
@@ -327,6 +357,7 @@ function draw() {
         title: now.title,
         artist: now.artist,
         album: now.album,
+        site: siteOf(station)?.host || "",
         action: wanted ? "Pause" : "Listen"
     };
     root.toggleAttribute("data-playing", wanted);
@@ -341,7 +372,9 @@ function draw() {
             }
         }
     });
+    $$("main [data-site][data-bind]").forEach((link) => pointToSite(link, station));
     STATIONS.forEach(drawRow);
+    songs.draw();
     more.draw();
     $$(".stop").forEach((el, i) => el.setAttribute("aria-pressed", String(i === index)));
     document.title = wanted ? [now.title, now.artist].filter(Boolean).join(" · ") : "Radio";
@@ -409,7 +442,7 @@ function drawRow(station, i) {
         return;
     }
     showArt(row.art, station, now.art);
-    const facts = JSON.stringify([now.album, data.show, data.host, data.scheduled, state, station.id]);
+    const facts = JSON.stringify([now.album, data.show, data.host, data.scheduled, state, station.id, siteOf(station)?.href]);
     if (row.factsKey !== facts) {
         row.factsKey = facts;
         const line = (...parts) => el("p", "", ...parts);
@@ -417,7 +450,8 @@ function drawRow(station, i) {
             now.album && line(el("strong", "", now.album)),
             now.isSong && data.show && line(data.show + (data.host ? " with " + data.host : "")),
             data.scheduled && line("From the weekly schedule"),
-            line(STATUS[state])
+            line(STATUS[state]),
+            siteOf(station) && line(siteLink(station, siteOf(station).host))
         ].filter(Boolean));
     }
     const recent = JSON.stringify(data.recent || []);
@@ -507,11 +541,16 @@ document.addEventListener("keydown", (e) => {
 try { if (navigator.audioSession) { navigator.audioSession.type = "playback"; } } catch { /* fine */ }
 
 const more = setUpMoreLooks({
-    STATIONS, lines, choose,
+    STATIONS, lines, choose, siteLink,
     index: () => index,
     playing: () => wanted,
     status: () => STATUS[state],
     data: (station) => info.get(station.id)?.data || {}
+});
+const songs = setUpSongs({
+    store,
+    station: current,
+    data: () => info.get(current().id)?.data || {}
 });
 const catalog = setUpCatalog({
     STATIONS, addStation, removeStation, pause, play,

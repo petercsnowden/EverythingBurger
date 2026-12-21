@@ -157,7 +157,12 @@ async function fromWyxr() {
     }
     const { track, show, host, showArt, recent } = data;
     if (track) {
-        return { kind: "song", ...track, show, host, recent };
+        /* Only for the exact Apple Music link, so don't hold things up for it. */
+        const { apple = "" } = await Promise.race([
+            lookUpSong(track.artist, track.title),
+            new Promise((resolve) => setTimeout(resolve, 1500, {}))
+        ]);
+        return { kind: "song", ...track, apple, show, host, recent };
     }
     if (show) {
         return { kind: "show", title: show, artist: host ? "with " + host : "", art: showArt, show, host, recent };
@@ -219,7 +224,7 @@ function lookUpSong(artist, title) {
             const { results = [] } = await res.json();
             const hit = results.find((r) => plain(r.artistName || "") === plain(artist) && plain(r.trackName || "") === plain(title));
             return hit
-                ? { album: hit.collectionName || "", art: String(hit.artworkUrl100 || "").replace("100x100bb", "600x600bb") }
+                ? { album: hit.collectionName || "", art: String(hit.artworkUrl100 || "").replace("100x100bb", "600x600bb"), apple: /^https:\/\/music\.apple\.com\//.test(hit.trackViewUrl) ? hit.trackViewUrl : "" }
                 : {};
         } finally {
             done();
@@ -312,6 +317,15 @@ export function isPublicStream(address) {
     }
 }
 
+function webAddress(text) {
+    try {
+        const url = new URL(String(text || ""));
+        return /^https?:$/.test(url.protocol) && url.hostname.includes(".") && !url.username ? url.href.slice(0, 300) : "";
+    } catch {
+        return "";
+    }
+}
+
 export function tidyStation(raw) {
     const stream = String(raw?.url_resolved || raw?.url || "");
     const name = String(raw?.name || "").replace(/\s+/g, " ").trim().slice(0, 90);
@@ -327,7 +341,8 @@ export function tidyStation(raw) {
         tags: String(raw.tags || "").split(",").map((t) => t.trim()).filter((t) => t && t.length < 24).slice(0, 3),
         codec: String(raw.codec || "").slice(0, 12),
         bitrate: Number(raw.bitrate) || 0,
-        hls: Boolean(raw.hls)
+        hls: Boolean(raw.hls),
+        site: webAddress(raw.homepage)
     };
 }
 
@@ -430,7 +445,7 @@ async function radioNow(stationId) {
     }
     try {
         const now = await cached("now:" + station.id, FRESH_MS, () => SOURCES[station.nowPlaying?.type || "icy"](station));
-        return { status: 200, body: { station: station.id, ok: true, ...now } };
+        return { status: 200, body: { station: station.id, ok: true, site: station.site || "", ...now } };
     } catch (err) {
         console.warn("radio", station.id, err?.message || String(err));
         return { status: 200, body: { station: station.id, ok: false, kind: "none" } };

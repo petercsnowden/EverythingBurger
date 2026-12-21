@@ -129,6 +129,7 @@ export function setUpCatalog(radio) {
                     dial: shortLabel(station.name, STATIONS.map((s) => s.dial)),
                     place: station.place || placeOf(station),
                     stream: station.stream,
+                    site: station.site,
                     hls: station.hls
                 });
             }

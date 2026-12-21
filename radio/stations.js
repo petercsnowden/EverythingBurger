@@ -8,6 +8,7 @@
  *   dial    the big short label ("91.7", "NPR")
  *   place   city or network
  *   stream  the direct https:// audio address (.mp3 / .aac, not a web page)
+ *   site    optional website; the station's name links to it
  *   art     optional square picture; without one, a tile is drawn from `dial`
  *   color   optional "#rrggbb" for the Pals, Receipt, Stretch and Bounce looks;
  *           without one, each station gets the next color in line
@@ -29,6 +30,7 @@ export const STATIONS = [
         name: "WYXR 91.7 FM",
         dial: "91.7",
         place: "Memphis",
+        site: "https://wyxr.org/",
         stream: "https://crosstown.streamguys1.com/live-website-aac",
         nowPlaying: { type: "wyxr" }
     },
@@ -37,6 +39,7 @@ export const STATIONS = [
         name: "NPR Program Stream",
         dial: "NPR",
         place: "National",
+        site: "https://www.npr.org/",
         stream: "https://npr-ice.streamguys1.com/live.mp3",
         nowPlaying: {
             type: "schedule",

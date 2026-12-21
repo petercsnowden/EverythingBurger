@@ -1,0 +1,16 @@
+/* The "Songs" panel (it shares catalog.css) and the note after saving. */
+.songs-service { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 16px; }
+.songs-service select { flex: 1; max-width: 260px; height: 46px; padding: 0 12px; font: inherit; font-size: 17px; font-weight: 600; color: var(--ink); background: var(--bg); border: 2px solid var(--ink); border-radius: 10px; }
+.songs li { grid-template-columns: 44px minmax(0, 1fr) auto; }
+.songs li.none { display: block; padding: 8px 0 14px; font-size: 16px; line-height: 1.45; color: var(--soft); border: 0; }
+.songs-heart { width: 44px; height: 44px; display: grid; place-items: center; }
+.songs-heart svg { width: 28px; fill: none; stroke: currentColor; stroke-width: 1.9; }
+.songs-heart[aria-pressed="true"] svg { fill: currentColor; }
+.songs-go { display: grid; place-items: center; min-width: 76px; height: 44px; padding: 0 16px; border-radius: 22px; background: var(--ink); color: var(--bg); font-size: 16px; font-weight: 600; text-decoration: none; }
+.songs-go:focus-visible, .toast a:focus-visible, .toast button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.songs .catalog-note button { min-height: 44px; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; margin-right: 18px; }
+.toast { position: fixed; z-index: 6; left: 12px; right: 12px; bottom: calc(60px + env(safe-area-inset-bottom)); max-width: 480px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; padding: 8px 18px; border-radius: 12px; background: var(--ink); color: var(--bg); font-family: Schibsted, Helvetica, sans-serif; font-size: 16px; line-height: 1.35; }
+.toast[hidden] { display: none; }
+.toast span { flex: 1 1 100%; padding-top: 6px; overflow-wrap: anywhere; }
+.toast span:only-child { padding: 6px 0; }
+.toast a, .toast button { min-height: 44px; display: inline-flex; align-items: center; font-weight: 600; color: inherit; text-decoration: underline; text-underline-offset: 4px; }
