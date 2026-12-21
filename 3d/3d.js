@@ -161,9 +161,11 @@ addEventListener('error', e => { if (OOM_TEXT.test(String(e.message || ''))) low
 addEventListener('unhandledrejection', e => { if (OOM_TEXT.test(String(e.reason?.message ?? e.reason ?? ''))) lowMemory('rejection'); });
 const LITE = (isTouch || iPadOS || XBOX || insideLaptop || LOWMEM || params.has('lite')) && !params.has('hd');
 const LITE_NOW = () => LITE;
+const CRUMB_KEY = 'eb_crumb' + (params.get('pad') ?? (params.has('follow') ? 'f' : ''));          // (couch play: every player's page keeps its own note; they share one tab's storage)
+const FOLLOW = params.has('follow');                 // couch play: a player who is only steered here, their picture shown on the first player's page: nothing is drawn
 /* A device that gets its page killed shortly after starting (not enough memory) is switched to the lightest setting by itself, for this visit only. Other devices keep the normal setting. */
 try {
-    const prev = sessionStorage.getItem('eb_crumb'), up = prev ? parseInt(prev, 10) : NaN;
+    const prev = sessionStorage.getItem(CRUMB_KEY), up = prev ? parseInt(prev, 10) : NaN;
     if (prev && up < 150 && !params.has('hd')) { sessionStorage.setItem('eb_ultra', '1'); sessionStorage.setItem('eb_lowmsg', '1'); }
 } catch { /* fine */ }
 let ULTRA = false;           // the lightest setting: tiny pictures, no view out of the window. Used automatically on a device that has already run out of graphics memory once.
@@ -390,16 +392,16 @@ renderer.setPixelRatio(pixelRatio());      // (phones and tablets: a lighter pic
 {
     let frames = 0, t0 = performance.now(), fps = 0; const born = Date.now();
     try {
-        const prev = sessionStorage.getItem('eb_crumb'); sessionStorage.removeItem('eb_crumb');
+        const prev = sessionStorage.getItem(CRUMB_KEY); sessionStorage.removeItem(CRUMB_KEY);
         if (prev) { const d = document.createElement('div'); d.textContent = 'The page restarted. Last seen: ' + prev; d.style.cssText = 'position:fixed;left:6px;right:6px;bottom:6px;z-index:99999;background:#1c1814;color:#FFE49F;font:12px/1.35 sans-serif;padding:8px 10px;border-radius:8px;opacity:.95'; d.onclick = () => d.remove(); addEventListener('DOMContentLoaded', () => document.body.appendChild(d)); if (document.body) document.body.appendChild(d); }
     } catch { /* fine */ }
-    addEventListener('pagehide', () => { try { sessionStorage.removeItem('eb_crumb'); } catch { /* fine */ } });
+    addEventListener('pagehide', () => { try { sessionStorage.removeItem(CRUMB_KEY); } catch { /* fine */ } });
     const tick = () => { frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
     setInterval(() => {
         try {
             const now = performance.now(); fps = Math.round(frames * 1000 / (now - t0)); frames = 0; t0 = now;
             const i = renderer.info;
-            sessionStorage.setItem('eb_crumb', `${Math.round((Date.now() - born) / 1000)}s in, ${typeof entered !== 'undefined' && entered ? 'playing' : 'menu'}, ${fps} fps, ${i.render.calls} draws, ${Math.round(i.render.triangles / 1000)}k tris, ${i.memory.geometries} geometries, ${i.memory.textures} textures | ${LITE ? (ULTRA ? 'ultra' : 'lite') : 'full'} models, pixel ratio ${pixelRatio().toFixed(2)}, ${innerWidth}x${innerHeight}, ${location.pathname.split('/').pop()} | audio ${sfx.audioMB ?? '?'} MB | ${window.__lastNote || ''} (tap to close)`);
+            sessionStorage.setItem(CRUMB_KEY, `${Math.round((Date.now() - born) / 1000)}s in, ${typeof entered !== 'undefined' && entered ? 'playing' : 'menu'}, ${fps} fps, ${i.render.calls} draws, ${Math.round(i.render.triangles / 1000)}k tris, ${i.memory.geometries} geometries, ${i.memory.textures} textures | ${LITE ? (ULTRA ? 'ultra' : 'lite') : 'full'} models, pixel ratio ${pixelRatio().toFixed(2)}, ${innerWidth}x${innerHeight}, ${location.pathname.split('/').pop()} | audio ${sfx.audioMB ?? '?'} MB | ${window.__lastNote || ''} (tap to close)`);
         } catch { /* fine */ }
     }, 1000);
 }renderer.setSize(innerWidth, innerHeight, false);
@@ -2759,7 +2761,7 @@ function step(dt) {
 function frame() {
     requestAnimationFrame(frame);
     { const gn = performance.now(); if (gn - (frame.glT ?? 0) > 3000) { frame.glT = gn; try { const gl = renderer.getContext(); if (gl.getError() === gl.OUT_OF_MEMORY && !ULTRA) lowMemory('gl error'); } catch { /* fine */ } } }
-    { const pn = performance.now(); pad.update(Math.min(0.1, (pn - (frame.pt ?? pn)) / 1000)); frame.pt = pn; }          // (before anything that returns early: menus and the album are driven by the controller too)
+    { const pn = performance.now(); if (!(params.has('split') && !entered)) pad.update(Math.min(0.1, (pn - (frame.pt ?? pn)) / 1000)); frame.pt = pn; }          // (couch play: the controller does nothing until the page has entered the game by itself, so no stray press lands on a menu)          // (before anything that returns early: menus and the album are driven by the controller too)
     if (!insideLaptop && document.getElementById('laptop-ui')?.classList.contains('on')) { clock.getDelta(); return; }      // the laptop is open: the room waits while the world on its screen runs
     const now = performance.now();
 
@@ -2819,7 +2821,7 @@ function frame() {
     updateDoor();
     updateJengaButton();
     if (perfShadowEvery > 1 && ++perfFrame % perfShadowEvery === 0) renderer.shadowMap.needsUpdate = true;      // (shadows are redrawn every few frames on a slow computer)
-    haunt?.before(); renderer.render(scene, camera); haunt?.after();
+    if (!FOLLOW) { haunt?.before(); renderer.render(scene, camera); haunt?.after(); }          // (a hidden couch player draws nothing: no graphics memory, no work)
     if (entered) perf.tick(now);
 }
 
