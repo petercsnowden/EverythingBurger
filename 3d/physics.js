@@ -570,8 +570,9 @@ export async function createPhysics({
         return body;
     }
     /* Like castSurface but only the fixed museum counts (no furniture, nothing that moves): the fish steer by it, and it must give every player the same answer. */
+    const G_STATIC_RAY = 0x0040FB86;      // (G_SURFACE without the couch-play guests' group, 0x0400: a guest's own body is not part of the fixed museum, and a ray from inside it would always "hit a roof")
     function castStatic(from, dir, maxDist) {
-        const hit = world.castRayAndGetNormal(new RAPIER.Ray(from, dir), maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC, G_SURFACE, playerCollider);
+        const hit = world.castRayAndGetNormal(new RAPIER.Ray(from, dir), maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC, G_STATIC_RAY, playerCollider);
         if (!hit) return null;
         const dist = hit.timeOfImpact ?? hit.toi ?? 0;
         return { dist, normal: hit.normal ? { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z } : null };
