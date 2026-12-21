@@ -1,5 +1,6 @@
 import { STATIONS } from "./stations.js";
 import { setUpMoreLooks } from "./more-looks.js";
+import { setUpCatalog } from "./catalog.js";
 
 const NOW_EVERY = 12 * 1000;          /* the station that's playing */
 const OTHERS_EVERY = 60 * 1000;       /* the rest, only while the Board is on screen */
@@ -12,6 +13,15 @@ const store = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch { /* fine */ } }
 };
+
+/* Stations the listener added come after the built-in ones. */
+try {
+    for (const s of JSON.parse(store.get("eb_radio_added") || "[]")) {
+        if (s?.id && s.name && s.dial && /^https:/.test(s.stream) && !STATIONS.some((t) => t.id === s.id)) {
+            STATIONS.push({ ...s, added: true, nowPlaying: { type: "icy" } });
+        }
+    }
+} catch { /* fine */ }
 
 const asked = new URLSearchParams(location.search).get("station") || store.get("eb_radio_station");
 let index = Math.max(0, STATIONS.findIndex((s) => s.id === asked));
@@ -136,7 +146,14 @@ function connect() {
     });
 }
 
+const reported = new Set();
 function play() {
+    catalog.hush();
+    const { id, added } = current();
+    if (added && !reported.has(id)) {
+        reported.add(id);
+        fetch("/api/radio/played?station=" + encodeURIComponent(id)).catch(() => {});
+    }
     wanted = true;
     retries = 0;
     setState("connecting");
@@ -187,6 +204,49 @@ function choose(i) {
         wanted = true;
         tune(i);
     }
+}
+
+/* ---------------------------------------------------------------- the listener's own stations */
+
+function saveAdded() {
+    store.set("eb_radio_added", JSON.stringify(STATIONS.filter((s) => s.added)
+        .map(({ id, name, dial, place, stream, hls }) => ({ id, name, dial, place, stream, hls }))));
+}
+
+function redraw() {
+    buildBoard();
+    buildDial();
+    more.rebuild();
+    draw();
+    moveDial(false);
+}
+
+function addStation(station) {
+    if (!STATIONS.some((s) => s.id === station.id)) {
+        STATIONS.push({ ...station, added: true, nowPlaying: { type: "icy" } });
+        saveAdded();
+        redraw();
+    }
+}
+
+function removeStation(id) {
+    const at = STATIONS.findIndex((s) => s.id === id && s.added);
+    if (at < 0) {
+        return;
+    }
+    const wasOn = at === index;
+    if (wasOn && wanted) {
+        pause();
+    }
+    STATIONS.splice(at, 1);
+    info.delete(id);
+    if (at <= index) {
+        index = Math.max(0, index - 1);
+    }
+    saveAdded();
+    store.set("eb_radio_station", current().id);
+    redraw();
+    ask(current(), true);
 }
 
 function setState(next) {
@@ -314,6 +374,8 @@ const rows = [];
 function buildBoard() {
     const icon = document.querySelector(".dash-play svg");
     const list = document.getElementById("board");
+    list.replaceChildren();
+    rows.length = 0;
     STATIONS.forEach((station, i) => {
         const row = {
             title: el("span", "row-title"), artist: el("span", "row-artist"),
@@ -324,6 +386,7 @@ function buildBoard() {
             el("span", "row-dial", station.dial, el("small", "", station.place)),
             el("span", "row-text", row.title, row.artist),
             el("span", "row-key", icon.cloneNode(true)));
+        row.button.style.setProperty("--fit", Math.min(1, 4.4 / station.dial.length));
         row.button.addEventListener("click", () => {
             choose(i);
         });
@@ -372,12 +435,16 @@ let settle = 0;
 let movingItself = false;
 
 function buildDial() {
+    strip.replaceChildren();
     STATIONS.forEach((station, i) => {
         const stop = el("button", "stop", el("b", "", station.dial), el("span", "", station.place));
         stop.setAttribute("aria-label", station.name);
         stop.addEventListener("click", () => tune(i));
         strip.append(stop);
     });
+}
+
+function listenToDial() {
     strip.addEventListener("scroll", () => {
         clearTimeout(settle);
         settle = setTimeout(() => {
@@ -424,7 +491,7 @@ function setLook(look) {
 $$(".looks button").forEach((b) => b.addEventListener("click", () => setLook(b.dataset.look)));
 
 document.addEventListener("keydown", (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest("dialog, input")) {
         return;
     }
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
@@ -446,8 +513,22 @@ const more = setUpMoreLooks({
     status: () => STATUS[state],
     data: (station) => info.get(station.id)?.data || {}
 });
+const catalog = setUpCatalog({
+    STATIONS, addStation, removeStation, pause, play,
+    playing: () => wanted,
+    choose(id) {
+        const at = STATIONS.findIndex((s) => s.id === id);
+        if (at === index) {
+            play();
+        } else {
+            wanted = true;
+            tune(at);
+        }
+    }
+});
 buildBoard();
 buildDial();
+listenToDial();
 setUpCarButtons();
 draw();
 setLook(root.dataset.look);

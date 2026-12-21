@@ -23,12 +23,15 @@ p:empty { display: none; }
 :root[data-look="dash"]  { --bg: #000; --ink: #fff; --soft: #a9adb3; --line: #2a2d31; --accent: #fff; font-family: Barlow, "Arial Narrow", sans-serif; color-scheme: dark; }
 
 /* ---------------------------------------------------------------- the look switch */
-.looks { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; display: flex; justify-content: safe center; overflow-x: auto; scrollbar-width: none; padding: 0 0 max(6px, env(safe-area-inset-bottom)); background: var(--bg); }
+.bar { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; display: flex; padding: 0 8px max(6px, env(safe-area-inset-bottom)); background: var(--bg); font-family: Schibsted, Helvetica, sans-serif; font-size: 14px; }
+.bar-add { flex: none; display: flex; align-items: center; gap: 3px; min-height: 44px; padding: 0 10px 0 6px; font-weight: 600; color: var(--ink); }
+.bar-add svg { width: 20px; }
+.looks { flex: 1; min-width: 0; display: flex; justify-content: safe center; overflow-x: auto; scrollbar-width: none; }
 .looks button { flex: none; padding: 0 7px; font-family: Schibsted, Helvetica, sans-serif; min-height: 44px; font-size: 14px; color: var(--soft); }
 .looks button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
 
 /* ---------------------------------------------------------------- 1. DIAL */
-[data-look="dial"] .dial { display: grid; grid-template-rows: auto 1fr auto auto; min-height: 100dvh; padding: max(24px, env(safe-area-inset-top)) 0 72px; }
+[data-look="dial"] .dial { display: grid; grid-template: auto 1fr auto auto / minmax(0, 1fr); min-height: 100dvh; padding: max(24px, env(safe-area-inset-top)) 0 72px; }
 .dial-head { display: flex; justify-content: space-between; gap: 16px; padding: 0 24px; font-size: 17px; }
 .dial-station { font-weight: 500; }
 .dial-status { color: var(--soft); white-space: nowrap; }
@@ -55,7 +58,7 @@ p:empty { display: none; }
 [data-look="board"] .board { display: block; max-width: 860px; margin: 0 auto; padding: max(12px, env(safe-area-inset-top)) 20px 88px; }
 .row { border-bottom: 1px solid var(--line); }
 .row-main { display: grid; grid-template-columns: 92px 1fr 44px; gap: 14px; align-items: center; width: 100%; min-height: 104px; padding: 18px 0; text-align: left; }
-.row-dial { font-size: 30px; font-weight: 700; letter-spacing: -.03em; line-height: 1; }
+.row-dial { font-size: calc(30px * var(--fit, 1)); font-weight: 700; letter-spacing: -.03em; line-height: 1; }
 .row-dial small { display: block; margin-top: 7px; font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--soft); }
 .row-text { min-width: 0; }
 .row-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -81,7 +84,7 @@ p:empty { display: none; }
 @media (min-width: 700px) {
     .row-main, .row[data-on] .row-more, .recent li { grid-template-columns: 150px 1fr; column-gap: 24px; }
     .row-main { grid-template-columns: 150px 1fr 44px; min-height: 124px; }
-    .row-dial { font-size: 44px; } .row-title { font-size: 22px; } .row-artist { font-size: 18px; }
+    .row-dial { font-size: calc(44px * var(--fit, 1)); } .row-title { font-size: 22px; } .row-artist { font-size: 18px; }
     .row-more img { width: 150px; height: 150px; }
 }
 

@@ -8,6 +8,7 @@
     <title>Radio</title>
     <link rel="stylesheet" href="radio.css">
     <link rel="stylesheet" href="more-looks.css">
+    <link rel="stylesheet" href="catalog.css">
     <script>
         /* Before first paint, so the page never flashes the wrong look. */
         (function () {
@@ -105,7 +106,9 @@
         <div class="pit" id="pit" role="group" aria-label="Stations"></div>
     </main>
 
-    <!-- Remove this once a look is chosen. -->
+    <footer class="bar">
+    <button class="bar-add" id="catalog-open" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>Add</button>
+    <!-- Remove this <nav> once a look is chosen. -->
     <nav class="looks" aria-label="Look">
         <button data-look="dial">Dial</button>
         <button data-look="board">Board</button>
@@ -115,6 +118,21 @@
         <button data-look="stretch">Stretch</button>
         <button data-look="bounce">Bounce</button>
     </nav>
+    </footer>
+
+    <dialog class="catalog" id="catalog" aria-labelledby="catalog-title">
+        <header class="catalog-head">
+            <h2 id="catalog-title" tabindex="-1" autofocus>Add a station</h2>
+            <button class="catalog-close" id="catalog-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button>
+            <input id="catalog-search" type="search" placeholder="Name, place or genre" aria-label="Search for a station" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+            <div class="catalog-ideas" id="catalog-ideas"></div>
+        </header>
+        <div class="catalog-body" id="catalog-body">
+            <section id="catalog-mine" hidden><h3>Added by you</h3><ul></ul></section>
+            <section><h3 id="catalog-heading" role="status"></h3><ul id="catalog-results"></ul></section>
+            <p class="catalog-note">Stations come from <a href="https://www.radio-browser.info" target="_blank" rel="noopener">Radio Browser</a>, a directory run by volunteers. Your list is saved on this device.</p>
+        </div>
+    </dialog>
 
     <p class="sr" role="status" id="announce"></p>
     <script type="module" src="radio.js"></script>

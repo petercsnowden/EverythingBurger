@@ -31,6 +31,11 @@ export function setUpMoreLooks(radio) {
     const looks = { pals: pals(), receipt: receipt(), stretch: stretch(), bounce: bounce() };
 
     return {
+        /* The list of stations changed. */
+        rebuild() {
+            Object.values(looks).forEach((l) => l.rebuild());
+            looks[look()]?.show?.();
+        },
         draw() { looks[look()]?.draw(); },
         show() {
             looks[look()]?.show?.();
@@ -39,8 +44,10 @@ export function setUpMoreLooks(radio) {
     };
 
     function stationButtons(parent, fill) {
+        parent.querySelectorAll("[data-station]").forEach((b) => b.remove());
         return STATIONS.map((station, i) => {
             const button = el("button");
+            button.dataset.station = station.id;
             button.setAttribute("aria-label", station.name);
             fill(button, station, i);
             button.addEventListener("click", () => radio.choose(i));
@@ -87,11 +94,12 @@ export function setUpMoreLooks(radio) {
         const holder = el("span");
         stage.append(holder, cover, say);
         holder.style.display = "contents";
-        const buttons = stationButtons(byId("pals"), (b, station, i) => {
+        const line = () => stationButtons(byId("pals"), (b, station, i) => {
             b.innerHTML = drawPal(i);
             b.style.setProperty("--pal", colorOf(i));
             b.append(el("span", "", station.dial));
         });
+        let buttons = line();
         let shown = -1;
         /* Eyes follow the mouse or finger. */
         window.addEventListener("pointermove", (e) => {
@@ -108,6 +116,7 @@ export function setUpMoreLooks(radio) {
             });
         }, { passive: true });
         return {
+            rebuild() { buttons = line(); shown = -1; },
             draw() {
                 const i = radio.index();
                 if (shown !== i) {
@@ -140,7 +149,7 @@ export function setUpMoreLooks(radio) {
         go.innerHTML = PLAY;
         go.addEventListener("click", () => radio.choose(radio.index()));
         till.append(go);
-        const buttons = stationButtons(till, (b, station, i) => {
+        const keys = () => stationButtons(till, (b, station, i) => {
             b.style.setProperty("--key", colorOf(i));
             b.style.setProperty("--on-key", on(colorOf(i)));
             b.append(station.dial, el("small", "", station.place));
@@ -158,9 +167,11 @@ export function setUpMoreLooks(radio) {
             box.innerHTML = `<svg class="bars" viewBox="0 0 ${x - 1} 10" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`;
             return box.firstChild;
         };
+        let buttons = keys();
         let printed = "";
         let song = "";
         return {
+            rebuild() { buttons = keys(); },
             draw() {
                 press(buttons);
                 go.setAttribute("aria-label", radio.playing() ? "Pause" : "Listen");
@@ -207,7 +218,8 @@ export function setUpMoreLooks(radio) {
         const full = byId("stretch-full");
         const main = box.closest(".stretch");
         const pen = document.createElement("canvas").getContext("2d");
-        const buttons = stationButtons(byId("stretch-stations"), (b, station) => b.append(station.dial));
+        const words = () => stationButtons(byId("stretch-stations"), (b, station) => b.append(station.dial));
+        let buttons = words();
         const SVG = "http://www.w3.org/2000/svg";
         const WEIGHTS = [1.15, 0.8, 1.35, 0.9, 1.1, 0.8];
         const GAP = 10;
@@ -284,6 +296,7 @@ export function setUpMoreLooks(radio) {
             box.append(svg);
         }
         const api = {
+            rebuild() { buttons = words(); },
             draw() {
                 if (look() !== "stretch") {
                     return;
@@ -313,8 +326,9 @@ export function setUpMoreLooks(radio) {
     /* ---------------------------------------------------------------- BOUNCE */
     function bounce() {
         const pit = byId("pit");
-        const balls = STATIONS.map((station, i) => {
+        const makeBalls = () => STATIONS.map((station, i) => {
             const node = el("button", "ball");
+            node.dataset.station = station.id;
             node.innerHTML = `<b></b><i>${PLAY}</i>`;
             node.querySelector("b").textContent = station.dial;
             node.style.setProperty("--ball", colorOf(i));
@@ -366,6 +380,7 @@ export function setUpMoreLooks(radio) {
             });
             return ball;
         });
+        let balls = makeBalls();
         let frame = 0;
         let last = 0;
         let quiet = 0;
@@ -469,6 +484,20 @@ export function setUpMoreLooks(radio) {
         addEventListener("resize", wake);
         document.addEventListener("visibilitychange", wake);
         return {
+            rebuild() {
+                /* Balls already in the pit stay where they lie. */
+                const before = new Map(balls.map((b) => [b.node.dataset.station, b]));
+                pit.replaceChildren();
+                balls = makeBalls();
+                for (const b of balls) {
+                    const old = before.get(b.node.dataset.station);
+                    if (old?.placed) {
+                        const { x, y, r, turn } = old;
+                        Object.assign(b, { x, y, r, turn, placed: true });
+                        place(b);
+                    }
+                }
+            },
             show() {
                 const W = pit.clientWidth;
                 balls.forEach((b, i) => {
