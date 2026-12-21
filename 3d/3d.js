@@ -8,6 +8,7 @@ import { RAIL_PATHS } from './rails.js';
 import { createPerf, TIERS } from './perf.js';
 import { sfx } from './sounds.js';
 import { nightAt } from './weather.js';
+import { faceSvg } from './welcome.js';
 
 /* The laptop in the bedroom shows the website, and the website has a link into this 3D page. Run inside that laptop it is a second
    copy of the world: it runs in the light (low-memory) mode, does not join multiplayer, and the room outside pauses while the laptop is open. */
@@ -354,11 +355,9 @@ function leaveTo(href) {
     }
 }
 
-if (PVP || POTATO) {                                     // the arena's welcome card is just a name box and one button
-    const st = document.createElement('style');
-    st.textContent = POTATO ? '#intro > h1, #intro > .keys, #intro > .touch-note { display: none !important; }' : '#intro > h1, #intro > .lede, #intro > .keys, #intro > .touch-note { display: none !important; }';
-    document.head.append(st);
-    const eb = $('enter'); if (eb) eb.textContent = POTATO ? 'Play hot potato' : 'Enter PvP';
+if (PVP || POTATO) {                                     // the arenas have their own names on the welcome tag
+    const h = document.querySelector('#intro .intro-title'); if (h) h.textContent = POTATO ? 'Hot Potato' : 'PvP Arena';
+    const eb = $('enter'); if (eb) eb.textContent = 'Play';
 }
 
 /* ------------------------------------------------------------------ renderer */
@@ -1010,7 +1009,7 @@ function setupCameraPanel() {
         $('aperture')?.addEventListener('click', e => { toggleCameraPanel(); e.currentTarget.blur(); });
         camPanelAvailable = true; show();
         const hide = document.createElement('style');            // (no photo buttons in the arena)
-        hide.textContent = '#photo-btn, #album-btn, #focus-group, #album-wall { display: none !important; }';
+        hide.textContent = '#photo-btn, #album-btn, #focus-group, #album-wall { display: none !important; }' + (PVP ? ' #hud { display: none !important; }' : '');
         document.head.append(hide);
         return;
     }
@@ -1160,7 +1159,7 @@ let pvpDead = false, pvp = null, pvpBtn = null, deadHeads = null, pvpItems = nul
 let fish = null, toss = null, fwToss = null, wall = null, weather = null, ties = null, mirror = null, clouds = null, flashlights = null, touchUI = null;
 let modalOpen = false;                       // the tie lightbox (or anything like it) is on screen: the game stands back     // thrown things (toss.js) and the photo wall (photowall.js)
 const knock = { x: 0, z: 0 };     // a little push from being hit by something thrown (fades away by itself)
-let conga = null, potato = null, haunt = null, parade = null, skyfx = null;       // conga lines, egg hot potato, haunting, rat parade, rare skies
+let conga = null, haunt = null, parade = null, skyfx = null;       // conga lines, haunting, rat parade, rare skies
 import { stickerName, MAX_STICKERS, STICKERS as STICKER_DEFS, stickerImage } from './stickers.js';
 const localStk = (() => { try { const v = JSON.parse(localStorage.getItem('eb_stickers') || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })();
 function earnSticker(id) {                      // a sticker for the laptop: earned once, kept in this browser
@@ -1345,10 +1344,9 @@ async function onLoaded(gltf) {
                 operator = createOperator({ THREE, camera, player, mp, keys, toast, onEnter: () => { keys.clear(); slide = null; }, onExit: () => { keys.clear(); phys?.setVy?.(0); } });
                 try { const { createRats } = await import('./rats.js'); rats = createRats({ THREE, scene, loader, phys, mp, player, lite: LITE }); mp.setRatsHandler?.(r => rats.set(r?.id ?? null, r?.n ?? 0, r?.seed ?? 1).catch(() => {})); } catch (e) { console.warn('Rats unavailable:', e); }
                 mp.setOpHandler?.(m => { if (m.t === 'opforce') onOperatorForce(m); else operator.handle(m); });
-                try {                                              // together: conga lines, egg hot potato, hauntings and the rat parade
-                    const [cg, pt, hn, pr] = await Promise.all([import('./conga.js'), import('./potato.js'), import('./haunt.js'), import('./parade.js')]);
+                try {                                              // together: conga lines, hauntings and the rat parade
+                    const [cg, hn, pr] = await Promise.all([import('./conga.js'), import('./haunt.js'), import('./parade.js')]);
                     conga = cg.createConga({ THREE, scene, camera, player, mp, toast, sfx });
-                    potato = pt.createPotato({ THREE, scene, camera, player, mp, toast, sfx }); mp.setSpudHandler(m => potato.handle(m));
                     haunt = hn.createHaunt({ THREE, scene, sfx }); mp.setHauntHandler(ms => haunt.start(ms));
                     parade = pr.createParade({ THREE, scene, loader, phys, mp, player, lite: LITE });
                     mp.setParadeHandler(id => { parade.set(id).catch(() => {}); sfx.loop('parade_music', id != null); });
@@ -1466,7 +1464,7 @@ async function onLoaded(gltf) {
             } catch (e) { console.warn('Photo wall unavailable:', e); }
         }
     }
-    window.__room = { THREE, camera, get potatoGame() { return potatoGame; }, get camOverride() { return camOverride; }, set camOverride(f) { camOverride = f; }, get rats() { return rats; }, get conga() { return conga; }, get potato() { return potato; }, get haunt() { return haunt; }, get parade() { return parade; }, get skyfx() { return skyfx; }, get fanSpin() { return fanSpin; }, earnSticker, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get roomBox() { return roomBox; }, get obstacles() { return obstacles; }, get solids() { return solidBoxes; }, get skid() { return skid; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
+    window.__room = { THREE, camera, get potatoGame() { return potatoGame; }, get camOverride() { return camOverride; }, set camOverride(f) { camOverride = f; }, get rats() { return rats; }, get conga() { return conga; }, get haunt() { return haunt; }, get parade() { return parade; }, get skyfx() { return skyfx; }, get fanSpin() { return fanSpin; }, earnSticker, pickArenaSpawn: () => pickArenaSpawn(), setHighlight, get hlNode() { return hlNode; }, get bedroom() { return bedroom; }, get outside() { return outside; }, get operator() { return operator; }, get heldByOp() { return heldByOp; }, get mirror() { return mirror; }, get pvpItems() { return pvpItems; }, get deadHeads() { return deadHeads; }, get pvp() { return pvp; }, get pvpBtn() { return pvpBtn; }, respawnInArena, hopDir: (...a) => hopDir(...a), get slide() { return slide; }, get roomBox() { return roomBox; }, get obstacles() { return obstacles; }, get solids() { return solidBoxes; }, get skid() { return skid; }, get ties() { return ties; }, get fish() { return fish; }, get mp() { return mp; }, get toss() { return toss; }, get clouds() { return clouds; }, get flashlights() { return flashlights; }, get weather() { return weather; }, get wall() { return wall; }, knock, IS_MUSEUM, obstacles, THREE, scene, camera, bounds, root, player, phys, renderer, fanLight, sun, fill, photo, takePhoto, albumAdd, framedBlob, openAlbum, applyHalation, focusDistanceAtCrosshair, denoiseCanvas, nudgeFocus, toggleFocusAuto, focusUniforms, getTracer, makePhotoCamera, applyLights, LIGHTS, toggleCameraPanel, applyCamera, applyGrain, get apertureT() { return apertureT; }, get isoStops() { return isoStops; }, get sunLight() { return sunLight; } };
     $('hud').classList.remove('hidden');
     if (isTouch) {
         $('stick-l').classList.remove('hidden'); $('stick-r').classList.remove('hidden');
@@ -1494,18 +1492,6 @@ async function onLoaded(gltf) {
                 canResetJenga: () => !!$('reset-jenga') && !$('reset-jenga').classList.contains('hidden'),
             });
         } catch (e) { console.warn('touch controls unavailable', e); }
-        // the welcome card talks about fingers, not keys, and says what the buttons do
-        const lede = document.querySelector('#intro .lede');
-        if (lede) lede.textContent = POTATO ? 'Hot potato: one of you gets the potato. Run into someone to pass it on, because whoever is holding it when the 20 seconds are up explodes. Last one standing wins.' : PVP ? 'PvP arena: knock out other players with balls and arrows. Four hearts, three-minute rounds.' : IS_MUSEUM ? 'Wander the museum, stack blocks, shoot arrows, and try on a tie.' : 'Look around the room, push things about, and take snapshots.';
-        const note = document.querySelector('#intro .touch-note');
-        if (note) note.innerHTML = `<ul class="touch-help">
-            <li><b>Left thumb</b> drag to walk</li>
-            <li><b>Right thumb</b> drag to look</li>
-            ${IS_MUSEUM ? '<li><b>Hold</b> on the right side, then let go to shoot the bow</li>' : ''}
-            ${PVP ? '<li><b>Jump</b> and <b>Ball</b> buttons, bottom right; hold <b>Slide</b> on a rail (or to hold your umbrella out)</li>' : ''}
-            <li><b>Tap</b> to shove things or open a photo</li>
-            <li><b>Carry</b> (hold) and <b>Ball</b> buttons, bottom corner</li>
-        </ul>`;
         const hint = document.querySelector('#wall-hint'); if (hint) hint.textContent = 'Tap to look closer';
         const wz = document.querySelector('.wz-hint'); if (wz) wz.textContent = 'Tap to close';
     }
@@ -1600,20 +1586,24 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 
-/* the little six-point star with an exclamation mark: in the corner of the welcome card and in the "?" card; it opens a short note about how this was made */
+/* the little six-point star with an exclamation mark: on the corner of the welcome name tag and the "?" card; it opens a short note about how this was made.
+   The note is a small name tag of its own, with a happy face and an angry face to vote with (the votes are kept privately on the server; only the operator can see the totals). */
 {
+    const pts = []; for (let i = 0; i < 12; i++) { const a = (i * Math.PI) / 6 - Math.PI / 2, r = i % 2 ? 7.6 : 11.6; pts.push(`${(12 + Math.cos(a) * r).toFixed(2)},${(12 + Math.sin(a) * r).toFixed(2)}`); }
+    const starSvg = () => `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="${pts.join(' ')}" fill="#95D4F0" stroke="#1c1814" stroke-width="1.4" stroke-linejoin="round"/><g transform="rotate(-7 12 12)"><path d="M9.7 5.2C10.9 4.3 13.2 4.5 14 5.9C14.4 8.1 13.3 10.5 13 13.3C12.8 14.3 11.3 14.4 11 13.3C10.5 10.9 9.2 8 9.7 5.2Z" fill="#ffffff" stroke="#1c1814" stroke-width="1.1" stroke-linejoin="round"/><path d="M10.4 15.7C11.2 14.5 13.4 14.8 13.7 16.1C14.1 17.4 13.2 18.6 11.9 18.5C10.6 18.6 9.8 16.9 10.4 15.7Z" fill="#ffffff" stroke="#1c1814" stroke-width="1.1" stroke-linejoin="round"/></g></svg>`;
     const note = document.createElement('div');
     note.id = 'ai-note'; note.className = 'panel hidden'; note.setAttribute('role', 'dialog'); note.setAttribute('aria-label', 'AI Notice');
-    note.innerHTML = '<h1>AI Notice</h1><p class="ai-text">3D experience coded using artificial intelligence. Ideated, modeled, and guided by human hands and mind.</p>';
-    /* thumbs: disapprove on the left, approve on the right, drawn wobbly like the rest; the votes are kept privately on the server (only the operator can see the totals) */
-    const hand = '<path d="M3.5 10.6h3.3v9.4H3.5z"/><path d="M7.1 10.9c2.3-1.6 3.4-3.6 3.9-6.3.2-1.1 1.8-1.3 2.3-.2.5 1.2.2 3-.5 4.8h5.6c1.3 0 2.1 1.2 1.7 2.4l-1.7 6c-.3.9-1.1 1.5-2 1.5H9.7c-1 0-1.8-.3-2.6-.8z"/>';
-    const thumb = (down, label) => `<button type="button" class="ai-vote ${down ? 'down' : 'up'}" data-v="${down ? -1 : 1}" aria-label="${label}" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><defs><filter id="sk${down ? 'd' : 'u'}" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="${down ? '.06' : '.07'}" numOctaves="2" seed="${down ? 4 : 9}"/><feDisplacementMap in="SourceGraphic" scale="1.7"/></filter></defs><g filter="url(#sk${down ? 'd' : 'u'})" transform="${down ? 'translate(0 24) scale(1 -1)' : ''}" fill="currentColor" stroke="#1c1814" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round">${hand}</g><g filter="url(#sk${down ? 'd' : 'u'})" transform="${down ? 'translate(.5 23.6) scale(1 -1)' : 'translate(.5 .4)'}" fill="none" stroke="#1c1814" stroke-width=".6" stroke-linejoin="round" opacity=".55">${hand}</g></svg><span>${label}</span></button>`;
+    note.innerHTML = '<div class="ain-head"><span class="nt-slot"></span><h1>AI Notice</h1><svg class="ain-scribble" viewBox="0 0 250 14" aria-hidden="true"><path d="M0 4L21 6.5L42 5L62 7L83 7L104 2.5L125 2L146 8.7L167 4L188 4L208 10L229 6L250 8.7"/></svg></div>'
+        + '<p class="ai-text">3D experience coded using artificial intelligence. Ideated, modeled, and guided by human hands and mind.</p>';
+    const star = document.createElement('div'); star.className = 'ai-star ain-star'; star.setAttribute('aria-hidden', 'true'); star.innerHTML = starSvg();
+    const ask = document.createElement('p'); ask.className = 'ai-thanks'; ask.textContent = 'Was it okay to use AI like this? Your vote is private and anonymous.';
     const votes = document.createElement('div'); votes.className = 'ai-votes';
-    votes.innerHTML = thumb(true, 'Disapprove') + thumb(false, 'Approve');
-    const thanks = document.createElement('p'); thanks.className = 'ai-thanks'; thanks.textContent = 'Was it okay to use AI like this? Your vote is private and anonymous.';
-    note.append(votes, thanks);
+    const vote = (down, label, text) => `<button type="button" class="ai-vote ${down ? 'down' : 'up'}" data-v="${down ? -1 : 1}" aria-label="${label}" aria-pressed="false"><span class="ai-face">${faceSvg(down ? 'angry' : 'grin', 66)}</span><span>${text}</span></button>`;
+    votes.innerHTML = vote(false, 'Approve: totally fine', 'Totally fine') + vote(true, 'Disapprove: not really', 'Not really');
+    const ok = document.createElement('button'); ok.type = 'button'; ok.id = 'ai-close'; ok.textContent = 'Got it';
+    note.append(ask, votes, ok, star);
     let myVote = 0; try { myVote = Number(localStorage.getItem('eb_aivote')) || 0; } catch { /* fine */ }
-    const paint = () => { for (const b of votes.querySelectorAll('.ai-vote')) { const on = Number(b.dataset.v) === myVote; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } thanks.textContent = myVote ? 'Thank you. Tap again to take your vote back.' : 'Was it okay to use AI like this? Your vote is private and anonymous.'; };
+    const paint = () => { for (const b of votes.querySelectorAll('.ai-vote')) { const on = Number(b.dataset.v) === myVote; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } ask.textContent = myVote ? 'Thank you.' : 'Was it okay to use AI like this? Your vote is private and anonymous.'; };
     paint();
     const sendVote = async v => {
         let dev = ''; try { dev = localStorage.getItem('eb_dev') || ''; if (!/^[a-zA-Z0-9]{8,40}$/.test(dev)) { dev = Array.from(crypto.getRandomValues(new Uint8Array(12)), x => (x % 36).toString(36)).join(''); localStorage.setItem('eb_dev', dev); } } catch { dev = dev || Math.random().toString(36).slice(2, 14); }
@@ -1621,24 +1611,22 @@ document.addEventListener('pointerlockchange', () => {
     };
     votes.addEventListener('click', e => {
         const b = e.target.closest('.ai-vote'); if (!b) return;
-        const v = Number(b.dataset.v); myVote = myVote === v ? 0 : v;
+        const v = Number(b.dataset.v); myVote = myVote === v ? 0 : v;          // (tapping the same face again takes the vote back)
         try { localStorage.setItem('eb_aivote', String(myVote)); } catch { /* fine */ }
         paint(); sendVote(myVote);
     });
-    const ok = document.createElement('button'); ok.type = 'button'; ok.id = 'ai-close'; ok.textContent = 'Got it'; votes.insertBefore(ok, votes.lastElementChild);
     document.body.append(note);
     const shut = () => note.classList.add('hidden');
     ok.addEventListener('click', shut);
     note.addEventListener('pointerdown', e => e.stopPropagation());
     addEventListener('keydown', e => { if (e.code === 'Escape' && !note.classList.contains('hidden')) { shut(); e.stopImmediatePropagation(); e.preventDefault(); } }, true);
-    const pts = []; for (let i = 0; i < 12; i++) { const a = (i * Math.PI) / 6 - Math.PI / 2, r = i % 2 ? 7.6 : 11.6; pts.push(`${(12 + Math.cos(a) * r).toFixed(2)},${(12 + Math.sin(a) * r).toFixed(2)}`); }
     window.__aiStar = () => {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'ai-star'; b.setAttribute('aria-label', 'About how this was made');
-        b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="${pts.join(' ')}" fill="#95D4F0" stroke="#1c1814" stroke-width="1.4" stroke-linejoin="round"/><g transform="rotate(-7 12 12)"><path d="M9.7 5.2C10.9 4.3 13.2 4.5 14 5.9C14.4 8.1 13.3 10.5 13 13.3C12.8 14.3 11.3 14.4 11 13.3C10.5 10.9 9.2 8 9.7 5.2Z" fill="#ffffff" stroke="#1c1814" stroke-width="1.1" stroke-linejoin="round"/><path d="M10.4 15.7C11.2 14.5 13.4 14.8 13.7 16.1C14.1 17.4 13.2 18.6 11.9 18.5C10.6 18.6 9.8 16.9 10.4 15.7Z" fill="#ffffff" stroke="#1c1814" stroke-width="1.1" stroke-linejoin="round"/></g></svg>`;
+        b.innerHTML = starSvg();
         b.addEventListener('click', e => { e.stopPropagation(); note.classList.remove('hidden'); ok.focus({ preventScroll: true }); });
         return b;
     };
-    $('intro')?.append(window.__aiStar());
+    ($('intro')?.querySelector('.nametag') || $('intro'))?.append(window.__aiStar());
 }
 /* the "?" button: the controls list again, any time */
 {
@@ -1654,15 +1642,48 @@ document.addEventListener('pointerlockchange', () => {
         if (!isTouch && entered) relockOnClick = true;
     };
     const open = () => {
-        const src = $('intro');
-        card.innerHTML = '<h1>Controls</h1>';
-        for (const sel of ['.keys', '.touch-note']) { const n = src.querySelector(sel); if (n) card.append(n.cloneNode(true)); }
-        const cp = document.createElement('div');
-        cp.innerHTML = '<h2 style="margin:14px 0 6px;font-size:18px">Controller</h2><ul class="keys">' + [
-            ['Left stick', 'Walk'], ['Right stick', 'Look'], ['A', 'Jump'], ['B', 'Kneel (hold)'], ['X', 'Use / sit'], ['Y', 'Pick up (hold)'], ['RT', 'Shove / draw the bow'], ['LT', 'Put the bow away'],
-            ['LB', 'Throw a ball'], ['RB', 'Take a photo'], ['D-pad', 'Left / up / right: happy, angry, laughing'], ['D-pad down', 'This list'], ['View', 'Photo album'], ['Menu', 'Camera settings; goes through a door when its button is showing'], ['L3', 'Egg hot potato'], ['R3', 'Conga line'],
-        ].map(([k, v]) => `<li><span class="caps"><b>${k}</b></span><span>${v}</span></li>`).join('') + '</ul>';
-        if (pad?.used || [...(navigator.getGamepads?.() ?? [])].some(Boolean)) card.append(cp);          // (the controller list only shows once a controller has been seen)
+        const cap = k => `<span class="kc">${k}</span>`;
+        const arena = PVP || POTATO;
+        const tones = ['blue', 'orange', 'cream', 'paper', 'cream', 'orange'];
+        const items = [];                       // [title, keys[], caption]
+        items.push(['Want to walk?', ['W', 'A', 'S', 'D'], 'Mouse to look. Arrow keys work too.']);
+        items.push(['Kneel down', ['Shift'], 'On a rail, it slides you along it.']);
+        items.push(['Jump', ['Space'], arena ? 'Hop over things.' : 'Press 9 to turn jumping on or off.']);
+        if (PVP) {
+            items.push(['Shoot them', ['Click'], 'Hold to draw the bow, let go to shoot.']);
+            items.push(['Stay dry', ['Shift'], 'Hold it to put your umbrella out.']);
+            items.push(['Eat a head', ['E'], 'Heals half a heart.']);
+        }
+        items.push(['Grab something', ['G'], 'Hold it, or use what is lit up.']);
+        if (!PVP) items.push(['Shove someone', ['Click'], 'Run up close and click.']);
+        items.push(['Throw a ball', ['Q'], 'Hold click to draw the bow.']);
+        items.push(['Feeling things?', ['1', '2', '3'], 'Happy, angry, laughing.']);
+        items.push(['Be silly', ['J'], 'Hold hands and start a conga line.']);
+        items.push(['New name tag', ['O'], 'Change the shape of your tag.']);
+        if (!arena) {
+            items.push(['Need a photo?', ['P'], 'R works too.']);
+            items.push(['Your album', ['L'], 'Arrows flip pages. Esc goes back.']);
+            items.push(['Camera settings', ['C'], 'Esc closes them.']);
+            items.push(['Zoom', ['+', '\u2212'], 'Page Up and Page Down or scroll work too.']);
+            items.push(['Zoom back', ['0'], 'Back to normal zoom.']);
+            items.push(['Focus', ['[', ']'], 'Nearer and farther. V switches auto and manual.']);
+        }
+        items.push(['Leave', ['F'], 'Goes through a door when its button shows.']);
+        items.push(['Sound', ['M'], 'Turns sound on and off.']);
+        items.push(['Let go', ['Esc'], 'Frees your mouse. Also closes this.']);
+        const sq = (t, i, keys, cap_) => `<div class="sq ${tones[i % tones.length]}" style="--r:${[-1, 1, -.8, .8][i % 4]}deg"><i>${i + 1}</i><h2>${t}</h2><div class="kcs${keys.length > 3 ? ' many' : ''}">${keys.map(cap).join('')}</div><p>${cap_}</p></div>`;
+        const list = (t, i, rows) => `<div class="sq wide ${tones[i % tones.length]}" style="--r:${[-1, 1, -.8, .8][i % 4]}deg"><i>${i + 1}</i><h2>${t}</h2><ul>${rows.map(([k, v]) => `<li><b>${k}</b><span>${v}</span></li>`).join('')}</ul></div>`;
+        let html = '<h1>Do stuff</h1>';
+        if (PVP) html += '<p class="hp-rundown">Shoot other players with your bow. Everyone has 3 hearts. Most eliminations in 3 minutes wins.</p>';
+        else if (POTATO) html += '<p class="hp-rundown">One player holds the potato. Run into someone to pass it on. Whoever holds it when the timer runs out is out. Last one standing wins.</p>';
+        let n = items.length;
+        const extra = [];
+        if (isTouch) extra.push(list('On a touch screen', n++, [['Left thumb', 'Walk'], ['Right thumb', 'Look around'], ['Tap', 'Shove, or open a photo'], ['Hold on right', 'Draw the bow, let go to shoot'], ['Carry', 'Hold to carry or use'], ['Ball', 'Throw a ball'], ['Photo', 'Take a photo'], ['More', 'Faces, album and the rest']]));
+        if (pad?.used || [...(navigator.getGamepads?.() ?? [])].some(Boolean)) extra.push(list('Controller', n++, [['Left stick', 'Walk'], ['Right stick', 'Look'], ['A', 'Jump'], ['B', 'Kneel (hold)'], ['X', 'Use / sit'], ['Y', 'Pick up (hold)'], ['RT', 'Shove / draw the bow'], ['LT', 'Put the bow away'], ['LB', 'Throw a ball'], ['RB', 'Take a photo'], ['D-pad', 'Left / up / right: happy, angry, laughing'], ['D-pad down', 'This list'], ['View', 'Photo album'], ['Menu', 'Camera settings, or through a door'], ['R3', 'Conga line']]));
+        const grid = (isTouch ? extra.splice(0, 1) : []);
+        html += `<div class="hp-grid">${grid.join('')}${items.map((it, i) => sq(it[0], i, it[1], it[2])).join('')}${extra.join('')}</div>`;
+        card.innerHTML = html;
+        const x = document.createElement('button'); x.type = 'button'; x.id = 'help-x'; x.setAttribute('aria-label', 'Close'); x.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#1c1814" stroke-width="4" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>'; x.addEventListener('click', close); card.prepend(x);
         const gq = document.createElement('button'); gq.type = 'button'; gq.id = 'help-gfx';
         const gqShow = () => { gq.textContent = `Graphics: ${TIERS[perf.tier].name}`; };
         gq.addEventListener('click', () => { const next = (perf.tier + 1) % TIERS.length; perf.choose(next); try { localStorage.setItem('eb_gfx', String(next)); } catch { /* fine */ } gqShow(); });
@@ -1716,11 +1737,10 @@ addEventListener('keydown', e => {
     if (['Digit1', 'Digit2', 'Digit3'].includes(e.code) && !e.repeat && entered && mp && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { mp.react(+e.code.slice(5) - 1); outside?.wave?.(); return; }      // 1 happy, 2 angry, 3 laughing
     if (entered && !modalOpen && !camPanelOpen && !e.repeat && !PVP && mp && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) {
         if (e.code === 'KeyJ' && conga) { conga.toggle(); return; }                       // J: take somebody's hand (a conga line), or let go
-        if (e.code === 'KeyH' && potato) { potato.press(); return; }                       // H: start the egg hot potato / pass the egg on
     }
     if (e.code === 'KeyO' && !e.repeat && entered && !modalOpen && !camPanelOpen && mp && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { const i = mp.setMyTagShape(mp.tagShape + 1); toastTag(mp.tagPreview(i), 2400); sfx.play('tag_change'); return; }
     if (e.code === 'KeyE' && !e.repeat && PVP && entered && !modalOpen && pvpEatHead()) return;
-    if (e.code === 'KeyF' && !e.repeat && doorNear && doorTo) { leaveTo(doorTo.href); return; }
+    if (e.code === 'KeyF' && !e.repeat && (doorNear || POTATO) && doorTo) { leaveTo(doorTo.href); return; }
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && entered && !modalOpen && !camPanelOpen && !(PVP && pvpPowers.um) && tryStartSlide()) return;      // (in the arena, Shift with an umbrella holds it out, it does not slide)
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && !pvpPowers.um) startSkid();      // (on a rail, Shift slides instead of kneeling)
     if (e.code === 'Digit9' && !e.repeat && entered && !modalOpen && !camPanelOpen && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? '')) { jumpOn = !jumpOn; toast(jumpOn ? 'Jumping on (Space)' : 'Jumping off', 1500); return; }
@@ -2561,7 +2581,7 @@ async function albumDelete(id) {
 }
 async function refreshAlbumCount() {
     const n = (await albumList()).length;
-    $('album-count').textContent = n ? ` (${n})` : '';
+    $('album-count').textContent = n ? String(n) : '';
 }
 
 async function openAlbum() {
@@ -2604,7 +2624,7 @@ async function renderAlbum() {
         b.addEventListener('click', () => albumShow(i));
         grid.append(b);
     });
-    $('album-count').textContent = list.length ? ` (${list.length})` : '';
+    $('album-count').textContent = list.length ? String(list.length) : '';
 }
 
 // The big-picture view: step through the photos with the side arrows, the left/right keys, or a swipe.
@@ -2849,7 +2869,7 @@ function frame() {
     weather?.setSprinkles?.(mp?.myTie === 9);          // (tie number 9 is the cake tie: its wearer sees sprinkles instead of rain)
     weather?.update(dt);
     rats?.update(dt);
-    conga?.update(dt); potato?.update(dt); haunt?.update(dt); parade?.update(dt);
+    conga?.update(dt); haunt?.update(dt); parade?.update(dt);
     if (!IS_MUSEUM && bedroom) { const q = new URLSearchParams(location.search).get('night'), n = Math.max(0, Math.min(1, q !== null ? +q || 0 : (outside?.skyNight ?? nightAt(Date.now())))); if (Math.abs(n - sunNight) > 0.02) { sunNight = n; applyLights(); sun.intensity = SUN.intensity / (sunParts.length ? SUN_PARTS : 1) * (1 - n); for (const l of sunParts) l.intensity = SUN.intensity / SUN_PARTS * (1 - n); } }
     skyfx?.update(dt, { night: weatherNight, cloud: weather?.cloud ?? 0, kind: weather?.kind ?? 'clear', forced: weather?.forcedNight ?? null, entered });
     if (mp?.myTie === 9) earnSticker(1);

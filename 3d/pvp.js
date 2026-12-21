@@ -1,38 +1,47 @@
 import { sfx } from './sounds.js';
+import { createFlipClock } from './flipclock.js';
 /* The PvP arena: the screen furniture and the rules as the page sees them.
    The server (multiplayer-server/room-logic.js) keeps the score; this file shows it and reacts:
    hearts and a clock at the top, a ranking at the side and the winner announced when a round ends. The all-time leaderboard hangs on the wall (leaderboardwall.js). */
 export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = null, onRound = null, items = null, onPowers = null, onEaten = null }) {
     const css = document.createElement('style');
     css.textContent = `
-    #pvp-top { position: fixed; left: 50%; top: max(12px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 20; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
-    #pvp-top .pill { padding: 4px 16px; background: var(--cream, #FFE49F); color: #000; border: 3px solid #000; border-radius: 999px; font: 700 18px var(--display, Georgia, serif); letter-spacing: .03em; }
-    #pvp-hearts { font-size: 30px; line-height: 1; letter-spacing: 4px; filter: drop-shadow(0 2px 0 #000); }
-    #pvp-hearts .off { opacity: .28; filter: grayscale(1); }
-    #pvp-hearts .half { position: relative; display: inline-block; }
-    #pvp-hearts .half i { font-style: normal; position: absolute; left: 0; top: 0; clip-path: inset(0 50% 0 0); }
-    #pvp-status { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
-    #pvp-status span { padding: 2px 10px; background: var(--cream, #FFE49F); color: #000; border: 2.5px solid #000; border-radius: 999px; font: 700 14px var(--display, Georgia, serif); }
-    #pvp-status span.bomb { background: #ff5a1f; color: #fff; animation: pvp-pulse .5s infinite alternate; }
+    :root { --pv-ink: #1c1814; }
+    #pvp-top { position: fixed; left: 50%; top: 0; transform: translateX(-50%); z-index: 20; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+    #pvp-top .pill { padding: 22px 22px 6px; min-width: 70px; text-align: center; background: var(--cream, #FFE49F); color: var(--pv-ink); border: 4px solid var(--pv-ink); border-top: 0; border-radius: 0 0 18px 18px; box-shadow: 0 5px 0 var(--pv-ink); font: 400 30px/1 var(--display, Georgia, serif); }
+    #pvp-top .pill.hidden { display: none; }
+    #pvp-hearts { display: flex; gap: 4px; }
+    #pvp-hearts svg { width: 34px; height: 31px; display: block; filter: drop-shadow(0 2px 0 var(--pv-ink)); }
+    #pvp-status { position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%); display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; pointer-events: none; }
+    #pvp-status span { padding: 3px 14px 2px; background: var(--cream, #FFE49F); color: var(--pv-ink); border: 3px solid var(--pv-ink); border-radius: 999px; box-shadow: 0 3px 0 var(--pv-ink); font: 400 17px var(--display, Georgia, serif); }
+    #pvp-status span.bomb { background: #ff6031; color: #fff; animation: pvp-pulse .5s infinite alternate; }
     @keyframes pvp-pulse { from { transform: scale(1); } to { transform: scale(1.12); } }
-    #pvp-bomb-glow { position: fixed; inset: 0; z-index: 19; pointer-events: none; box-shadow: inset 0 0 90px 30px rgba(255, 120, 30, .55); animation: pvp-glow .35s infinite alternate; }
+    #pvp-bomb-glow { position: fixed; inset: 0; z-index: 19; pointer-events: none; box-shadow: inset 0 0 90px 30px rgba(255, 96, 49, .55); animation: pvp-glow .35s infinite alternate; }
     @keyframes pvp-glow { from { opacity: .35; } to { opacity: 1; } }
-    #pvp-hint { position: fixed; left: 50%; bottom: 24%; transform: translateX(-50%); z-index: 20; padding: 6px 16px; background: var(--cream, #FFE49F); color: #000; border: 3px solid #000; border-radius: 999px; font: 700 15px var(--display, Georgia, serif); pointer-events: none; white-space: nowrap; }
-    #pvp-side { position: fixed; right: max(12px, env(safe-area-inset-right)); top: calc(max(12px, env(safe-area-inset-top)) + 46px); z-index: 20; min-width: 170px; padding: 8px 12px; background: var(--cream, #FFE49F); color: #000; border: 3px solid #000; border-radius: 16px; font: 15px var(--body, Georgia, serif); pointer-events: none; }
-    #pvp-side h4 { margin: 0 0 4px; font: 400 15px var(--display, Georgia, serif); letter-spacing: .04em; }
-    #pvp-side .row { display: flex; justify-content: space-between; gap: 14px; } #pvp-side .row.me { font-weight: 700; }
-    #pvp-feed { position: fixed; left: 50%; top: 96px; transform: translateX(-50%); z-index: 20; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
-    #pvp-feed div { padding: 3px 12px; background: rgba(0,0,0,.72); color: #fff; border-radius: 999px; font: 15px var(--body, Georgia, serif); }
-    #pvp-banner { position: fixed; left: 50%; top: 32%; transform: translate(-50%, -50%); z-index: 22; text-align: center; padding: 14px 30px; background: var(--cream, #FFE49F); color: #000; border: 4px solid #000; border-radius: 28px; font: 400 clamp(24px, 5vw, 46px) var(--display, Georgia, serif); pointer-events: none; max-width: 90vw; }
-    #pvp-banner small { display: block; margin-top: 6px; font: 18px var(--body, Georgia, serif); }
-    #pvp-dead { position: fixed; inset: 0; z-index: 21; display: flex; align-items: center; justify-content: center; background: rgba(160,0,0,.38); color: #fff; font: 400 clamp(26px, 6vw, 56px) var(--display, Georgia, serif); text-shadow: 0 3px 0 #000; text-align: center; pointer-events: none; }
-    #intro:not(.hidden) ~ #pvp-top, #intro:not(.hidden) ~ #pvp-side, #intro:not(.hidden) ~ #pvp-feed, #intro:not(.hidden) ~ #pvp-banner, #intro:not(.hidden) ~ #pvp-dead, #intro:not(.hidden) ~ #pvp-bomb-glow, #intro:not(.hidden) ~ #pvp-hint { display: none !important; }
-    body.touch #pvp-side { right: auto; left: max(12px, env(safe-area-inset-left)); top: calc(max(8px, env(safe-area-inset-top)) + 62px); min-width: 0; padding: 4px 8px; font-size: 12px; opacity: .85; }
-    body.touch #pvp-side h4 { font-size: 12px; margin-bottom: 2px; }
-    body.touch #pvp-side .row { gap: 8px; }
-    body.touch #pvp-feed { top: 64px; }
-    body.touch #pvp-feed div { font-size: 13px; padding: 2px 10px; }
-    body.touch #pvp-hearts { font-size: 24px; }
+    #pvp-hint { position: fixed; left: 50%; bottom: 24%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 10px; padding: 6px 18px 6px 8px; background: var(--cream, #FFE49F); color: var(--pv-ink); border: 3px solid var(--pv-ink); border-radius: 999px; box-shadow: 0 4px 0 var(--pv-ink); font: 700 16px var(--body, Georgia, serif); pointer-events: none; }
+    #pvp-hint b { display: inline-grid; place-items: center; width: 30px; height: 30px; background: #fff; border: 2.5px solid var(--pv-ink); border-radius: 7px; box-shadow: 0 2px 0 var(--pv-ink); font-size: 17px; }
+    #pvp-side { position: fixed; right: max(14px, env(safe-area-inset-right)); top: 74px; z-index: 20; width: 190px; overflow: hidden; background: var(--paper, #fff3cf); color: var(--pv-ink); border: 4px solid var(--pv-ink); border-radius: 16px; box-shadow: 3px 4px 0 var(--pv-ink); pointer-events: none; font: 700 15px var(--body, Georgia, serif); }
+    #pvp-side h4 { margin: 0; padding: 5px 12px 3px; background: #ff6031; color: #fff; border-bottom: 4px solid var(--pv-ink); font: 400 18px var(--display, Georgia, serif); letter-spacing: .04em; }
+    #pvp-side .row { display: flex; justify-content: space-between; gap: 14px; padding: 3px 12px; } #pvp-side .row.me { background: #ffe49f; }
+    #pvp-feed { position: fixed; left: max(14px, env(safe-area-inset-left)); top: 66px; z-index: 20; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; }
+    #pvp-feed div { padding: 3px 12px; background: var(--paper, #fff3cf); color: var(--pv-ink); border: 2.5px solid var(--pv-ink); border-radius: 10px; box-shadow: 2px 3px 0 var(--pv-ink); font: 700 14px var(--body, Georgia, serif); }
+    #pvp-banner { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); z-index: 22; text-align: center; color: #fff; pointer-events: none; font: 400 clamp(54px, 11vw, 120px)/1 var(--display, Georgia, serif); -webkit-text-stroke: 0; text-shadow: -4px -4px 0 var(--pv-ink), 4px -4px 0 var(--pv-ink), -4px 4px 0 var(--pv-ink), 4px 4px 0 var(--pv-ink), 0 8px 0 var(--pv-ink); animation: pvp-pop .35s ease-out; white-space: nowrap; }
+    #pvp-banner small { display: block; margin-top: 10px; font: 400 clamp(22px, 3.4vw, 34px) var(--display, Georgia, serif); text-shadow: -2px -2px 0 var(--pv-ink), 2px -2px 0 var(--pv-ink), -2px 2px 0 var(--pv-ink), 2px 2px 0 var(--pv-ink), 0 4px 0 var(--pv-ink); }
+    @keyframes pvp-pop { from { transform: translate(-50%, -50%) scale(.6) rotate(-4deg); opacity: 0; } to { transform: translate(-50%, -50%); opacity: 1; } }
+    #pvp-dead { position: fixed; inset: 0; z-index: 21; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; background: rgba(190, 20, 20, .34); color: #fff; font: 400 clamp(56px, 11vw, 110px)/1 var(--display, Georgia, serif); text-shadow: -4px -4px 0 var(--pv-ink), 4px -4px 0 var(--pv-ink), -4px 4px 0 var(--pv-ink), 4px 4px 0 var(--pv-ink), 0 8px 0 var(--pv-ink); text-align: center; pointer-events: none; }
+    #pvp-dead small { padding: 4px 18px 2px; background: var(--paper, #fff3cf); color: var(--pv-ink); border: 3px solid var(--pv-ink); border-radius: 999px; box-shadow: 0 4px 0 var(--pv-ink); font: 400 24px var(--display, Georgia, serif); text-shadow: none; }
+    #pvp-hotbar { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 20; display: flex; gap: 14px; pointer-events: none; }
+    #pvp-hotbar .slot { position: relative; width: 74px; height: 74px; display: grid; place-items: center; background: var(--paper, #fff3cf); border: 4px solid var(--pv-ink); border-radius: 18px; box-shadow: 0 5px 0 var(--pv-ink); }
+    #pvp-hotbar .slot.shoot { background: #ff6031; }
+    #pvp-hotbar .slot svg { width: 44px; height: 44px; }
+    #pvp-hotbar .cap { position: absolute; top: -13px; left: 50%; transform: translateX(-50%); padding: 1px 9px 0; background: #fff; border: 2.5px solid var(--pv-ink); border-radius: 7px; box-shadow: 0 2px 0 var(--pv-ink); font: 700 14px var(--body, Georgia, serif); color: var(--pv-ink); white-space: nowrap; }
+    body.touch #pvp-hotbar { display: none; }
+    #intro:not(.hidden) ~ #pvp-top, #intro:not(.hidden) ~ #pvp-side, #intro:not(.hidden) ~ #pvp-feed, #intro:not(.hidden) ~ #pvp-banner, #intro:not(.hidden) ~ #pvp-dead, #intro:not(.hidden) ~ #pvp-bomb-glow, #intro:not(.hidden) ~ #pvp-hint, #intro:not(.hidden) ~ #pvp-hotbar, #intro:not(.hidden) ~ #pvp-status { display: none !important; }
+    body.touch #pvp-side { top: auto; bottom: 150px; width: 150px; font-size: 12.5px; }
+    body.touch #pvp-side h4 { font-size: 15px; }
+    body.touch #pvp-feed { top: 60px; } body.touch #pvp-feed div { font-size: 12px; padding: 2px 9px; }
+    body.touch #pvp-hearts svg { width: 26px; height: 24px; }
+    body.touch #pvp-status { bottom: 20px; left: 30%; }
     body.touch #pvp-hint { bottom: 34%; }
     .hidden { display: none; }`;
     document.head.append(css);
@@ -40,13 +49,16 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
     const top = mkEl('div', 'pvp-top');
     const clockEl = mkEl('div', null, top); clockEl.className = 'pill';
     const heartsEl = mkEl('div', 'pvp-hearts', top);
-    const statusEl = mkEl('div', 'pvp-status', top);
+    const statusEl = mkEl('div', 'pvp-status');
     const glowEl = mkEl('div', 'pvp-bomb-glow'); glowEl.classList.add('hidden');
     const hintEl = mkEl('div', 'pvp-hint'); hintEl.classList.add('hidden');
     const side = mkEl('div', 'pvp-side');
     const feed = mkEl('div', 'pvp-feed');
     const banner = mkEl('div', 'pvp-banner'); banner.classList.add('hidden');
     const deadEl = mkEl('div', 'pvp-dead'); deadEl.classList.add('hidden');
+    const bar = mkEl('div', 'pvp-hotbar');
+    bar.innerHTML = `<div class="slot shoot"><span class="cap">Click</span><svg viewBox="0 0 44 44" fill="none" stroke="#1c1814" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c14 6 14 26 0 32"/><path d="M12 6v32"/><path d="M8 22h30"/><path d="M33 17l5 5-5 5"/></svg></div><div class="slot"><span class="cap">Q</span><svg viewBox="0 0 44 44" stroke="#1c1814" stroke-width="3.2"><circle cx="22" cy="22" r="14" fill="#95d4f0"/><path d="M10 18c8 3 16 3 24 0M10 27c8-3 16-3 24 0" fill="none" stroke-linecap="round"/></svg></div>`;
+    const flip = createFlipClock('Next round in');
 
     let phase = 'game', round = 1, endAt = performance.now() + 180000, players = new Map(), me = { h: 3, k: 0, dead: 0 };
     let deadUntil = 0, bannerUntil = 0, bombAt = 0;
@@ -59,8 +71,14 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
     }
     function showBanner(html, ms) { banner.innerHTML = html; banner.classList.remove('hidden'); bannerUntil = performance.now() + ms; }
 
+    function heartSvg(kind) {
+        const d = 'M16 27C5 19 3 12 7 7.5c3-3.2 7.500-2.200 9 1.500 1.500-3.700 6-4.700 9-1.500 4 4.500 2 11.500-9 19.500z';
+        const fill = kind === 'full' ? '#ff4d4d' : '#fff3cf';
+        const half = kind === 'half' ? `<clipPath id="pvh"><rect x="0" y="0" width="16" height="32"/></clipPath><path d="${d}" fill="#ff4d4d" clip-path="url(#pvh)"/><path d="${d}" fill="none" stroke="#1c1814" stroke-width="2.600" stroke-linejoin="round"/>` : '';
+        return `<svg viewBox="0 0 32 32" aria-hidden="true">${kind === 'half' ? `<path d="${d}" fill="#fff3cf"/>` + half : `<path d="${d}" fill="${fill}" stroke="#1c1814" stroke-width="2.600" stroke-linejoin="round"/>`}</svg>`;
+    }
     function renderHearts() {
-        heartsEl.innerHTML = [0, 1, 2].map(i => me.h >= i + 1 ? '<span>❤️</span>' : me.h >= i + 0.5 ? '<span class="half"><span class="off">❤️</span><i>❤️</i></span>' : '<span class="off">❤️</span>').join('');
+        heartsEl.innerHTML = [0, 1, 2].map(i => heartSvg(me.h >= i + 1 ? 'full' : me.h >= i + 0.5 ? 'half' : 'empty')).join('');
     }
     function renderSide() {
         const rows = [...players.entries()].map(([id, p]) => ({ id, name: mp.nameOf(id), ...p })).sort((a, b) => b.k - a.k || a.d - b.d).slice(0, 6);
@@ -89,12 +107,12 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
             case 'item': items?.add(m.iid, m.kind, m.p, m.age || 0); break;
             case 'gone':
                 items?.remove(m.iid);
-                if (m.by === mp.myId) { sfx.play('pvp_pickup'); const t = { triple: 'Triple shot! Your arrows fan out until you are eliminated.', umbrella: 'Umbrella! Slower, but you float down gently.', airraid: 'Air raid! Mortars are coming for everyone, you too. Get under cover!', bomb: 'Sparkling bomb! Get close to people: it goes off in 6 seconds.' }[m.kind]; if (t) showBanner(`<small>${t}</small>`, 2800); }
+                if (m.by === mp.myId) { sfx.play('pvp_pickup'); const t = { triple: 'Triple shot', umbrella: 'Umbrella', airraid: '', bomb: 'Sparkler' }[m.kind]; if (t) showBanner(t, 2000); }
                 break;
             case 'eaten': onEaten?.(m); if (m.by === mp.myId) { sfx.play('pvp_eat'); say('You ate a head: +\u00bd heart'); } break;
-            case 'raid': items?.raid(m); if (m.first) { sfx.play('pvp_airraid'); showBanner('AIR RAID<small>Take cover, or get under an umbrella</small>', 3500); say(`${mp.nameOf(m.by)} called an air raid`); } break;
+            case 'raid': items?.raid(m); if (m.first) { sfx.play('pvp_airraid'); showBanner('AIR RAID', 3000); say(`${mp.nameOf(m.by)} called an air raid`); } break;
             case 'boom': sfx.play('pvp_boom', { at: Array.isArray(m.p) ? { x: m.p[0], y: m.p[1], z: m.p[2] } : undefined }); items?.boom(m); say(`${mp.nameOf(m.id)} blew up!`); break;
-            case 'start': sfx.play('pvp_start'); items?.clear(); onRound?.(); showBanner('Go!<small>Knock out as many players as you can</small>', 3000); respawnMe(); break;
+            case 'start': sfx.play('pvp_start'); items?.clear(); onRound?.(); showBanner('Go!', 2200); respawnMe(); break;
             case 'kill': {
                 onKill?.(m);
                 sfx.play(m.id === mp.myId ? 'pvp_eliminated' : m.by === mp.myId ? 'pvp_kill' : 'pvp_other_out');
@@ -112,7 +130,7 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
                 const w = m.winners || [];
                 if (w.length && w.includes(mp.name)) { try { const n = (Number(localStorage.getItem('eb_pvpwins')) || 0) + 1; localStorage.setItem('eb_pvpwins', String(n)); if (n >= 3) dispatchEvent(new CustomEvent('eb-sticker', { detail: 7 })); } catch { /* fine */ } }          // (three wins: the warrior)
                 const line = !w.length ? 'No winner this round' : w.length === 1 ? `${esc(w[0])} wins!` : `${w.map(esc).join(' & ')} tie!`;
-                showBanner(`${line}<small>${w.length ? `${m.best} elimination${m.best === 1 ? '' : 's'}` : 'Nobody got an elimination'} · next round soon</small>`, Math.min(m.left, 9000));
+                showBanner(`${line}${w.length ? `<small>${m.best} elimination${m.best === 1 ? '' : 's'}</small>` : ''}`, Math.min(m.left, 4500));
                 break;
             }
         }
@@ -123,19 +141,23 @@ export function createPvp({ mp, respawnMe, setDead, toast, onBoard, onKill = nul
         update() {
             const now = performance.now(), left = Math.max(0, endAt - now);
             const mm = Math.floor(left / 60000), ss = Math.floor(left / 1000) % 60;
-            clockEl.textContent = phase === 'game' ? `${mm}:${String(ss).padStart(2, '0')}` : `Next round in ${Math.ceil(left / 1000)}`;
+            const showFlip = phase !== 'game' && !bannerUntil;                      // (the winner is shown alone for a few seconds, then the countdown)
+            clockEl.classList.toggle('hidden', phase !== 'game'); clockEl.textContent = `${mm}:${String(ss).padStart(2, '0')}`;
+            flip.show(showFlip); if (showFlip) flip.set(left / 1000);
+            document.body.classList.toggle('pvp-round', phase === 'game');
+            bar.style.display = top.style.display = statusEl.style.display = phase === 'game' ? '' : 'none';
             const tags = [];
             if (me.tr) tags.push('<span>Triple shot</span>');
             if (me.um) tags.push('<span>Umbrella</span>');
-            if (bombAt) tags.push(`<span class="bomb">BOMB ${Math.max(0, (bombAt - now) / 1000).toFixed(1)}</span>`);
+            if (bombAt) tags.push(`<span class="bomb">Sparkler ${Math.max(0, (bombAt - now) / 1000).toFixed(1)}</span>`);
             const html = tags.join(''); if (statusEl._h !== html) { statusEl._h = html; statusEl.innerHTML = html; }
             glowEl.classList.toggle('hidden', !bombAt); sfx.loop('pvp_bomb', !!bombAt);
             if (bannerUntil && now > bannerUntil) { bannerUntil = 0; banner.classList.add('hidden'); }
-            if (deadUntil) { deadEl.classList.remove('hidden'); deadEl.innerHTML = `Eliminated<br><small style="font-size:.5em">back in ${Math.max(1, Math.ceil((deadUntil - now) / 1000))}</small>`; }
+            if (deadUntil) { deadEl.classList.remove('hidden'); deadEl.innerHTML = `Eliminated<small>back in ${Math.max(1, Math.ceil((deadUntil - now) / 1000))}</small>`; }
             else deadEl.classList.add('hidden');
         },
         get hearts() { return me.h; },
-        hint(text) { if (text) { hintEl.textContent = text; hintEl.classList.remove('hidden'); } else hintEl.classList.add('hidden'); },
+        hint(text) { if (text) { hintEl.innerHTML = '<b>E</b>eat for half heart'; hintEl.classList.remove('hidden'); } else hintEl.classList.add('hidden'); },
         get dead() { return !!deadUntil; },
         get playing() { return phase === 'game'; },
     };

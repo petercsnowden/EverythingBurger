@@ -1,3 +1,4 @@
+import { createFlipClock } from './flipclock.js';
 /* Hot potato: the museum seen from above, with a game that never stops (see multiplayer-server/potato-logic.js for the rules).
    This file is the page's half: the doorway on the far tower, the overhead camera, the random-pick animation, the potato over a holder's head,
    the explosions, the scoreboard text, the see-through outlines, and the rule that nobody may go indoors (except through the domed tower). */
@@ -56,29 +57,35 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     /* ---------------------------------------------------------------- the page: one panel at the top, a roster on the right, a short feed */
     const st = document.createElement('style');
     st.textContent = `
-    #pt-top { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; text-align: center; pointer-events: none; font-family: var(--body, 'Averia Serif Libre', serif); color: #fff3d6;  }
-    #pt-top .big { font-size: 56px; font-weight: 700; line-height: 1; letter-spacing: .02em; }
-    #pt-top .mid { font-size: 22px; font-weight: 700; margin-top: 4px; }
-    #pt-top .sm { font-size: 15px; opacity: .9; margin-top: 2px; }
-    #pt-top.hot .big { color: #ff5a2a; animation: ptp .5s infinite alternate; }
-    #pt-top.me .mid { color: #ffb300; }
+    #pt-top { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 12px; padding: 18px 22px 8px 14px; max-width: calc(100vw - 24px); background: var(--cream, #FFE49F); border: 4px solid #1c1814; border-top: 0; border-radius: 0 0 20px 20px; box-shadow: 0 5px 0 #1c1814; pointer-events: none; color: #1c1814; font-family: var(--body, 'Averia Serif Libre', serif); }
+    #pt-top:empty, #pt-top.none { display: none; }
+    #pt-top .big { flex: none; display: grid; place-items: center; width: 54px; height: 54px; background: #fff; border: 3.5px solid #1c1814; border-radius: 50%; font: 400 30px/1 var(--display, 'Damsterdam', serif); }
+    #pt-top .txt { text-align: left; }
+    #pt-top .mid { font: 400 22px/1.1 var(--display, 'Damsterdam', serif); }
+    #pt-top .sm { font-size: 14px; font-weight: 700; opacity: .75; margin-top: 2px; }
+    #pt-top.hot .big { background: #ff6031; color: #fff; animation: ptp .5s infinite alternate; }
+    #pt-top.me { background: #ff6031; } #pt-top.me .sm { opacity: .9; }
     @keyframes ptp { from { transform: scale(1); } to { transform: scale(1.12); } }
-    #pt-pick { position: fixed; left: 50%; top: 34%; transform: translate(-50%,-50%); z-index: 31; pointer-events: none; font: 700 64px var(--body, 'Averia Serif Libre', serif); color: #ffe27a; text-shadow: 0 4px 0 #2b1408, 0 0 18px #ff8a1f; white-space: nowrap; display: none; }
-    #pt-pick.land { color: #ff5a2a; animation: ptp .25s 4 alternate; }
-    #pt-roster { position: fixed; top: 64px; right: 10px; z-index: 30; pointer-events: none; font: 700 15px var(--body, 'Averia Serif Libre', serif); color: #fff3d6; max-width: 190px; }
-    #pt-roster div { background: rgba(43,20,8,.72); border-radius: 12px; padding: 3px 10px; margin-bottom: 3px; display: flex; justify-content: space-between; gap: 8px; }
-    #pt-roster .h { background: #b8421a; } #pt-roster .x { opacity: .45; text-decoration: line-through; }
-    #pt-feed { position: fixed; left: 12px; bottom: 74px; z-index: 30; pointer-events: none; font: 700 16px var(--body, 'Averia Serif Libre', serif); color: #fff3d6; text-shadow: 0 2px 0 #2b1408; }
-    #pt-feed div { margin-top: 3px; transition: opacity .6s; }
+    #pt-pick, #pt-win { position: fixed; left: 50%; top: 34%; transform: translate(-50%,-50%); z-index: 31; pointer-events: none; font: 400 clamp(48px, 9vw, 96px)/1 var(--display, 'Damsterdam', serif); color: #fff; white-space: nowrap; text-shadow: -4px -4px 0 #1c1814, 4px -4px 0 #1c1814, -4px 4px 0 #1c1814, 4px 4px 0 #1c1814, 0 8px 0 #1c1814; }
+    #pt-pick.land { color: #ff6031; animation: ptp .25s 4 alternate; }
+    #pt-roster { position: fixed; top: 74px; right: 12px; z-index: 30; pointer-events: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font: 700 14px var(--body, 'Averia Serif Libre', serif); color: #1c1814; max-width: 200px; }
+    #pt-roster div { display: flex; align-items: center; gap: 6px; background: var(--paper, #fff3cf); border: 2.5px solid #1c1814; border-left-width: 9px; border-radius: 10px; box-shadow: 2px 3px 0 #1c1814; padding: 2px 9px; }
+    #pt-roster .h { background: #ff6031; color: #fff; } #pt-roster .h::after { content: ""; width: 9px; height: 12px; border: 2px solid #1c1814; border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%; background: #fff3cf; }
+    #pt-roster .x { opacity: .5; text-decoration: line-through; }
+    #pt-feed { position: fixed; left: 12px; bottom: 16px; z-index: 30; pointer-events: none; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font: 700 14px var(--body, 'Averia Serif Libre', serif); color: #1c1814; }
+    #pt-feed div { background: var(--paper, #fff3cf); border: 2.5px solid #1c1814; border-radius: 10px; box-shadow: 2px 3px 0 #1c1814; padding: 2px 11px; transition: opacity .6s; }
     #hud, #cross { display: none !important; }
-    body #leave-btn.door-btn { left: auto; right: 12px; bottom: 12px; transform: none; font-size: 13px; padding: 6px 13px 5px; border-radius: 11px; box-shadow: 2px 3px 0 var(--ink); }
-    body #leave-btn.door-btn::after { margin-left: 8px; padding: 1px 5px 0; font-size: 10px; }
-    body.touch #leave-btn.door-btn { left: 50%; right: auto; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 11px; padding: 4px 10px 3px; border-radius: 9px; }
+    body.pvp-round .back { display: flex; }
+    body #leave-btn.door-btn { left: auto; right: 14px; bottom: 14px; transform: none; font-size: 15px; padding: 6px 16px 4px; border-width: 3.5px; box-shadow: 0 4px 0 #1c1814; }
+    body #leave-btn.door-btn::after { margin-left: 8px; padding: 1px 5px 0; font-size: 11px; }
+    body.touch #leave-btn.door-btn { left: 50%; right: auto; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); font-size: 12px; padding: 4px 12px 3px; }
     #pt-vig { position: fixed; inset: 0; z-index: 25; pointer-events: none; box-shadow: inset 0 0 120px 40px rgba(255,60,20,0); transition: box-shadow .25s; }
-    #pt-vig.on { box-shadow: inset 0 0 140px 50px rgba(255,60,20,.32); }
-    @media (max-width: 700px) { #pt-top .big { font-size: 40px; } #pt-pick { font-size: 40px; } #pt-roster { top: 120px; font-size: 13px; max-width: 140px; } }`;
+    #pt-vig.on { box-shadow: inset 0 0 140px 50px rgba(255,60,20,.45); }
+    @media (max-width: 700px) { #pt-top .mid { font-size: 17px; } #pt-top .big { width: 44px; height: 44px; font-size: 24px; } #pt-roster { top: 74px; font-size: 12px; max-width: 150px; } }`;
     document.head.append(st);
     const mk = (id, tag = 'div') => { const e = document.createElement(tag); e.id = id; document.body.append(e); return e; };
+    const flip = createFlipClock('Next game in'), winEl = mk('pt-win');
+    winEl.style.display = 'none';
     const top = mk('pt-top'), pickEl = mk('pt-pick'), roster = mk('pt-roster'), feed = mk('pt-feed'), vig = mk('pt-vig');
     const note = text => {
         const d = document.createElement('div'); d.textContent = text; feed.append(d);
@@ -500,8 +507,25 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         guestPlace(g, POTATO_SPOTS[Math.floor(Math.random() * POTATO_SPOTS.length)]);
         if (g.id != null && !g.out && g.phase === 'play' && g.alive.has(g.id) && g.ws?.readyState === 1) { g.ws.send(JSON.stringify({ t: 'potatofall' })); sfx.play('fall'); }
     }
+    /* Couch play on a console browser: a controller is only handed to the page once somebody presses a button on it, and the numbers can change between the lobby and this page.
+       So a guest whose controller is missing waits for any controller nobody else is using to be pressed, and takes that one. */
+    const padTaken = idx => guests.some(x => x.pad === idx) || idx === leadPadIndex();
+    function leadPadIndex() { try { return window.__couchLeadPad ?? -1; } catch { return -1; } }
+    let padHintAt = 0;
+    function claimPad(g) {
+        const list = navigator.getGamepads?.() ?? [];
+        for (const c of list) {
+            if (!c?.connected || c.index === g.pad || padTaken(c.index)) continue;
+            if (c.buttons.some(b => b.pressed) || c.axes.some(a => Math.abs(a) > 0.5)) { g.pad = c.index; g.padHint = false; note(`${g.name.replace(/ \w{1,4}$/, '')}'s controller is connected`); return c; }
+        }
+        if (!g.padHint || (now() - padHintAt > 8000 && !g.out)) {
+            if (now() - padHintAt > 8000) { padHintAt = now(); g.padHint = true; note(`${g.name.replace(/ \w{1,4}$/, '')}: press a button on your controller`); }
+        }
+        return null;
+    }
     function guestUpdate(g, dt) {
-        const gp = navigator.getGamepads?.()[g.pad];
+        let gp = navigator.getGamepads?.()[g.pad];
+        if (!gp?.connected) gp = claimPad(g);          // (a controller the page cannot see yet, or one that came back under another number: take the next one that is being used)
         let f = 0, s = 0, jumpDown = false;
         if (gp?.connected && !g.out) {
             const dz = v => { const a = Math.abs(v); return a < 0.2 ? 0 : Math.sign(v) * (a - 0.2) / 0.8; };
@@ -555,10 +579,12 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
     }
     try {
         const cq = new URLSearchParams(location.search), list = (cq.get('couch') || '').split(',').filter(Boolean), tag = (cq.get('ctag') || '').slice(0, 4);
-        if (mp && phys?.makeGuest) list.slice(1).forEach((e, i) => { const pad = parseInt(e, 10); if (Number.isInteger(pad)) addGuest(pad, `Player ${i + 2}${tag ? ' ' + tag : ''}`); });
+        const cn = (cq.get('cnames') || '').split('|');
+        if (mp && phys?.makeGuest) list.slice(1).forEach((e, i) => { const pad = parseInt(e, 10); if (Number.isInteger(pad)) addGuest(pad, `${(cn[i + 1] || `Player ${i + 2}`).slice(0, 16)}${tag ? ' ' + tag : ''}`); });
     } catch (e) { console.warn('Couch guests unavailable:', e); }
 
     /* ---------------------------------------------------------------- text on the page */
+    let breakAt = 0, wasOut = false;
     function updateHud(t) {
         const secs = Math.ceil(msLeft() / 1000), me = myId(), mine = holders.has(me);
         let big = '', mid = '', sm = '', cls = '';
@@ -570,9 +596,17 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
             if (mine) { mid = 'YOU HAVE THE POTATO! Run into someone!'; cls += ' me'; } else if (spectating) mid = 'You blew up. Watching until the next game\u2026'; else mid = holders.size > 1 ? 'Stay away from the potatoes!' : 'Stay away from the potato!';
             sm = `Round ${round} \u00b7 ${alive.size} players left`;
         } else if (phase === 'boom') { mid = spectating ? 'You blew up. Watching until the next game\u2026' : 'Boom!'; sm = `${alive.size} left`; }
-        else if (phase === 'break') { big = String(secs); mid = winnerNote ? `${winnerNote} wins!` : 'Nobody left!'; sm = 'Next game starting\u2026'; }
-        top.className = cls.trim();
-        const html = `${big ? `<div class="big">${big}</div>` : ''}<div class="mid">${mid}</div><div class="sm">${sm}</div>`;
+        else if (phase === 'break') { big = ''; mid = ''; sm = ''; }
+        // between games: the winner alone for a few seconds, then the flip-clock countdown
+        if (phase === 'break') { if (!breakAt) breakAt = performance.now(); } else breakAt = 0;
+        const winShow = phase === 'break' && performance.now() - breakAt < 4500;
+        winEl.style.display = winShow ? 'block' : 'none';
+        if (winShow) { const w = winnerNote ? `${winnerNote} wins!` : 'Nobody left!'; if (winEl.textContent !== w) winEl.textContent = w; }
+        flip.show(phase === 'break' && !winShow); if (phase === 'break' && !winShow) flip.set(msLeft() / 1000);
+        if (spectating && !wasOut) { try { dispatchEvent(new CustomEvent('eb-sticker', { detail: 5 })); } catch { /* fine */ } }
+        wasOut = spectating;
+        top.className = (phase === 'break' ? 'none ' : '') + cls.trim();
+        const html = (phase === 'break' || (!big && !mid && !sm)) ? '' : `${big ? `<div class="big">${big}</div>` : ''}<div class="txt"><div class="mid">${mid}</div><div class="sm">${sm}</div></div>`;
         if (top.dataset.h !== html) { top.dataset.h = html; top.innerHTML = html; }
         vig.classList.toggle('on', phase === 'play' && mine && secs <= 8);
         // the list of who is still in
@@ -611,5 +645,5 @@ export function createPotatoGame({ THREE, scene, camera, player, mp, phys, sfx, 
         safe = { x: s[0], z: s[2], y: s[1] };
         if (!spectating && iAmIn() && phase === 'play') { mp?.sendPotatoFall?.(); sfx.play('fall'); }
     }
-    return { update, cam: camPlace, onFall, get spectating() { return spectating; }, get phase() { return phase; }, dispose() { st.remove(); for (const e of [top, pickEl, roster, feed, vig]) e.remove(); } };
+    return { update, cam: camPlace, onFall, get spectating() { return spectating; }, get phase() { return phase; }, dispose() { st.remove(); for (const e of [top, pickEl, roster, feed, vig, winEl]) e.remove(); flip.remove(); } };
 }

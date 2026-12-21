@@ -1,0 +1,64 @@
+/* The welcome card: a "HELLO, MY NAME IS" name tag.
+   Tap the face and it hands you a new silly name (one adjective + one object, 20 letters at most) and a new expression; or type your own.
+   This file only dresses the card: the name box (#player-name) is read by multiplayer.js exactly as before. */
+const INK = '#1c1814';
+const ADJECTIVES = ['Soggy', 'Wobbly', 'Grumpy', 'Sneaky', 'Crunchy', 'Fluffy', 'Suspicious', 'Damp', 'Chunky', 'Sleepy', 'Bouncy', 'Fancy', 'Jiggly', 'Cranky', 'Squishy', 'Lumpy', 'Dizzy', 'Spicy', 'Toasty', 'Wiggly', 'Sticky', 'Majestic', 'Tiny', 'Mighty', 'Frantic', 'Drowsy', 'Zesty', 'Haunted', 'Floppy', 'Buttery', 'Clumsy', 'Dramatic', 'Smug', 'Gleeful', 'Rusty', 'Feral', 'Humble', 'Sparkly', 'Lopsided', 'Confused'];
+const OBJECTS = ['Spatula', 'Doorknob', 'Sock', 'Pickle', 'Teapot', 'Waffle', 'Trombone', 'Noodle', 'Biscuit', 'Lampshade', 'Stapler', 'Cactus', 'Mop', 'Bagpipe', 'Pancake', 'Kettle', 'Umbrella', 'Accordion', 'Pretzel', 'Toaster', 'Turnip', 'Sandwich', 'Anchor', 'Thimble', 'Banjo', 'Muffin', 'Potato', 'Ladle', 'Radish', 'Pillow', 'Bucket', 'Spoon', 'Teacup', 'Crayon', 'Meatball', 'Eggplant', 'Croissant', 'Plunger', 'Mailbox', 'Tuba'];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+export function randomName(max = 20) {
+    for (let i = 0; i < 50; i++) { const n = `${pick(ADJECTIVES)} ${pick(OBJECTS)}`; if (n.length <= max) return n; }
+    return `${pick(['Soggy', 'Tiny', 'Damp'])} ${pick(['Sock', 'Mop', 'Tuba'])}`;
+}
+
+/* the faces: round, yellow, drawn in ink (the angry one is orange) */
+export const FACE_KINDS = ['smile', 'grin', 'angry', 'laugh', 'wink', 'cool', 'wow', 'sleepy'];
+export function faceSvg(kind, size = 80, bgOverride = '') {
+    const eye = (x, y, r = 1.3) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${INK}"/>`;
+    const st = `fill="none" stroke="${INK}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"`;
+    const inner = {
+        smile: eye(11, 13) + eye(21, 13) + `<path d="M10 19c3 4 9 4 12 0" ${st}/>`,
+        grin: eye(11, 12) + eye(21, 12) + `<path d="M9 18h14c0 5-3 8-7 8s-7-3-7-8z" fill="#fff" stroke="${INK}" stroke-width="1.8" stroke-linejoin="round"/>`,
+        angry: `<path d="M7 9l7 3M25 9l-7 3" ${st}/>` + eye(11, 15) + eye(21, 15) + `<path d="M10 24c3-4 9-4 12 0" ${st}/>`,
+        laugh: `<path d="M8 14c1.5-3 4.5-3 6 0M18 14c1.5-3 4.5-3 6 0" ${st}/><path d="M8 18h16c0 6-3.5 9-8 9s-8-3-8-9z" fill="#fff" stroke="${INK}" stroke-width="1.8" stroke-linejoin="round"/>`,
+        wink: eye(11, 13) + `<path d="M18 13h6" ${st}/>` + `<path d="M10 19c3 4 9 4 12 0" ${st}/>`,
+        cool: `<path d="M5 11h22v4c0 3-3 4-6 4s-4-1.5-5-4c-1 2.5-2 4-5 4s-6-1-6-4z" fill="${INK}"/>` + `<path d="M11 23c3 2 7 2 10 0" ${st}/>`,
+        wow: eye(11, 12) + eye(21, 12) + `<ellipse cx="16" cy="22" rx="3" ry="4" fill="#fff" stroke="${INK}" stroke-width="1.8"/>`,
+        sleepy: `<path d="M8 14h6M18 14h6" ${st}/><path d="M12 22h8" ${st}/>`,
+    }[kind] || '';
+    const bg = bgOverride || (kind === 'angry' ? '#ff8a6b' : '#ffd75e');
+    return `<svg viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true" style="display:block"><circle cx="16" cy="16" r="14.4" fill="${bg}" stroke="${INK}" stroke-width="2"/>${inner}</svg>`;
+}
+
+/* the three hand-drawn stars (just their outlines) that float behind the card */
+const STARS = {"a":{"w":629,"h":531,"d":"M628.5 134.0C625.9 132.7 622.3 131.5 613.0 133.5C603.7 135.5 587.5 139.2 572.5 146.0C557.5 152.8 557.1 160.1 523.0 174.0C488.9 187.9 395.8 220.1 368.0 229.5C340.2 238.9 359.0 231.2 356.5 230.5C354.0 229.8 353.8 228.1 353.0 225.5C352.2 222.9 351.2 226.6 351.5 215.0C351.8 203.4 354.8 168.2 354.5 156.0C354.2 143.8 349.9 166.3 349.5 141.5C349.1 116.7 351.8 30.6 352.0 7.0C352.2 -16.6 351.8 1.2 350.5 0.0C349.2 -1.2 345.3 -0.8 344.0 0.0C342.7 0.8 344.2 2.8 342.5 5.0C340.8 7.2 336.4 6.6 334.0 13.0C331.6 19.4 329.2 33.9 328.0 43.5C326.8 53.1 329.2 58.2 327.0 70.5C324.8 82.8 319.9 100.2 314.5 117.5C309.1 134.8 301.1 157.2 294.5 174.0C287.9 190.8 279.8 209.1 275.0 218.5C270.2 227.9 269.0 224.3 266.0 230.5C263.0 236.7 261.2 249.2 257.0 255.5C252.8 261.8 249.6 263.8 241.0 268.5C232.4 273.2 223.1 277.4 205.5 283.5C187.9 289.6 149.4 301.2 135.5 305.0C121.6 308.8 138.3 302.7 122.0 306.5C105.7 310.3 55.6 322.8 37.5 328.0C19.4 333.2 18.8 335.1 13.5 338.0C8.2 340.9 7.8 344.0 5.5 345.5C3.2 347.0 0.9 344.7 0.0 347.0C-0.9 349.3 -1.2 357.2 0.0 359.5C1.2 361.8 -6.8 360.5 7.5 360.5C21.8 360.5 56.9 360.5 86.0 359.5C115.1 358.5 163.6 355.8 182.0 354.5C200.4 353.2 192.6 351.9 196.5 351.5C200.4 351.1 203.6 351.2 205.5 352.0C207.4 352.8 208.2 354.1 208.0 356.0C207.8 357.9 213.0 355.8 204.0 363.5C195.0 371.2 175.0 384.8 154.0 402.5C133.0 420.2 93.8 456.5 78.0 470.0C62.2 483.5 67.9 478.4 59.0 483.5C50.1 488.6 30.7 496.3 24.5 500.5C18.3 504.7 21.8 504.9 22.0 508.5C22.2 512.1 24.2 519.8 26.0 522.0C27.8 524.2 27.1 524.2 32.5 522.0C37.9 519.8 48.6 513.2 58.5 509.0C68.4 504.8 79.8 502.2 92.0 496.5C104.2 490.8 117.4 481.2 131.5 474.5C145.6 467.8 165.8 461.8 176.5 456.5C187.2 451.2 178.2 452.2 195.5 443.0C212.8 433.8 258.5 412.8 280.5 401.5C302.5 390.2 317.5 379.3 327.5 375.5C337.5 371.7 326.3 367.8 340.5 378.5C354.7 389.2 398.5 427.1 412.5 440.0C426.5 452.9 421.0 453.3 424.5 456.0C428.0 458.7 431.5 456.6 433.5 456.0C435.5 455.4 435.9 454.1 436.5 452.5C437.1 450.9 438.6 450.9 437.0 446.5C435.4 442.1 429.8 434.0 427.0 426.0C424.2 418.0 425.7 413.6 420.0 398.5C414.3 383.4 397.6 348.2 393.0 335.5C388.4 322.8 380.8 333.5 392.5 322.0C404.2 310.5 436.3 286.0 463.5 266.5C490.7 247.0 533.5 221.3 555.5 205.0C577.5 188.7 585.6 176.8 595.5 168.5C605.4 160.2 610.4 159.1 615.0 155.0C619.6 150.9 620.8 146.2 623.0 144.0C625.2 141.8 627.6 143.2 628.5 141.5C629.4 139.8 631.1 135.3 628.5 134.0Z"},"b":{"w":653,"h":695,"d":"M652.5 125.5C651.2 121.7 648.5 125.3 644.5 128.5C640.5 131.7 633.3 140.5 628.5 144.5C623.7 148.5 619.7 147.6 615.5 152.5C611.3 157.4 609.0 166.8 603.5 174.0C598.0 181.2 613.2 166.6 582.5 196.0C551.8 225.4 447.6 324.8 419.5 350.5C391.4 376.2 415.3 351.1 414.0 350.5C412.7 349.9 410.8 361.4 411.5 347.0C412.2 332.6 417.3 284.4 418.5 264.0C419.7 243.6 419.8 246.8 418.5 224.5C417.2 202.2 414.0 158.3 410.5 130.5C407.0 102.7 399.9 76.2 397.5 57.5C395.1 38.8 397.5 25.7 396.0 18.0C394.5 10.3 391.7 10.9 388.5 11.5C385.3 12.1 379.4 10.1 377.0 21.5C374.6 32.9 377.3 53.7 374.0 80.0C370.7 106.3 361.3 148.9 357.0 179.5C352.7 210.1 350.8 245.1 348.0 263.5C345.2 281.9 343.5 282.2 340.0 290.0C336.5 297.8 330.8 301.6 327.0 310.5C323.2 319.4 322.5 333.5 317.0 343.5C311.5 353.5 304.5 361.3 294.0 370.5C283.5 379.7 275.3 385.5 254.0 398.5C232.7 411.5 188.2 436.4 166.0 448.5C143.8 460.6 133.4 465.2 120.5 471.0C107.6 476.8 102.3 477.1 88.5 483.5C74.7 489.9 49.9 502.8 37.5 509.5C25.1 516.2 19.0 519.9 14.0 523.5C9.0 527.1 8.2 528.7 7.5 531.0C6.8 533.3 7.2 536.2 10.0 537.5C12.8 538.8 19.8 539.2 24.5 538.5C29.2 537.8 27.8 535.5 38.5 533.5C49.2 531.5 68.9 530.2 88.5 526.5C108.1 522.8 128.5 518.9 156.0 511.5C183.5 504.1 236.2 487.0 253.5 482.0C270.8 477.0 258.3 481.2 260.0 481.5C261.7 481.8 262.9 482.7 263.5 484.0C264.1 485.3 276.5 474.8 263.5 489.5C250.5 504.2 205.6 550.2 185.5 572.5C165.4 594.8 155.7 607.4 143.0 623.5C130.3 639.6 116.4 660.2 109.5 669.0C102.6 677.8 102.6 674.3 101.5 676.5C100.4 678.7 100.3 681.0 103.0 682.0C105.7 683.0 109.2 687.7 117.5 682.5C125.8 677.3 134.9 665.4 153.0 651.0C171.1 636.6 207.8 609.2 226.0 596.0C244.2 582.8 245.3 584.8 262.5 572.0C279.7 559.2 315.8 528.8 329.0 519.5C342.2 510.2 338.5 516.2 342.0 516.5C345.5 516.8 342.6 514.7 350.0 521.5C357.4 528.3 377.8 549.9 386.5 557.5C395.2 565.1 389.6 556.7 402.5 567.0C415.4 577.3 447.1 604.2 464.0 619.5C480.9 634.8 493.8 647.4 504.0 658.5C514.2 669.6 520.4 681.6 525.0 686.0C529.6 690.4 529.8 687.3 531.5 685.0C533.2 682.7 539.1 680.5 535.0 672.0C530.9 663.5 521.3 660.5 507.0 634.0C492.7 607.5 461.2 539.8 449.0 513.0C436.8 486.2 437.6 486.9 434.0 473.0C430.4 459.1 424.5 442.7 427.5 429.5C430.5 416.3 416.8 438.8 452.0 394.0C487.2 349.2 606.5 201.2 639.0 161.0C671.5 120.8 644.8 154.6 647.0 153.0C649.2 151.4 651.6 156.1 652.5 151.5C653.4 146.9 653.8 129.3 652.5 125.5Z"},"c":{"w":855,"h":842,"d":"M770.5 66.0C781.2 43.3 771.4 62.4 763.5 71.0C755.6 79.6 744.1 96.1 723.0 117.5C701.9 138.9 654.2 177.6 637.0 199.5C619.8 221.4 623.2 240.1 619.5 249.0C615.8 257.9 619.2 251.2 614.5 253.0C609.8 254.8 598.8 254.1 591.0 260.0C583.2 265.9 586.7 275.2 568.0 288.5C549.3 301.8 494.3 330.7 479.0 340.0C463.7 349.3 477.0 339.8 476.0 344.5C475.0 349.2 474.6 363.9 473.0 368.5C471.4 373.1 468.5 372.5 466.5 372.0C464.5 371.5 470.0 394.4 461.0 365.5C452.0 336.6 425.8 250.0 412.5 198.5C399.2 147.0 392.8 88.1 381.0 56.5C369.2 24.9 349.1 18.4 342.0 9.0C334.9 -0.4 341.3 1.5 338.5 0.0C335.7 -1.5 328.4 -9.6 325.0 0.0C321.6 9.6 319.7 34.5 318.0 57.5C316.3 80.5 314.5 117.8 315.0 138.0C315.5 158.2 320.8 153.0 321.0 178.5C321.2 204.0 314.2 261.2 316.0 291.0C317.8 320.8 328.8 343.8 331.5 357.0C334.2 370.2 332.9 367.8 332.5 370.5C332.1 373.2 346.1 373.4 329.0 373.0C311.9 372.6 259.4 368.7 230.0 368.0C200.6 367.3 170.6 371.4 152.5 369.0C134.4 366.6 131.2 355.2 121.5 353.5C111.8 351.8 106.9 358.2 94.0 359.0C81.1 359.8 51.9 357.2 44.0 358.5C36.1 359.8 43.1 360.3 46.5 367.0C49.9 373.7 58.5 390.6 64.5 398.5C70.5 406.4 34.6 393.8 82.5 414.5C130.4 435.2 305.9 495.8 352.0 523.0C398.1 550.2 355.2 556.6 359.0 578.0C362.8 599.4 372.3 637.5 375.0 651.5C377.7 665.5 375.6 657.2 375.0 662.0C374.4 666.8 373.9 673.3 371.5 680.0C369.1 686.7 362.2 692.6 360.5 702.0C358.8 711.4 363.8 725.2 361.5 736.5C359.2 747.8 344.9 755.2 346.5 769.5C348.1 783.8 365.1 810.9 371.0 822.0C376.9 833.1 379.8 833.6 382.0 836.0C384.2 838.4 372.2 861.3 384.5 836.5C396.8 811.7 441.8 717.8 456.0 687.0C470.2 656.2 466.7 663.3 470.0 652.0C473.3 640.7 467.5 633.6 476.0 619.0C484.5 604.4 475.1 580.2 521.0 564.5C566.9 548.8 705.4 531.2 751.5 524.5C797.6 517.8 780.3 528.0 797.5 524.5C814.7 521.0 845.0 507.8 854.5 503.5C864.0 499.2 868.9 504.4 854.5 499.0C840.1 493.6 797.7 477.7 768.0 471.0C738.3 464.3 702.8 463.3 676.5 459.0C650.2 454.7 621.8 448.0 610.0 445.0C598.2 442.0 608.1 445.6 605.5 441.0C602.9 436.4 596.2 422.9 594.5 417.5C592.8 412.1 586.2 428.4 595.5 408.5C604.8 388.6 638.8 323.0 650.0 298.0C661.2 273.0 654.8 273.7 663.0 258.5C671.2 243.3 681.1 239.1 699.0 207.0C716.9 174.9 759.8 88.7 770.5 66.0Z"}};
+const SPARKS = [['a', 96, 50, 140, -6], ['b', 236, 176, 78, 14], ['c', 1040, 36, 128, 6], ['a', 1120, 180, 96, -20], ['b', 90, 440, 92, -10], ['c', 1100, 430, 96, 12]];     // (kind, x, y, width, tilt) on a 1280 x 720 picture
+function sparkLayer() {
+    const layer = document.createElement('div'); layer.className = 'intro-stars'; layer.setAttribute('aria-hidden', 'true');
+    for (const [k, x, y, wd, rot] of SPARKS) {
+        const v = STARS[k], sw = 4.6 * v.w / wd, w = wd + 9.2, h = w * (v.h + 2 * sw) / (v.w + 2 * sw);
+        const s = document.createElement('div'); s.className = 'intro-star';
+        s.style.cssText = `left:${(x / 12.8).toFixed(2)}%;top:${(y / 7.2).toFixed(2)}%;width:${(w / 12.8).toFixed(2)}vw;transform:rotate(${rot}deg)`;
+        s.innerHTML = `<svg viewBox="${-sw.toFixed(0)} ${-sw.toFixed(0)} ${(v.w + 2 * sw).toFixed(0)} ${(v.h + 2 * sw).toFixed(0)}" style="display:block;width:100%;height:auto;overflow:visible"><path d="${v.d}" fill="none" stroke="#fff3cf" stroke-width="${sw.toFixed(1)}" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+        layer.append(s);
+    }
+    return layer;
+}
+
+function init() {
+    const intro = document.getElementById('intro'); if (!intro || intro.dataset.welcome) return;
+    intro.dataset.welcome = '1';
+    const input = document.getElementById('player-name'), face = document.getElementById('nt-face'), art = document.getElementById('nt-art');
+    let kind = pick(FACE_KINDS);
+    const paintFace = () => { if (art) art.innerHTML = faceSvg(kind, 80); };
+    paintFace();
+    let stored = ''; try { stored = localStorage.getItem('everythingBurger.playerName') || ''; } catch { /* fine */ }
+    if (input && !input.value.trim() && !stored) input.value = randomName();           // a name is waiting for you: change it, or tap the face for another
+    face?.addEventListener('click', e => {
+        e.preventDefault();
+        if (input) { input.value = randomName(input.maxLength > 0 ? input.maxLength : 20); input.dispatchEvent(new Event('input', { bubbles: true })); }
+        let next = kind; while (next === kind) next = pick(FACE_KINDS); kind = next; paintFace();
+        face.classList.remove('spin'); void face.offsetWidth; face.classList.add('spin');
+    });
+    document.getElementById('intro-help')?.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); document.getElementById('help-btn')?.click(); });
+}
+if (document.readyState === 'loading') addEventListener('DOMContentLoaded', init); else init();

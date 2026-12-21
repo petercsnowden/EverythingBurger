@@ -53,7 +53,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
     const photoUrl = id => `${httpBase}/photo/${world}/${id}${code ? `?room=${encodeURIComponent(code)}` : ''}`;
     let poseSource = null, wallHandler = null, lastWall = null, tossHandler = null, pvpHandler = null, potatoHandler = null, lastPotato = null, lastPvp = [];      // the photo wall and the tossables plug in here
 
-    let congaHandler = null, spudHandler = null, hauntHandler = null, paradeHandler = null, profHandler = null, myConga = null;
+    let congaHandler = null, hauntHandler = null, paradeHandler = null, profHandler = null, myConga = null;
     /* your name-tag shape and the stickers you have earned (kept in this browser) */
     let myShape = 0; try { const v = parseInt(localStorage.getItem('eb_tagshape'), 10); if (v >= 0 && v < TAG_SHAPES.length) myShape = v; } catch { /* fine */ }
     let myStickers = []; try { const v = JSON.parse(localStorage.getItem('eb_stickers') || '[]'); if (Array.isArray(v)) myStickers = v.filter(x => Number.isInteger(x) && x >= 0 && x < 64); } catch { /* fine */ }
@@ -128,11 +128,11 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         row.innerHTML = '<label for="player-name">Your name</label>';
         nameInput = document.createElement('input');
         nameInput.id = 'player-name'; nameInput.type = 'text'; nameInput.maxLength = 20; nameInput.placeholder = 'Guest'; nameInput.autocomplete = 'off';
-        nameInput.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') enterBtn.click(); });   // typing here must not walk or take photos
         row.append(nameInput);
         enterBtn.before(row);
     }
-    try { if (nameInput) nameInput.value = localStorage.getItem(MULTIPLAYER.nameKey) || ''; } catch { /* storage unavailable */ }
+    nameInput?.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') enterBtn?.click(); });   // typing here must not walk or take photos
+    try { const saved = localStorage.getItem(MULTIPLAYER.nameKey) || ''; if (nameInput && (saved || !nameInput.value)) nameInput.value = saved; } catch { /* storage unavailable */ }          // (a name the welcome card has already filled in stays until you change it)
     try { const pn = params.get('pname'); if (pn && nameInput) nameInput.value = pn.slice(0, 20); } catch { /* fine */ }          // (couch play gives each person on the sofa a name)
     const myName = () => (nameInput?.value || '').trim().slice(0, 20);
     const saveName = () => { try { localStorage.setItem(MULTIPLAYER.nameKey, myName()); } catch { /* storage unavailable */ } };
@@ -513,7 +513,7 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
                 if (nameAsk) { nameAsk.box.remove(); nameAsk = null; }
                 lastWall = m.wall || []; wallHandler?.set(lastWall);
                 for (const p of m.players) addAvatar(p.id, p.name, p.pose, p.tie ?? -1, p.head ?? -1, p.prof, p.conga);
-                sendProfile(); spudHandler?.(m.spud ? { t: 'spud', op: 'sync', id: m.spud.id } : { t: 'spud', op: 'end' }); hauntHandler?.(m.haunt ?? 0); paradeHandler?.(m.parade ?? null);
+                sendProfile(); hauntHandler?.(m.haunt ?? 0); paradeHandler?.(m.parade ?? null);
                 if (myTie >= 0) send({ t: 'tie', i: myTie });
                 if (myHead >= 0) send({ t: 'head', i: myHead });
                 for (const r of m.rests) applyRest(r[0], r.slice(1));
@@ -540,7 +540,6 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
             case 'rats': lastRats = m.id ? m : null; ratsHandler?.(lastRats); break;
             case 'prof': { const a = avatars.get(m.id); if (a) { a.stk = Array.isArray(m.stk) ? m.stk : []; if ((m.tag ?? 0) !== a.shape) { a.shape = m.tag ?? 0; const old = a.tag, pos = old.position.clone(); a.group.remove(old); old.material.map.dispose(); old.material.dispose(); a.tag = makeTag(a.name, a.shape, a.id); a.tag.position.copy(pos); a.tag.visible = fadeOn; a.group.add(a.tag); } profHandler?.(); } break; }
             case 'conga': { if (m.id === myId) { myConga = m.to ?? null; } else { const a = avatars.get(m.id); if (a) a.conga = m.to ?? null; } congaHandler?.(m); break; }
-            case 'spud': spudHandler?.(m); break;
             case 'haunt': hauntHandler?.(m.ms ?? 0); break;
             case 'parade': paradeHandler?.(m.id ?? null); break;
             case 'opok': case 'opno': case 'opforce': case 'opsay': case 'optally': opHandler?.(m); break;
@@ -857,7 +856,6 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         setProfHandler(h) { profHandler = h; },
         setCongaHandler(h) { congaHandler = h; }, sendConga(to) { send({ t: 'conga', to }); }, get myConga() { return myConga; },
         congaLeaderOf(id) { return avatars.get(id)?.conga ?? null; },
-        setSpudHandler(h) { spudHandler = h; }, sendSpud(op, to) { send({ t: 'spud', op, ...(Number.isInteger(to) ? { to } : {}) }); },
         setHauntHandler(h) { hauntHandler = h; }, opHaunt(on) { send({ t: 'ophaunt', on }); },
         setParadeHandler(h) { paradeHandler = h; }, opParade(on) { send({ t: 'opparade', on }); },
         get wsBase() { return base; }, get roomCode() { return code; }, get worldName() { return world; },

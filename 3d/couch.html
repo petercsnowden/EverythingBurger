@@ -6,35 +6,45 @@
 <title>Couch play · Everything Burger</title>
 <style>
     :root { --ink: #1c1814; --cream: #FFF2CF; --orange: #FF6031; --blue: #95D4F0; }
-    html, body { margin: 0; height: 100%; background: #0d0d0d; color: var(--ink); font-family: 'Averia Libre', Georgia, serif; overflow: hidden; }
-    #lobby { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
-    #card { background: var(--cream); border: 4px solid var(--ink); border-radius: 18px 24px 16px 22px; box-shadow: 8px 10px 0 var(--ink); padding: 28px 40px 30px; width: min(92vw, 760px); text-align: center; }
-    h1 { margin: 0 0 4px; font-size: 44px; }
-    p { margin: 6px 0; font-size: 20px; }
-    #slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 20px 0 16px; }
-    .slot { border: 3px dashed var(--ink); border-radius: 14px; padding: 18px 6px; font-size: 18px; opacity: .55; min-height: 64px; display: flex; flex-direction: column; justify-content: center; }
-    .slot.on { border-style: solid; background: var(--blue); opacity: 1; font-weight: 700; }
-    .slot small { font-weight: 400; font-size: 14px; display: block; margin-top: 4px; }
-    #games { display: flex; justify-content: center; gap: 12px; margin: 14px 0; }
-    .game { border: 3px solid var(--ink); border-radius: 12px; padding: 10px 16px; font-size: 20px; background: #fff; }
-    .game.sel { background: var(--orange); color: #fff; box-shadow: 3px 4px 0 var(--ink); }
-    #go { margin-top: 12px; font-size: 22px; font-weight: 700; }
-    #go.ready { color: var(--orange); }
-    #stage { position: fixed; inset: 0; display: none; background: #000; }
-    #stage iframe { position: absolute; border: 0; background: #000; }
-    #stage .tag { position: absolute; z-index: 5; left: 8px; top: 6px; font: 700 13px sans-serif; color: #fff; background: rgba(0,0,0,.55); padding: 2px 8px; border-radius: 8px; pointer-events: none; }
-    #hint { position: fixed; left: 0; right: 0; bottom: 4px; text-align: center; font: 12px sans-serif; color: rgba(255,255,255,.7); z-index: 6; pointer-events: none; display: none; }
+    html, body { margin: 0; height: 100%; background: #f4d9a2; color: var(--ink); font-family: 'Averia Libre', Georgia, serif; overflow: hidden; }
+    #lobby { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(14px, 3.5vh, 30px); padding: 12px; box-sizing: border-box; text-align: center; }
+    #title { background: #fff; border: 3px solid var(--ink); border-radius: 999px; box-shadow: 4px 5px 0 var(--ink); padding: 6px 30px; font-size: clamp(26px, 5vw, 40px); font-weight: 700; margin: 0; }
+    #sub { margin: -6px 0 0; font-size: clamp(15px, 2.2vw, 19px); }
+    #slots { display: flex; gap: clamp(10px, 2.2vw, 24px); }
+    @font-face { font-family: "Damsterdam"; src: url("../assets/fonts/Damsterdam.ttf") format("truetype"); font-display: swap; unicode-range: U+0000-002F, U+003A-FFFF; }
+    .slot { position: relative; width: clamp(120px, 20vw, 200px); height: clamp(190px, 38vh, 290px); margin-top: 40px; box-sizing: border-box; border: 4px dashed #8a7f70; border-radius: 28px; color: #6e6455; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+    .slot:nth-child(1) { transform: rotate(-2.5deg); } .slot:nth-child(2) { transform: rotate(2deg); } .slot:nth-child(3) { transform: rotate(-1.5deg); } .slot:nth-child(4) { transform: rotate(3deg); }
+    .slot .plus { font-size: 52px; line-height: 1; }
+    .slot .hint { font-size: 17px; }
+    .slot.on { border: 4px solid var(--ink); box-shadow: 6px 7px 0 var(--ink); color: var(--ink); justify-content: space-between; padding: 42px 8px 12px; }
+    .slot .face { position: absolute; left: 50%; top: -30px; width: 60px; height: 60px; margin-left: -30px; padding: 0; border: 0; background: none; cursor: pointer; }
+    .slot .face svg { display: block; width: 100%; height: 100%; }
+    .slot .face .rf { position: absolute; right: -4px; bottom: -3px; width: 24px; height: 24px; display: grid; place-items: center; background: var(--orange); border: 3px solid var(--ink); border-radius: 50%; }
+    .slot .face.spin svg { animation: spin .4s ease; } @keyframes spin { from { transform: rotate(-200deg) scale(.5); } to { transform: none; } }
+    .slot .x { position: absolute; right: -10px; top: -10px; width: 28px; height: 28px; padding: 0 0 2px; font: 700 18px/1 'Averia Libre', Georgia, serif; color: var(--ink); background: #fff; border: 3px solid var(--ink); border-radius: 50%; box-shadow: 0 2px 0 var(--ink); cursor: pointer; z-index: 2; }
+    .slot .x:hover { background: var(--orange); color: #fff; }
+    .slot .nm { font: 400 clamp(20px, 2.6vw, 28px)/1.05 'Damsterdam', 'Averia Libre', Georgia, serif; color: var(--ink); text-align: center; padding: 0 6px; }
+    .slot .num { font-size: clamp(40px, 8vh, 62px); font-weight: 700; line-height: 1; }
+    .slot .who { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 15px; font-weight: 700; }
+    .slot .ready { background: var(--ink); color: #fff; border-radius: 999px; padding: 4px 16px; font-size: 14px; letter-spacing: 2px; font-weight: 700; }
+    #roll { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,.92); border: 3px solid var(--ink); border-radius: 999px; padding: 5px 16px; font-size: 15px; font-weight: 700; }
+    #roll kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; font: 700 15px 'Averia Libre', Georgia, serif; background: #fff; border: 2.5px solid var(--ink); border-radius: 7px; box-shadow: 0 2px 0 var(--ink); }
+    #go { display: inline-flex; align-items: center; gap: 10px; font: inherit; font-size: clamp(18px, 3vw, 24px); font-weight: 700; background: #e3c78f; color: #6e6455; border: 3px solid var(--ink); border-radius: 999px; box-shadow: 4px 5px 0 var(--ink); padding: 11px 34px; cursor: default; }
+    #go.ready { background: var(--orange); color: #fff; cursor: pointer; }
+    #howto { margin: 0; font-size: 15px; color: #5b5247; }
 </style>
 </head>
 <body>
-<div id="lobby"><div id="card">
-    <h1>Couch play</h1>
-    <p>Hot potato on one screen: up to four players, one controller each.</p>
+<div id="lobby">
+    <h1 id="title">Couch play</h1>
+    <p id="sub">Hot potato on one screen</p>
     <div id="slots"></div>
-    <p>Press <b>A</b> on each controller to join (on a keyboard: <b>Enter</b>). The first player gets the main view.</p>
-    <p id="go">Waiting for players\u2026</p>
-</div></div>
-<script>
+    <button id="go" type="button">Waiting for players…</button>
+    <div id="roll"><kbd>Y</kbd> new name · or tap the face <kbd>B</kbd> leave</div>
+    <p id="howto">Press <b>A</b> on each controller to join (on a keyboard: <b>Enter</b>, then <b>R</b> for a new name).</p>
+</div>
+<script type="module">
+import { randomName, faceSvg, FACE_KINDS } from './welcome.js';
 try { navigator.gamepadInputEmulation = 'gamepad'; } catch (e) { /* (the Xbox browser: the page gets the controllers itself) */ }
 const TAG = Math.random().toString(36).slice(2, 4);          // (names in a room must be different: this keeps two sofas from clashing)
 const players = [];                        // { pad: gamepad index, or -1 for the keyboard }
@@ -42,16 +52,28 @@ let startedAt = 0, started = false, frames = [], held = {};
 const $ = id => document.getElementById(id);
 const pads = () => { try { return [...navigator.getGamepads()].filter(Boolean); } catch (e) { return []; } };
 const isDown = (g, i) => !!g.buttons[i]?.pressed;
-function drawLobby() {
-    $('slots').innerHTML = [0, 1, 2, 3].map(i => players[i] ? `<div class="slot on">Player ${i + 1}<small>${players[i].pad >= 0 ? 'Controller ' + (players[i].pad + 1) : 'Keyboard'}</small></div>` : `<div class="slot">Player ${i + 1}<small>press A</small></div>`).join('');
-    $('go').textContent = players.length ? `Press Menu (or Enter) to start with ${players.length} player${players.length > 1 ? 's' : ''}` : 'Waiting for players\u2026';
+const PAD_SVG = c => `<svg width="56" height="38" viewBox="0 0 44 30" aria-hidden="true"><path d="M12 4h20c5 0 8 3 9 9l2 9c1 4-3 6-6 3l-5-5H12l-5 5c-3 3-7 1-6-3l2-9c1-6 4-9 9-9z" fill="none" stroke="${c}" stroke-width="2.6" stroke-linejoin="round"/><path d="M13 11v6M10 14h6" stroke="${c}" stroke-width="2.4" stroke-linecap="round"/><circle cx="29" cy="11" r="1.9" fill="${c}"/><circle cx="33" cy="15" r="1.9" fill="${c}"/></svg>`;
+const SLOT_COLOURS = ['#ff7aa8', '#7fe3f2', '#ffd75e', '#9be37a'];          // (a seat's colour in the lobby; the in-game outline colours come from the server)
+const REFRESH = '<svg viewBox="0 0 32 32" width="13" height="13" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M26 15a10 10 0 1 0-2.5 7.5"/><path d="M26 6v9h-9"/></svg>';
+const pickKind = () => FACE_KINDS[Math.floor(Math.random() * FACE_KINDS.length)];
+function reroll(i, spin) { const p = players[i]; if (!p) return; p.name = randomName(16); let k = p.kind; while (k === p.kind) k = pickKind(); p.kind = k; drawLobby(i); }
+function leave(i) { if (players[i]) { players.splice(i, 1); drawLobby(); } }
+function drawLobby(spinIdx = -1) {
+    $('slots').innerHTML = [0, 1, 2, 3].map(i => players[i]
+        ? `<div class="slot on" data-i="${i}" style="background:${SLOT_COLOURS[i]}"><button class="x" type="button" data-leave="${i}" aria-label="Disconnect player ${i + 1}">\u00d7</button><button class="face${i === spinIdx ? ' spin' : ''}" type="button" data-roll="${i}" aria-label="New random name">${faceSvg(players[i].kind, 60)}<span class="rf">${REFRESH}</span></button><div class="nm">${players[i].name}</div><div class="num">${i + 1}</div><div class="who">${PAD_SVG('#1c1814')}<span>${players[i].pad >= 0 ? 'Controller ' + (players[i].pad + 1) : 'Keyboard'}</span></div><div class="ready">READY</div></div>`
+        : `<div class="slot"><div class="plus">+</div><div class="hint">Press A</div></div>`).join('');
+    $('go').textContent = players.length ? `Start with ${players.length} player${players.length > 1 ? 's' : ''} \u25B6` : 'Waiting for players\u2026';
     $('go').className = players.length ? 'ready' : '';
 }
-function join(pad) { if (players.length >= 4 || players.some(p => p.pad === pad)) return; if (pad < 0) players.unshift({ pad }); else players.push({ pad }); drawLobby(); }          // (a keyboard player is always the first: the keyboard goes with the main view)
+$('slots').addEventListener('click', e => {
+    const l = e.target.closest('[data-leave]'), r = e.target.closest('[data-roll]');
+    if (l) leave(+l.dataset.leave); else if (r) reroll(+r.dataset.roll);
+});
+function join(pad) { if (players.length >= 4 || players.some(p => p.pad === pad)) return; const p = { pad, name: randomName(16), kind: pickKind() }; if (pad < 0) players.unshift(p); else players.push(p); drawLobby(); }          // (a keyboard player is always the first: the keyboard goes with the main view)
 function start() {
     if (!players.length || started) return; started = true;
     /* Everybody plays on ONE page: the first player's. The other controllers drive extra characters inside it (see potatogame.js). */
-    const q = new URLSearchParams({ potato: '1', enter: '1', nolock: '1', pname: `Player 1 ${TAG}`, ctag: TAG, couch: players.map(p => p.pad >= 0 ? String(p.pad) : 'k').join(',') });
+    const q = new URLSearchParams({ potato: '1', enter: '1', nolock: '1', pname: `${players[0].name.slice(0, 16)} ${TAG}`, ctag: TAG, cnames: players.map(p => p.name).join('|'), couch: players.map(p => p.pad >= 0 ? String(p.pad) : 'k').join(',') });
     const own = new URLSearchParams(location.search); for (const k of ['mp', 'room']) if (own.has(k)) q.set(k, own.get(k));          // (a test server, or a private room, can be named in couch.html's own address)
     location.href = 'museum.html?' + q.toString().replace(/potato=1/, 'potato');
 }
@@ -61,6 +83,10 @@ function loop() {
         for (const g of gs) {
             if (isDown(g, 0) && !held['a' + g.index]) join(g.index);
             held['a' + g.index] = isDown(g, 0);
+            { const i = players.findIndex(p => p.pad === g.index);
+              if (i >= 0 && isDown(g, 3) && !held['y' + g.index]) reroll(i);
+              if (i >= 0 && isDown(g, 1) && !held['b' + g.index]) leave(i);
+              held['y' + g.index] = isDown(g, 3); held['b' + g.index] = isDown(g, 1); }
             if (isDown(g, 9) && !held['m' + g.index] && players.some(p => p.pad === g.index)) start();
             held['m' + g.index] = isDown(g, 9);
         }
@@ -69,8 +95,11 @@ function loop() {
 }
 addEventListener('keydown', e => {
     if (started) return;
+    if (e.code === 'KeyR') { const i = players.findIndex(p => p.pad < 0); if (i >= 0) reroll(i); return; }
+    if (e.code === 'Escape') { const i = players.findIndex(p => p.pad < 0); if (i >= 0) leave(i); return; }
     if (e.code === 'Enter') { if (!players.some(p => p.pad < 0)) join(-1); else start(); }
 });
+$('go').addEventListener('click', () => start());          // (a mouse or a tap can start it too)
 drawLobby(); requestAnimationFrame(loop);
 </script>
 </body>

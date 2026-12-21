@@ -8,7 +8,7 @@
      RT shove or draw the bow (hold)  LT put the bow away            LB  throw a ball (Q)                    RB  take a photo (P)
      D-pad left / up / right  happy, angry, laughing (1, 2, 3)       D-pad down  the controls list (?)
      View  photo album (L)            Menu  camera settings (and back, in menus)
-     L3  egg hot potato (H)           R3  conga line (J)
+     R3  conga line (J)
 */
 const DEAD = 0.2;
 /* Couch play (couch.html): each player's screen is its own page inside a split screen, and the page above reads the controllers and passes each one its controller's state (?pad=0, ?pad=1 ...). */
@@ -16,9 +16,10 @@ const SPLIT_PAD = (() => { const m = location.search.match(/[?&]pad=(\d+)/); ret
 /* Couch play on one page (couch.html): ?couch=<first player's controller>,<second player's controller>,... The first player is the one this page belongs to; the others are guests (potatogame.js). 'k' = the keyboard. */
 const COUCH = (() => { const m = location.search.match(/[?&]couch=([^&]*)/); return m ? decodeURIComponent(m[1]).split(',') : null; })();
 const COUCH_PAD = COUCH ? (/^\d+$/.test(COUCH[0]) ? +COUCH[0] : -2) : -1;        // -1: not couch play; -2: the first player uses the keyboard
+try { if (COUCH_PAD >= 0) window.__couchLeadPad = COUCH_PAD; } catch { /* fine */ }
 let splitSnap = null;
 if (SPLIT_PAD >= 0) addEventListener('message', e => { if (e.source === parent && e.data?.t === 'pad' && e.data.i === SPLIT_PAD) splitSnap = e.data; });
-const BUTTON_KEYS = { 0: 'Space', 1: 'ShiftLeft', 2: 'KeyE', 3: 'KeyG', 4: 'KeyQ', 5: 'KeyP', 8: 'KeyL', 10: 'KeyH', 11: 'KeyJ', 12: 'Digit2', 14: 'Digit1', 15: 'Digit3' };
+const BUTTON_KEYS = { 0: 'Space', 1: 'ShiftLeft', 2: 'KeyE', 3: 'KeyG', 4: 'KeyQ', 5: 'KeyP', 8: 'KeyL', 11: 'KeyJ', 12: 'Digit2', 14: 'Digit1', 15: 'Digit3' };
 
 export function createGamepad({ menuOpen, look, fire, cancelBow, openHelp, openMenu, toast = () => {} }) {
     try { navigator.gamepadInputEmulation = 'gamepad'; } catch { /* (the Xbox browser: let the page have the controller instead of a mouse pointer) */ }
@@ -76,6 +77,7 @@ export function createGamepad({ menuOpen, look, fire, cancelBow, openHelp, openM
     function update(dt) {
         const pads = SPLIT_PAD >= 0 ? (splitSnap ? [{ connected: true, axes: splitSnap.axes, buttons: splitSnap.buttons }] : []) : COUCH_PAD === -2 ? [] : COUCH_PAD >= 0 ? [navigator.getGamepads?.()[COUCH_PAD]].filter(Boolean) : navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
         pad = pads.find(p => p.connected && p.axes.length >= 2) || null;
+        if (COUCH_PAD >= 0 && pad) { try { window.__couchLeadPad = pad.index; } catch { /* fine */ } }
         move.f = move.s = 0;
         if (!pad) { if (prev.length) prev = []; return; }
         const b = i => !!pad.buttons[i]?.pressed, v = i => pad.buttons[i]?.value ?? 0;

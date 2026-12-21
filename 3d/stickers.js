@@ -15,7 +15,7 @@ export const STICKERS = [
     { id: 2,  file: 'burger',   name: 'Burger',       how: 'Visit the bedroom, the museum and the PvP arena' },
     { id: 3,  file: 'fish',     name: 'Fish',         how: 'Play the fish game: shoot a fish' },
     { id: 4,  file: 'camera',   name: 'Camera',       how: 'Take a photo' },
-    { id: 5,  file: 'egg',      name: 'Egg',          how: 'Get hit by the egg hot potato' },
+    { id: 5,  file: 'egg',      name: 'Egg',          how: 'Blow up in hot potato' },
     { id: 6,  file: 'goldfish', name: 'Goldfish',     how: 'Win 5 games of the fish game (against other players)' },
     { id: 7,  file: 'warrior',  name: 'Warrior',      how: 'Win 3 games of PvP' },
     { id: 8,  file: 'groomed',  name: 'Well Groomed', how: 'Wear a tie' },
