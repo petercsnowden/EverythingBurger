@@ -166,7 +166,8 @@ export class RoomLogic {
                 break;
             }
             case 'pose': {
-                if (!vec(m.p, 3, 1e4) || !finite(m.y, 100) || !finite(m.pt, 100)) return;
+                if (!vec(m.p, 3, 1e4) || !finite(m.y, 1e6) || !finite(m.pt, 1e6)) return;
+                m.y = Math.round(Math.atan2(Math.sin(m.y), Math.cos(m.y)) * 100) / 100; m.pt = Math.max(-3.2, Math.min(3.2, m.pt));          // (the way you face is kept to one turn: a player who has spun round many times, with a stick, used to be refused here and froze on everyone's screen)
                 me.pose = { p: m.p, y: m.y, pt: m.pt };
                 if (this.pvp?.phase === 'game') this.#pvpRunover();
                 if (this.potatoOn && me.name) this.potatoGame.pose(conn.id);

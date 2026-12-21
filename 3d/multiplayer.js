@@ -758,6 +758,8 @@ export async function createMultiplayer({ THREE, scene, camera, player, getPhys,
         if (poseTimer >= 1 / MULTIPLAYER.sendHz) {
             poseTimer = 0;
             const ps = poseSource?.() ?? { x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: player.yaw, pitch: player.pitch };     // (hot potato: the camera is far above, so the game says where the player's head is)
+            const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));          // (one turn at most: a stick can spin you round and round, and the server refused very large angles, freezing you on everyone else's screen)
+            ps.yaw = wrapA(ps.yaw || 0); ps.pitch = Math.max(-3.2, Math.min(3.2, ps.pitch || 0));
             const msg = [round(ps.x), round(ps.y), round(ps.z), round(ps.yaw, 100), round(ps.pitch, 100), guard ? 1 : 0].join(',');
             if (msg !== lastPose || heartbeat > 1) {
                 lastPose = msg; heartbeat = 0;
