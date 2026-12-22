@@ -6,6 +6,13 @@
     <meta name="robots" content="noindex">
     <meta name="theme-color" content="#e6ecea">
     <title>Radio</title>
+    <script>
+        /* everythingburger.studio can't look up songs or stations; the shop address
+         * can. Going there also keeps everyone's saved list in one place. */
+        if (/^(www\.)?everythingburger\.studio$/.test(location.hostname)) {
+            location.replace("https://shop.everythingburger.studio/radio/" + location.search + location.hash);
+        }
+    </script>
     <link rel="stylesheet" href="radio.css">
     <link rel="stylesheet" href="more-looks.css">
     <link rel="stylesheet" href="catalog.css">
