@@ -72,6 +72,9 @@ export function setUpSongs(radio) {
     let hiding = 0;
     function say(text, ...actions) {
         clearTimeout(hiding);
+        if (!text) {
+            return;
+        }
         toast.replaceChildren(el("span", "", text), ...actions);
         toast.hidden = false;
         hiding = setTimeout(() => { toast.hidden = true; }, actions.length ? 7000 : 4000);
@@ -182,5 +185,5 @@ export function setUpSongs(radio) {
     byId("songs-close").addEventListener("click", () => panel.close());
     panel.addEventListener("click", (e) => { if (e.target === panel) { panel.close(); } });
 
-    return { draw };
+    return { draw, say, hush() { toast.hidden = true; } };
 }

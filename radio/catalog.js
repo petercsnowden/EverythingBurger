@@ -121,7 +121,7 @@ export function setUpCatalog(radio) {
         const put = el("button", "catalog-put");
         put.addEventListener("click", () => {
             if (isAdded(station.id)) {
-                radio.removeStation(station.id);
+                radio.removeStation(station.id, true);
             } else {
                 radio.addStation({
                     id: station.id,
@@ -133,7 +133,7 @@ export function setUpCatalog(radio) {
                     hls: station.hls
                 });
             }
-            /* Taking one off "Added by you" leaves it there until the panel is
+            /* Taking one off "Your stations" leaves it there until the panel is
              * reopened, so a slip of the thumb can be undone. */
             mark();
         });
@@ -155,7 +155,7 @@ export function setUpCatalog(radio) {
             li.dataset.hear = state;
             play.setAttribute("aria-label", (state === "playing" || state === "loading" ? "Stop " : "Listen to ") + station.name);
             about.textContent = state === "failed" ? "This one won't play right now" : about.dataset.text;
-            put.textContent = li.parentNode.closest("#catalog-mine") ? (added ? "Remove" : "Undo") : (added ? "Added" : "Add");
+            put.textContent = li.parentNode.closest("#catalog-mine") ? (added ? "Remove" : "Add") : (added ? "Added" : "Add");
             put.setAttribute("aria-pressed", String(added));
             put.setAttribute("aria-label", (added ? "Remove " : "Add ") + station.name);
         });
@@ -222,7 +222,7 @@ export function setUpCatalog(radio) {
     /* ------------------------------------------------ opening and closing */
 
     byId("catalog-open").addEventListener("click", () => {
-        mine.querySelector("ul").replaceChildren(...STATIONS.filter((s) => s.added).map(row));
+        mine.querySelector("ul").replaceChildren(...STATIONS.map(row), ...radio.BUILT_IN.filter((s) => !STATIONS.includes(s)).map(row));
         input.value = "";
         resume = false;
         panel.showModal();

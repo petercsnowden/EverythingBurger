@@ -24,8 +24,8 @@ function on(hex) {
 }
 
 export function setUpMoreLooks(radio) {
-    const { STATIONS } = radio;
-    const colorOf = (i) => STATIONS[i].color || COLORS[i % COLORS.length];
+    const { STATIONS, stationButtons } = radio;
+    const colorOf = (i) => STATIONS[i].color || COLORS[radio.slot(i) % COLORS.length];
     const now = () => radio.lines(STATIONS[radio.index()]);
     const hasCover = (n) => !n.art.startsWith("data:");
     const looks = { pals: pals(), receipt: receipt(), stretch: stretch(), bounce: bounce() };
@@ -43,18 +43,6 @@ export function setUpMoreLooks(radio) {
         }
     };
 
-    function stationButtons(parent, fill) {
-        parent.querySelectorAll("[data-station]").forEach((b) => b.remove());
-        return STATIONS.map((station, i) => {
-            const button = el("button");
-            button.dataset.station = station.id;
-            button.setAttribute("aria-label", station.name);
-            fill(button, station, i);
-            button.addEventListener("click", () => radio.choose(i));
-            parent.append(button);
-            return button;
-        });
-    }
     function press(buttons) {
         buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(i === radio.index())));
     }
@@ -75,7 +63,7 @@ export function setUpMoreLooks(radio) {
             ["<path d=\"M74 88H126A56 56 0 0 1 126 200H74A56 56 0 0 1 74 88Z\"/>", 6, 88, 128]
         ];
         const drawPal = (i) => {
-            const [body, edge, top, eyes] = SHAPES[i % SHAPES.length];
+            const [body, edge, top, eyes] = SHAPES[radio.slot(i) % SHAPES.length];
             const eye = (x) => `<g class="pal-open"><circle cx="${x}" cy="${eyes}" r="15" fill="#fff"/><circle class="pal-pupil" cx="${x}" cy="${eyes}" r="7.5" fill="#17151c"/></g><path class="pal-shut pal-ink" d="M${x - 11} ${eyes}q11 10 22 0"/>`;
             return `<svg class="pal" viewBox="0 0 200 236" aria-hidden="true" style="--pal:${colorOf(i)}">
                 <path class="pal-ink" d="M76 200v28h-12M124 200v28h12"/>

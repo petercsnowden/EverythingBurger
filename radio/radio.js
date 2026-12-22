@@ -3,6 +3,11 @@ import { setUpMoreLooks } from "./more-looks.js";
 import { setUpCatalog } from "./catalog.js";
 import { setUpSongs } from "./songs.js";
 import { setUpClay } from "./clay.js";
+import { setUpMusic } from "./music.js";
+import { setUpGroove } from "./groove.js";
+import { setUpWatch } from "./watch.js";
+import { setUpGallery } from "./gallery.js";
+import { setUpPaper } from "./paper.js";
 
 const NOW_EVERY = 12 * 1000;          /* the station that's playing */
 const OTHERS_EVERY = 60 * 1000;       /* the rest, only while the Board is on screen */
@@ -16,14 +21,34 @@ const store = {
     set(key, value) { try { localStorage.setItem(key, value); } catch { /* fine */ } }
 };
 
-/* Stations the listener added come after the built-in ones. */
+/* Stations the listener added come after the built-in ones, and built-in ones they
+ * removed stay out until they put them back. */
+const BUILT_IN = STATIONS.map((s, slot) => Object.assign(s, { slot }));
+try {
+    const gone = JSON.parse(store.get("eb_radio_removed") || "[]");
+    BUILT_IN.forEach((s) => { if (gone.includes(s.id)) { STATIONS.splice(STATIONS.indexOf(s), 1); } });
+} catch { /* fine */ }
 try {
     for (const s of JSON.parse(store.get("eb_radio_added") || "[]")) {
         if (s?.id && s.name && s.dial && /^https:/.test(s.stream) && !STATIONS.some((t) => t.id === s.id)) {
-            STATIONS.push({ ...s, added: true, nowPlaying: { type: "icy" } });
+            STATIONS.push({ ...s, slot: Number.isInteger(s.slot) ? s.slot : freeSlot(), added: true, nowPlaying: { type: "icy" } });
         }
     }
 } catch { /* fine */ }
+if (!STATIONS.length) {
+    STATIONS.push(BUILT_IN[0]);
+}
+
+/* Each station keeps one number for life. It decides its color and character, so
+ * those don't change when another station is removed. */
+function freeSlot() {
+    const taken = new Set([...BUILT_IN, ...STATIONS].map((s) => s.slot));
+    let n = 0;
+    while (taken.has(n)) {
+        n++;
+    }
+    return n;
+}
 
 const asked = new URLSearchParams(location.search).get("station") || store.get("eb_radio_station");
 let index = Math.max(0, STATIONS.findIndex((s) => s.id === asked));
@@ -239,46 +264,95 @@ function choose(i) {
 
 /* ---------------------------------------------------------------- the listener's own stations */
 
-function saveAdded() {
+function saveStations() {
     store.set("eb_radio_added", JSON.stringify(STATIONS.filter((s) => s.added)
-        .map(({ id, name, dial, place, stream, site, hls }) => ({ id, name, dial, place, stream, site, hls }))));
+        .map(({ id, name, dial, place, stream, site, hls, slot }) => ({ id, name, dial, place, stream, site, hls, slot }))));
+    store.set("eb_radio_removed", JSON.stringify(BUILT_IN.filter((s) => !STATIONS.includes(s)).map((s) => s.id)));
 }
 
 function redraw() {
     buildBoard();
     buildDial();
     more.rebuild();
-    clay.rebuild();
+    moving.forEach((l) => l.rebuild());
     draw();
     moveDial(false);
 }
 
-function addStation(station) {
-    if (!STATIONS.some((s) => s.id === station.id)) {
-        STATIONS.push({ ...station, added: true, nowPlaying: { type: "icy" } });
-        saveAdded();
-        redraw();
+function addStation(station, at = STATIONS.length) {
+    if (STATIONS.some((s) => s.id === station.id)) {
+        return;
     }
+    const playing = current();
+    const own = BUILT_IN.find((s) => s.id === station.id);
+    if (own) {
+        at = Math.min(at, BUILT_IN.indexOf(own));
+    }
+    STATIONS.splice(at, 0, own || { ...station, slot: station.slot ?? freeSlot(), added: true, nowPlaying: { type: "icy" } });
+    index = STATIONS.indexOf(playing);
+    saveStations();
+    redraw();
 }
 
-function removeStation(id) {
-    const at = STATIONS.findIndex((s) => s.id === id && s.added);
+/* Takes a station off the list, with a chance to change your mind. */
+function removeStation(id, quietly) {
+    const at = STATIONS.findIndex((s) => s.id === id);
     if (at < 0) {
         return;
     }
+    const station = STATIONS[at];
+    if (STATIONS.length === 1) {
+        songs.say(quietly ? "" : "That's your only station. Add another before removing it.");
+        return;
+    }
     const wasOn = at === index;
-    if (wasOn && wanted) {
+    const wasPlaying = wasOn && wanted;
+    if (wasPlaying) {
         pause();
     }
     STATIONS.splice(at, 1);
-    info.delete(id);
-    if (at <= index) {
-        index = Math.max(0, index - 1);
+    if (at < index || index === STATIONS.length) {
+        index--;
     }
-    saveAdded();
+    saveStations();
     store.set("eb_radio_station", current().id);
     redraw();
     ask(current(), true);
+    if (!quietly) {
+        const undo = el("button", "", "Undo");
+        undo.addEventListener("click", () => {
+            addStation(station, at);
+            if (wasOn) {
+                wanted = wasPlaying;
+                tune(STATIONS.indexOf(station));
+            }
+            songs.hush();
+        });
+        songs.say(`Removed ${station.name}`, undo);
+    }
+}
+
+function removeButton(station) {
+    const x = el("button", "chan-x");
+    x.innerHTML = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z\"/></svg>";
+    x.setAttribute("aria-label", "Remove " + station.name);
+    x.title = "Remove";
+    x.addEventListener("click", () => removeStation(station.id));
+    return x;
+}
+
+/* One button per station. */
+function stationButtons(parent, fill) {
+    parent.querySelectorAll("[data-station]").forEach((b) => b.remove());
+    return STATIONS.map((station, i) => {
+        const button = el("button");
+        button.dataset.station = station.id;
+        button.setAttribute("aria-label", station.name);
+        fill(button, station, i);
+        button.addEventListener("click", () => choose(i));
+        parent.append(button);
+        return button;
+    });
 }
 
 function setState(next) {
@@ -325,7 +399,7 @@ async function ask(station, now = false) {
 let othersAt = 0;
 function tick() {
     ask(current());
-    if (root.dataset.look === "board" && !document.hidden && Date.now() - othersAt > OTHERS_EVERY) {
+    if (/board|gallery/.test(root.dataset.look) && !document.hidden && Date.now() - othersAt > OTHERS_EVERY) {
         othersAt = Date.now();
         STATIONS.forEach((s) => { if (s !== current()) { ask(s); } });
     }
@@ -378,7 +452,8 @@ function draw() {
     STATIONS.forEach(drawRow);
     songs.draw();
     more.draw();
-    clay.draw();
+    music.listen();
+    moving.forEach((l) => l.draw());
     $$(".stop").forEach((el, i) => el.setAttribute("aria-pressed", String(i === index)));
     document.title = wanted ? [now.title, now.artist].filter(Boolean).join(" · ") : "Radio";
     const spoken = now.title + ", " + now.artist;
@@ -426,7 +501,7 @@ function buildBoard() {
         row.button.addEventListener("click", () => {
             choose(i);
         });
-        row.li = el("li", "row", row.button, el("div", "row-more", row.art, row.facts, row.recent));
+        row.li = el("li", "row", row.button, removeButton(station), el("div", "row-more", row.art, row.facts, row.recent));
         list.append(row.li);
         rows.push(row);
     });
@@ -522,8 +597,9 @@ function setLook(look) {
     window.scrollTo(0, 0);
     moveDial(false);
     more.show();
-    clay.show();
-    document.querySelector(`.looks [data-look="${look}"]`).scrollIntoView({ block: "nearest", inline: "center" });
+    music.listen();
+    moving.forEach((l) => l.show());
+    document.getElementById("looks").hidePopover?.();
     tick();
 }
 $$(".looks button").forEach((b) => b.addEventListener("click", () => setLook(b.dataset.look)));
@@ -545,21 +621,23 @@ document.addEventListener("keydown", (e) => {
 try { if (navigator.audioSession) { navigator.audioSession.type = "playback"; } } catch { /* fine */ }
 
 const parts = {
-    STATIONS, lines, choose, siteLink, audio,
+    STATIONS, lines, choose, siteLink, audio, stationButtons,
+    slot: (i) => STATIONS[i].slot, tune, toggle: () => toggle(), siteOf,
     index: () => index,
     playing: () => wanted,
     status: () => STATUS[state],
     data: (station) => info.get(station.id)?.data || {}
 };
 const more = setUpMoreLooks(parts);
-const clay = setUpClay(parts);
+const music = setUpMusic(parts, ["clay", "groove", "watch", "paper"]);
+const moving = [setUpClay, setUpGroove, setUpWatch, setUpGallery, setUpPaper].map((setUp) => setUp(parts, music));
 const songs = setUpSongs({
     store,
     station: current,
     data: () => info.get(current().id)?.data || {}
 });
 const catalog = setUpCatalog({
-    STATIONS, addStation, removeStation, pause, play,
+    STATIONS, BUILT_IN, addStation, removeStation, pause, play,
     playing: () => wanted,
     choose(id) {
         const at = STATIONS.findIndex((s) => s.id === id);

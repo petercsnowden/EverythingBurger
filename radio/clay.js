@@ -1,6 +1,5 @@
 /* The Clay look: the page around the clay band, and what makes their mouths move.
  * The 3D part (clay-world.js) is only downloaded when this look is opened. */
-import { setUpListening } from "./listen.js";
 
 /* [wall, header, sprouts] for each station in turn. */
 const PALETTES = [
@@ -14,16 +13,14 @@ const PALETTES = [
 const LETTERS = ["#ff7a45", "#3d8bff", "#ffe04a", "#25b567", "#ff8fc4", "#ffffff"];
 const byId = (id) => document.getElementById(id);
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 
-export function setUpClay(radio) {
-    const { STATIONS, audio } = radio;
+export function setUpClay(radio, music) {
+    const { STATIONS } = radio;
     const canvas = byId("clay-canvas");
     const stage = byId("clay-stage");
     const main = canvas.closest(".clay");
     const title = byId("clay-title");
     const tag = byId("clay-tag");
-    const ears = setUpListening(audio);
     const active = () => document.documentElement.dataset.look === "clay" && !document.hidden;
 
     let world = null;
@@ -34,58 +31,9 @@ export function setUpClay(radio) {
     let pace = 0.016;
     let slow = 0;
     let titled = "";
+    document.addEventListener("visibilitychange", () => wake());
     let colored = -1;
     let buttons = [];
-
-    /* ------------------------------------------------ listening */
-
-    function listen() {
-        const station = STATIONS[radio.index()];
-        if (active() && world && radio.playing() && !station.hls && !navigator.connection?.saveData) {
-            if (ears.state === "off") {
-                ears.start(station.stream);
-            }
-        } else {
-            ears.stop();
-        }
-    }
-    audio.addEventListener("loadstart", () => { ears.stop(); listen(); });
-    document.addEventListener("visibilitychange", () => { listen(); wake(); });
-
-    /* Loud and quiet stations, songs and voices all use the full range of the mouth:
-     * each band is measured against its own recent loudest and softest. */
-    const range = { low: [0, 0.02], voice: [0, 0.02], high: [0, 0.005] };
-    const level = { low: 0, voice: 0, high: 0, round: 0.4 };
-    let guess = { until: 0, voice: 0, low: 0, high: 0, round: 0.4 };
-    function fit(name, x, dt, floor) {
-        const r = range[name];
-        r[1] = Math.max(x, r[1] - (r[1] - r[0]) * dt * 0.16, floor);
-        r[0] = x < r[0] ? x : r[0] + (r[1] - r[0]) * dt * 0.05;
-        return clamp((x - r[0] - (r[1] - r[0]) * 0.12) / ((r[1] - r[0]) * 0.8 || 1));
-    }
-    function music(t, dt) {
-        const m = ears.now(0.03);
-        if (m) {
-            level.low = fit("low", m.low, dt, 0.012);
-            level.voice = fit("voice", m.voice, dt, 0.01) ** 0.85;
-            level.high = fit("high", m.high, dt, 0.002);
-            /* Hissy sounds spread the lips; full, open ones round them. */
-            level.round = clamp(0.75 - 0.9 * m.high / (m.voice + 0.002) + level.voice * 0.15);
-        } else if (radio.playing() && audio.currentTime > 0 && ears.state !== "waiting") {
-            /* No way to hear this one: made-up syllables, and a made-up beat. */
-            if (t > guess.until) {
-                const rest = Math.random() < 0.22;
-                guess = { until: t + 0.09 + Math.random() * 0.2, voice: rest ? 0 : 0.25 + Math.random() * 0.75, high: Math.random() * 0.7, round: Math.random(), low: 0 };
-            }
-            level.voice = guess.voice;
-            level.high = guess.high;
-            level.round = guess.round;
-            level.low = Math.max(0, 1 - ((t * 1.75) % 1) * 3);
-        } else {
-            level.low = level.voice = level.high = 0;
-        }
-        return level;
-    }
 
     /* ------------------------------------------------ the picture */
 
@@ -99,7 +47,6 @@ export function setUpClay(radio) {
             world.resize();
             colored = -1;
             draw();
-            listen();
             wake();
         }).catch((err) => {
             console.error("clay", err);
@@ -116,7 +63,7 @@ export function setUpClay(radio) {
         const n = STATIONS.length;
         for (let k = 0; k < n; k++) {
             const i = (radio.index() + k) % n;
-            if (i % 6 === who) {
+            if (radio.slot(i) % 6 === who) {
                 radio.choose(i);
                 return;
             }
@@ -151,14 +98,14 @@ export function setUpClay(radio) {
         }
         const t = calm.matches ? 0 : now / 1000;
         const i = radio.index();
-        const heard = music(now / 1000, dt);
+        const heard = music.read(now / 1000, dt);
         world.draw(t, dt, {
             awake,
             music: calm.matches ? { ...heard, low: 0 } : heard,
             talk: radio.data(STATIONS[i]).kind === "show",
             tune: STATIONS.length > 1 ? i / (STATIONS.length - 1) : 0.5
         });
-        const how = ears.state === "live" ? "singing along with the sound" : awake ? "singing" : "asleep";
+        const how = music.real ? "singing along with the sound" : awake ? "singing" : "asleep";
         if (canvas.dataset.how !== how) {
             canvas.dataset.how = how;
             canvas.setAttribute("aria-label", `A band of clay creatures around a stone radio, ${how}`);
@@ -255,32 +202,24 @@ export function setUpClay(radio) {
         buttons.forEach((b, k) => b.setAttribute("aria-pressed", String(k === i)));
         if (colored !== i) {
             const first = colored < 0;
-            const [wall, band, sprout] = PALETTES[i % PALETTES.length];
+            const [wall, band, sprout] = PALETTES[radio.slot(i) % PALETTES.length];
             main.style.setProperty("--wall", wall);
             main.style.setProperty("--band", band);
             if (world) {
                 colored = i;
                 const dark = "#" + [1, 3, 5].map((k) => Math.round(parseInt(wall.slice(k, k + 2), 16) * 0.3).toString(16).padStart(2, "0")).join("");
                 world.setColors({ wall, shadow: dark, sprout });
-                world.setLead(i % 6, !first && !calm.matches);
+                world.setLead(radio.slot(i) % 6, !first && !calm.matches);
             }
         }
-        listen();
         wake();
     }
 
     function rebuild() {
         colored = -1;
-        const keys = byId("clay-keys");
-        keys.replaceChildren();
-        buttons = STATIONS.map((station, i) => {
-            const b = document.createElement("button");
+        buttons = radio.stationButtons(byId("clay-keys"), (b, station, i) => {
             b.textContent = station.dial;
-            b.setAttribute("aria-label", station.name);
-            b.style.setProperty("--key", PALETTES[i % PALETTES.length][0]);
-            b.addEventListener("click", () => radio.choose(i));
-            keys.append(b);
-            return b;
+            b.style.setProperty("--key", PALETTES[radio.slot(i) % PALETTES.length][0]);
         });
     }
     rebuild();
@@ -293,8 +232,6 @@ export function setUpClay(radio) {
                 open();
                 draw();
                 requestAnimationFrame(wear);
-            } else {
-                ears.stop();
             }
         }
     };

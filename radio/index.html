@@ -18,12 +18,13 @@
     <link rel="stylesheet" href="catalog.css">
     <link rel="stylesheet" href="songs.css">
     <link rel="stylesheet" href="clay.css">
+    <link rel="stylesheet" href="quiet-looks.css">
     <script>
         /* Before first paint, so the page never flashes the wrong look. */
         (function () {
             var look = new URLSearchParams(location.search).get("look");
             try { look = look || localStorage.getItem("eb_radio_look"); } catch (e) { /* fine */ }
-            document.documentElement.dataset.look = /^(dial|board|dash|pals|receipt|stretch|bounce|clay)$/.test(look) ? look : "dial";
+            document.documentElement.dataset.look = /^(dial|board|dash|pals|receipt|stretch|bounce|clay|groove|watch|gallery|paper)$/.test(look) ? look : "dial";
         })();
     </script>
 </head>
@@ -143,12 +144,63 @@
         <canvas class="clay-wear" id="clay-wear" aria-hidden="true"></canvas>
     </main>
 
+    <!-- LOOK 9: GROOVE -->
+    <main class="look groove" data-for="groove">
+        <div class="groove-disc" id="groove-disc">
+            <canvas id="groove-canvas" role="img" aria-label="A record groove drawn from the sound of the broadcast"></canvas>
+            <button class="groove-play" data-act="toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span class="sr" data-bind="action"></span></button>
+        </div>
+        <section class="groove-words">
+            <h1 data-bind="title"></h1>
+            <p class="groove-artist" data-bind="artist"></p>
+            <p class="groove-album" data-bind="album"></p>
+            <p class="groove-site"><a data-site data-bind="site"></a></p>
+        </section>
+        <div class="quiet-keys groove-keys" id="groove-keys" role="group" aria-label="Stations"></div>
+    </main>
+
+    <!-- LOOK 10: WATCH -->
+    <main class="look watch" data-for="watch">
+        <div class="watch-case" id="watch-case">
+            <svg id="watch-dial" viewBox="-200 -200 400 400" aria-hidden="true"></svg>
+            <div id="watch-tags" role="group" aria-label="Stations"></div>
+        </div>
+        <section class="watch-words">
+            <h1 data-bind="title"></h1>
+            <p class="watch-artist" data-bind="artist"></p>
+            <p class="watch-album" data-bind="album"></p>
+            <p class="watch-site"><a data-site data-bind="site"></a></p>
+        </section>
+        <button class="watch-play" data-act="toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span class="sr" data-bind="action"></span></button>
+    </main>
+
+    <!-- LOOK 11: GALLERY -->
+    <main class="look gallery" data-for="gallery">
+        <div class="gallery-walk" id="gallery-walk" role="group" aria-label="Stations"></div>
+    </main>
+
+    <!-- LOOK 12: PAPER -->
+    <main class="look paper-look" data-for="paper">
+        <canvas id="paper-canvas" aria-hidden="true"></canvas>
+        <section class="paper-words">
+            <h1 data-bind="title"></h1>
+            <p class="paper-by"><span data-bind="artist"></span></p>
+            <p class="paper-from" data-bind="album"></p>
+            <p class="paper-site"><a data-site data-bind="site"></a></p>
+        </section>
+        <div class="paper-foot">
+            <button class="paper-play" data-act="toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span class="sr" data-bind="action"></span></button>
+            <div class="quiet-keys" id="paper-keys" role="group" aria-label="Stations"></div>
+        </div>
+    </main>
+
     <footer class="bar">
     <button class="bar-add" id="catalog-open" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>Add</button>
     <button class="bar-save" id="song-save" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3 4.6 13a4.9 4.9 0 0 1 0-7 4.9 4.9 0 0 1 6.9 0l.5.5.5-.5a4.9 4.9 0 0 1 6.9 0 4.9 4.9 0 0 1 0 7z"/></svg><span>Save</span></button>
     <button class="bar-songs" id="songs-open" aria-haspopup="dialog">Songs</button>
-    <!-- Remove this <nav> once a look is chosen. -->
-    <nav class="looks" aria-label="Look">
+    <!-- To keep only some looks, delete the others' buttons here. -->
+    <button class="bar-looks" popovertarget="looks">Looks</button>
+    <nav class="looks" id="looks" popover aria-label="Look">
         <button data-look="dial">Dial</button>
         <button data-look="board">Board</button>
         <button data-look="dash">Dash</button>
@@ -157,6 +209,10 @@
         <button data-look="stretch">Stretch</button>
         <button data-look="bounce">Bounce</button>
         <button data-look="clay">Clay</button>
+        <button data-look="groove">Groove</button>
+        <button data-look="watch">Watch</button>
+        <button data-look="gallery">Gallery</button>
+        <button data-look="paper">Paper</button>
     </nav>
     </footer>
 
@@ -168,7 +224,7 @@
             <div class="catalog-ideas" id="catalog-ideas"></div>
         </header>
         <div class="catalog-body" id="catalog-body">
-            <section id="catalog-mine" hidden><h3>Added by you</h3><ul></ul></section>
+            <section id="catalog-mine" hidden><h3>Your stations</h3><ul></ul></section>
             <section><h3 id="catalog-heading" role="status"></h3><ul id="catalog-results"></ul></section>
             <p class="catalog-note">Stations come from <a href="https://www.radio-browser.info" target="_blank" rel="noopener">Radio Browser</a>, a directory run by volunteers. Your list is saved on this device.</p>
         </div>
