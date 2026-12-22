@@ -7,7 +7,7 @@
     var SERVER = window.EB_MULTIPLAYER || 'https://everything-burger-multiplayer.petercsnowden.workers.dev';
     var LEFT = '12vw', TOP = '148vw', WIDTH = '22vw', Z = 45;     // (sits over the squiggle: above the explosion and the tree creature, under the cube)
     var EVERY = 3600;                 // milliseconds between photos
-    var LINK = '3d/museum.html';      // where a click goes
+    var LINK = 'https://shop.everythingburger.studio/3d/museum.html';      // where a click goes
     var SHOW = 3;                     // how many polaroids are visible in the stack
 
     var hero = document.querySelector('.hero'); if (!hero) return;
