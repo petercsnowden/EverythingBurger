@@ -3,12 +3,7 @@ import { STATIONS } from "./stations.js";
 import { setUpMoreLooks } from "./more-looks.js";
 import { setUpCatalog } from "./catalog.js";
 import { setUpSongs } from "./songs.js";
-import { setUpClay } from "./clay.js";
 import { setUpMusic } from "./music.js";
-import { setUpGroove } from "./groove.js";
-import { setUpWatch } from "./watch.js";
-import { setUpGallery } from "./gallery.js";
-import { setUpPaper } from "./paper.js";
 import { setUpCar } from "./car.js";
 import { setUpApp } from "./app.js";
 
@@ -611,7 +606,7 @@ $$(".looks [data-look]").forEach((b) => b.addEventListener("click", () => setLoo
 document.getElementById("car-open").addEventListener("click", () => setLook("car"));
 document.getElementById("car-exit").addEventListener("click", () => {
     const before = store.get("eb_radio_look");
-    setLook(document.querySelector(`.looks [data-look="${CSS.escape(before || "")}"]`) ? before : "dial");
+    setLook(/^\w+$/.test(before) && isOn(before) ? before : "dial");
 });
 if (isApp) {
     document.getElementById("app-open").textContent = "About the app";
@@ -643,7 +638,20 @@ const parts = {
 };
 const more = setUpMoreLooks(parts);
 const music = setUpMusic(parts, ["clay", "groove", "watch", "paper"]);
-const moving = [setUpClay, setUpGroove, setUpWatch, setUpGallery, setUpPaper, setUpCar].map((setUp) => setUp(parts, music));
+/* Looks that move are only loaded when they have a button in the Looks menu. */
+const isOn = (look) => Boolean(document.querySelector(`.looks [data-look="${look}"]`));
+const MOVING = {
+    clay: () => import("./clay.js").then((m) => m.setUpClay),
+    groove: () => import("./groove.js").then((m) => m.setUpGroove),
+    watch: () => import("./watch.js").then((m) => m.setUpWatch),
+    gallery: () => import("./gallery.js").then((m) => m.setUpGallery),
+    paper: () => import("./paper.js").then((m) => m.setUpPaper)
+};
+const moving = [setUpCar, ...await Promise.all(Object.keys(MOVING).filter(isOn).map((look) => MOVING[look]()))].map((setUp) => setUp(parts, music));
+/* A phone may remember, or a link may ask for, a look that's been turned off. */
+if (root.dataset.look !== "car" && !isOn(root.dataset.look)) {
+    root.dataset.look = "dial";
+}
 const songs = setUpSongs({
     store,
     station: current,

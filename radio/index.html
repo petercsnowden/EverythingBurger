@@ -220,21 +220,22 @@
     <button class="bar-save" id="song-save" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3 4.6 13a4.9 4.9 0 0 1 0-7 4.9 4.9 0 0 1 6.9 0l.5.5.5-.5a4.9 4.9 0 0 1 6.9 0 4.9 4.9 0 0 1 0 7z"/></svg><span>Save</span></button>
     <button class="bar-songs" id="songs-open" aria-haspopup="dialog">Songs</button>
     <button class="bar-car" id="car-open">Car</button>
-    <!-- To keep only some looks, delete the others' buttons here. -->
+    <!-- A look is on when it has a button in this menu. Turned off for now; to bring
+         one back, move its line into the menu:
+         <button data-look="dash">Dash</button>
+         <button data-look="clay">Clay</button>
+         <button data-look="groove">Groove</button>
+         <button data-look="watch">Watch</button>
+         <button data-look="gallery">Gallery</button>
+         <button data-look="paper">Paper</button> -->
     <button class="bar-looks" popovertarget="looks">Looks</button>
     <nav class="looks" id="looks" popover aria-label="Look">
         <button data-look="dial">Dial</button>
         <button data-look="board">Board</button>
-        <button data-look="dash">Dash</button>
         <button data-look="pals">Pals</button>
         <button data-look="receipt">Receipt</button>
         <button data-look="stretch">Stretch</button>
         <button data-look="bounce">Bounce</button>
-        <button data-look="clay">Clay</button>
-        <button data-look="groove">Groove</button>
-        <button data-look="watch">Watch</button>
-        <button data-look="gallery">Gallery</button>
-        <button data-look="paper">Paper</button>
         <button class="looks-app" id="app-open">Get the app</button>
     </nav>
     </footer>
