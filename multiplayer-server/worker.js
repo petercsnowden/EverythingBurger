@@ -1,6 +1,7 @@
 /* Cloudflare Worker: one Durable Object per room ("room" / "museum", optionally with a private room code).
    Visitors connect with:  wss://<your-worker>.workers.dev/ws/<world>?room=<optional code>  */
 import { RoomLogic } from './room-logic.js';
+import { Tally } from './tally.js';
 
 const WORLDS = new Set(['room', 'museum']);
 
@@ -12,6 +13,19 @@ export default {
             const ask = async (world, code) => { try { const r = await env.ROOMS.get(env.ROOMS.idFromName(`${world}:${code || 'public'}`)).fetch(new Request(`https://room/census${code ? `?room=${code}` : ''}`)); return await r.json(); } catch { return []; } };
             const [room, museum, pvp] = await Promise.all([ask('room', ''), ask('museum', ''), ask('museum', 'pvp')]);
             return new Response(JSON.stringify({ room, museum, pvp }), { headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' } });
+        }
+        if (url.pathname === '/vote') {                                                    // the AI Notice thumbs: kept privately in one place
+            const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' };
+            if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+            if (request.method !== 'POST') return new Response('Nope', { status: 405, headers: cors });
+            const allowedO = (env.ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean), o = request.headers.get('Origin') || '';
+            if (allowedO.length && o && !allowedO.includes(o)) return new Response('Origin not allowed', { status: 403, headers: cors });
+            const r = await env.ROOMS.get(env.ROOMS.idFromName('tally:main')).fetch(new Request('https://room/vote', { method: 'POST', body: await request.text() }));
+            return new Response(null, { status: r.ok ? 204 : 400, headers: cors });
+        }
+        if (url.pathname === '/wall') {                                                    // the museum's photo wall as a list (the home page cycles through these)
+            const r = await env.ROOMS.get(env.ROOMS.idFromName('museum:public')).fetch(new Request('https://room/wall'));
+            return new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=60' } });
         }
         const pm = url.pathname.match(/^\/photo\/([a-z]+)\/([a-f0-9]{8,32})$/);          // a photo from the wall (a plain picture, fetched by the page)
         if (pm && WORLDS.has(pm[1])) return env.ROOMS.get(env.ROOMS.idFromName(`${pm[1]}:${code0 || 'public'}`)).fetch(request);
@@ -32,7 +46,7 @@ export default {
 
 export class Room {
     constructor(state, env) {
-        this.state = state;
+        this.state = state; this.env = env;
         this.logic = null;
         this.saveTimer = null;
         // Load the remembered object positions before accepting anyone.
@@ -42,6 +56,7 @@ export class Room {
             const board = (await state.storage.get('board')) || [];
             this.logic = new RoomLogic({
                 rests, photos, board, operatorKey: env.OPERATOR_KEY,
+                getTally: async () => { try { const r = await env.ROOMS.get(env.ROOMS.idFromName('tally:main')).fetch(new Request('https://room/tally')); return await r.json(); } catch { return { up: 0, down: 0, total: 0 }; } },
                 onBoard: b => state.storage.put('board', b).catch(() => {}),
                 onRestsChanged: r => this.#save(r),
                 onPhotos: (added, dropped) => {                 // each photo is stored on its own (one value per picture)
@@ -77,6 +92,16 @@ export class Room {
     async fetch(request) {
         await this.ready;
         if (new URL(request.url).pathname === '/census') return new Response(JSON.stringify(this.logic.census()), { headers: { 'Content-Type': 'application/json' } });
+        const path = new URL(request.url).pathname;
+        if (path === '/vote' || path === '/tally') {                         // (only the 'tally:main' object is ever asked: it keeps the votes)
+            this.tally ??= new Tally(await this.state.storage.get('aitally'));
+            if (path === '/tally') return new Response(JSON.stringify(this.tally.counts()), { headers: { 'Content-Type': 'application/json' } });
+            let b = null; try { b = JSON.parse(await request.text()); } catch { /* not a vote */ }
+            if (!b || !this.tally.vote(b.d, b.v)) return new Response(null, { status: b ? 204 : 400 });
+            await this.state.storage.put('aitally', this.tally.data());
+            return new Response(null, { status: 204 });
+        }
+        if (path === '/wall') return new Response(JSON.stringify(this.logic.wall().sort((x, y) => y.ts - x.ts)), { headers: { 'Content-Type': 'application/json' } });
         const pm = new URL(request.url).pathname.match(/^\/photo\/[a-z]+\/([a-f0-9]{8,32})$/);
         if (pm) {
             const p = this.logic.photo(pm[1]);
