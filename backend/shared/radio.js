@@ -177,6 +177,11 @@ export function parseStreamTitle(raw) {
     if (!text || /^[\s-]*$/.test(text)) {
         return null;
     }
+    /* WFMU and others: "Song" by Artist on Somebody's show */
+    const said = /^["“](.+?)["”] by (.+?)(?: on (.+))?$/.exec(text);
+    if (said) {
+        return { artist: said[2].trim(), title: said[1].trim(), ...(said[3] ? { show: said[3].replace(/ on [A-Z]{3,5}$/, "").trim() } : {}) };
+    }
     const cut = text.indexOf(" - ");
     return cut > 0
         ? { artist: text.slice(0, cut).trim(), title: text.slice(cut + 3).trim() }

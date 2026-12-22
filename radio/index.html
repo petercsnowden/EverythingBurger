@@ -10,12 +10,13 @@
     <link rel="stylesheet" href="more-looks.css">
     <link rel="stylesheet" href="catalog.css">
     <link rel="stylesheet" href="songs.css">
+    <link rel="stylesheet" href="clay.css">
     <script>
         /* Before first paint, so the page never flashes the wrong look. */
         (function () {
             var look = new URLSearchParams(location.search).get("look");
             try { look = look || localStorage.getItem("eb_radio_look"); } catch (e) { /* fine */ }
-            document.documentElement.dataset.look = /^(dial|board|dash|pals|receipt|stretch|bounce)$/.test(look) ? look : "dial";
+            document.documentElement.dataset.look = /^(dial|board|dash|pals|receipt|stretch|bounce|clay)$/.test(look) ? look : "dial";
         })();
     </script>
 </head>
@@ -110,6 +111,31 @@
         <div class="pit" id="pit" role="group" aria-label="Stations"></div>
     </main>
 
+    <!-- LOOK 8: CLAY -->
+    <main class="look clay" data-for="clay">
+        <header class="clay-top">
+            <div>
+                <p class="clay-station"><a data-site data-bind="station"></a></p>
+                <p class="clay-status" data-bind="status"></p>
+            </div>
+            <p class="clay-code" id="clay-code" aria-hidden="true"></p>
+        </header>
+        <div class="clay-stage" id="clay-stage">
+            <canvas id="clay-canvas" role="img"></canvas>
+            <p class="clay-tag" id="clay-tag"></p>
+            <h1 class="clay-title" id="clay-title"></h1>
+        </div>
+        <section class="clay-foot">
+            <button class="clay-play" data-act="toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span class="sr" data-bind="action"></span></button>
+            <div class="clay-words">
+                <p class="clay-artist" data-bind="artist"></p>
+                <p class="clay-album" data-bind="album"></p>
+            </div>
+            <div class="clay-keys" id="clay-keys" role="group" aria-label="Stations"></div>
+        </section>
+        <canvas class="clay-wear" id="clay-wear" aria-hidden="true"></canvas>
+    </main>
+
     <footer class="bar">
     <button class="bar-add" id="catalog-open" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>Add</button>
     <button class="bar-save" id="song-save" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3 4.6 13a4.9 4.9 0 0 1 0-7 4.9 4.9 0 0 1 6.9 0l.5.5.5-.5a4.9 4.9 0 0 1 6.9 0 4.9 4.9 0 0 1 0 7z"/></svg><span>Save</span></button>
@@ -123,6 +149,7 @@
         <button data-look="receipt">Receipt</button>
         <button data-look="stretch">Stretch</button>
         <button data-look="bounce">Bounce</button>
+        <button data-look="clay">Clay</button>
     </nav>
     </footer>
 

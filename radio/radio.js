@@ -2,6 +2,7 @@ import { STATIONS } from "./stations.js";
 import { setUpMoreLooks } from "./more-looks.js";
 import { setUpCatalog } from "./catalog.js";
 import { setUpSongs } from "./songs.js";
+import { setUpClay } from "./clay.js";
 
 const NOW_EVERY = 12 * 1000;          /* the station that's playing */
 const OTHERS_EVERY = 60 * 1000;       /* the rest, only while the Board is on screen */
@@ -247,6 +248,7 @@ function redraw() {
     buildBoard();
     buildDial();
     more.rebuild();
+    clay.rebuild();
     draw();
     moveDial(false);
 }
@@ -376,6 +378,7 @@ function draw() {
     STATIONS.forEach(drawRow);
     songs.draw();
     more.draw();
+    clay.draw();
     $$(".stop").forEach((el, i) => el.setAttribute("aria-pressed", String(i === index)));
     document.title = wanted ? [now.title, now.artist].filter(Boolean).join(" · ") : "Radio";
     const spoken = now.title + ", " + now.artist;
@@ -519,6 +522,7 @@ function setLook(look) {
     window.scrollTo(0, 0);
     moveDial(false);
     more.show();
+    clay.show();
     document.querySelector(`.looks [data-look="${look}"]`).scrollIntoView({ block: "nearest", inline: "center" });
     tick();
 }
@@ -540,13 +544,15 @@ document.addEventListener("keydown", (e) => {
 /* iPhone: play even with the side switch on silent, and keep going when locked. */
 try { if (navigator.audioSession) { navigator.audioSession.type = "playback"; } } catch { /* fine */ }
 
-const more = setUpMoreLooks({
-    STATIONS, lines, choose, siteLink,
+const parts = {
+    STATIONS, lines, choose, siteLink, audio,
     index: () => index,
     playing: () => wanted,
     status: () => STATUS[state],
     data: (station) => info.get(station.id)?.data || {}
-});
+};
+const more = setUpMoreLooks(parts);
+const clay = setUpClay(parts);
 const songs = setUpSongs({
     store,
     station: current,

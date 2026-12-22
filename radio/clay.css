@@ -1,0 +1,50 @@
+/* 8. CLAY: a printed box with a clay band living in it. */
+@font-face { font-family: Bagel; src: url(fonts/bagel-fat-one.woff2) format("woff2"); font-display: swap; }
+:root[data-look="clay"] { --bg: #cfccc4; --ink: #17151a; --soft: #524e4a; --line: #a9a59c; --accent: #17151a; font-family: Schibsted, Helvetica, sans-serif; }
+[data-look="clay"] .clay { position: relative; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); height: 100dvh; min-height: 480px; padding-bottom: calc(50px + env(safe-area-inset-bottom)); background: var(--bg); overflow: hidden; }
+.clay-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: max(14px, env(safe-area-inset-top)) 20px 12px; background: var(--band); color: var(--ink); }
+.clay-top > div { min-width: 0; }
+.clay-station a { white-space: nowrap; }
+.clay-station { font-size: clamp(15px, 4.6vw, 18px); font-weight: 800; letter-spacing: -.01em; line-height: 1.25; }
+.clay-status { font-size: 15px; font-weight: 500; }
+.clay-code { flex: none; font-size: clamp(34px, 9vmin, 56px); font-weight: 900; letter-spacing: -.055em; line-height: 1; }
+.clay-stage { position: relative; min-height: 0; background: var(--wall); }
+.clay-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; }
+.clay-tag { position: absolute; left: 18px; top: 16px; max-width: calc(100% - 36px); padding: 5px 11px 6px; background: var(--ink); color: #fff; border: 2.5px solid #fff; outline: 2px solid var(--ink); font-size: 15px; font-weight: 700; line-height: 1.3; }
+.clay-title { position: absolute; left: 12px; right: 12px; bottom: 10px; font-family: Bagel, Schibsted, sans-serif; font-weight: 400; font-size: clamp(48px, 19vmin, 118px); line-height: .92; letter-spacing: -.005em; text-align: center; text-wrap: balance; pointer-events: none; overflow-wrap: normal; }
+.clay-title[data-size="2"] { font-size: clamp(38px, 12.5vmin, 88px); }
+.clay-title[data-size="3"] { font-size: clamp(27px, 8vmin, 58px); line-height: .98; }
+.clay-title span { display: inline-block; white-space: nowrap; }
+/* Fat black outline behind each letter, so neighbors run together. */
+.clay-title { isolation: isolate; }
+.clay-title i { position: relative; font-style: normal; display: inline-block; color: var(--c); }
+.clay-title i::before { content: attr(data-c); position: absolute; left: 0; top: 0; z-index: -1; color: var(--ink); -webkit-text-stroke: .23em var(--ink); }
+.clay-title i:nth-child(even) { translate: 0 .045em; }
+.clay-foot { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px 14px; align-items: center; padding: 14px 18px 8px; background: var(--bg); }
+.clay-play { width: 64px; height: 64px; display: grid; place-items: center; border-radius: 50%; background: var(--ink); color: #fff; }
+.clay-play svg { width: 32px; }
+.clay-artist { font-size: 20px; font-weight: 800; line-height: 1.2; letter-spacing: -.01em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.clay-artist:empty { display: none; }
+.clay-album { font-size: 15.5px; line-height: 1.35; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clay-keys { grid-column: 1 / -1; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.clay-keys button { flex: none; min-width: 60px; height: 44px; padding: 0 13px; font-size: 18px; font-weight: 800; letter-spacing: -.02em; border: 2.5px solid var(--ink); border-radius: 9px; background: var(--key); color: var(--ink); }
+.clay-keys button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+/* Paper grain and scuffed edges, over the whole box. */
+.clay-wear { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+@media (orientation: landscape) and (max-height: 620px) {
+    [data-look="clay"] .clay { min-height: 300px; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(210px, 32%); }
+    .clay-top { grid-column: 2; padding: 12px 16px; }
+    .clay-stage { grid-column: 1; grid-row: 1 / 3; }
+    .clay-foot { grid-column: 2; align-content: start; }
+    .clay-tag:not([data-stuck]) { display: none; }
+    .clay-title { font-size: clamp(34px, 13vh, 60px); }
+    .clay-title[data-size="2"] { font-size: clamp(28px, 10vh, 46px); } .clay-title[data-size="3"] { font-size: clamp(20px, 7vh, 32px); }
+}
+@media (min-width: 900px) and (min-height: 621px) {
+    .clay-top { padding: 16px 32px; } .clay-station { font-size: 22px; }
+    .clay-foot { grid-template-columns: 64px minmax(0, 1fr) auto; padding: 16px 32px 10px; }
+    .clay-keys { grid-column: 3; max-width: 46vw; }
+    .clay-tag { left: 32px; top: 24px; font-size: 18px; }
+    .clay-title { bottom: 14px; font-size: clamp(48px, 13vmin, 108px); }
+    .clay-title[data-size="2"] { font-size: clamp(38px, 10vmin, 84px); } .clay-title[data-size="3"] { font-size: clamp(27px, 7vmin, 58px); }
+}
