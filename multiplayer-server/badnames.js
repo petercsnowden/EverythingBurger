@@ -7,7 +7,7 @@ const STRONG = [
     'nigg', 'nigr', 'fagg', 'faget', 'tranny', 'retard', 'kike', 'rapist', 'molest', 'pedo', 'paedo', 'porn', 'hitler', 'nazi', 'jihad', 'cumshot', 'cumslut', 'motherfuck', 'dickhead', 'cocksuck', 'penis', 'vagina', 'scrotum', 'orgasm', 'masturbat', 'cunnilingus', 'fellatio', 'bukkake', 'incest', 'chinks', 'spics', 'wetback', 'beaner',
 ];
 const WORDS = [
-    'ass', 'arse', 'dick', 'cock', 'cum', 'tits', 'titty', 'titties', 'anal', 'anus', 'sex', 'sexy', 'rape', 'raped', 'horny', 'milf', 'boner', 'clit', 'crap', 'piss', 'pissed', 'fag', 'dyke', 'negro', 'chink', 'spic', 'paki', 'kys', 'nsfw', 'hoe', 'thot', 'jerkoff', 'handjob', 'slutty', 'whores', 'bitches', 'bitchy', 'wanker', 'wankers', 'tosser', 'shag', 'shagging', 'nude', 'nudes', 'naked', 'sperm', 'semen', 'taint', 'ballsack', 'coon', 'gook', 'nutsack', 'bdsm', 'kkk', 'isis',
+    'ass', 'arse', 'dick', 'cock', 'cum', 'tit', 'tits', 'titty', 'titties', 'anal', 'anus', 'sex', 'sexy', 'rape', 'raped', 'horny', 'milf', 'boner', 'clit', 'crap', 'piss', 'pissed', 'fag', 'dyke', 'homo', 'negro', 'chink', 'spic', 'paki', 'kys', 'nsfw', 'xxx', 'hoe', 'thot', 'jerkoff', 'handjob', 'slutty', 'whores', 'bitches', 'bitchy', 'wanker', 'wankers', 'tosser', 'bugger', 'shag', 'shagging', 'nude', 'nudes', 'naked', 'sperm', 'semen', 'taint', 'ballsack', 'coon', 'gook', 'nutsack', 'bdsm', 'kkk', 'isis',
 ];
 const LEET = { '0': 'o', '1': 'i', '!': 'i', '|': 'i', '3': 'e', '4': 'a', '@': 'a', '5': 's', '$': 's', '7': 't', '+': 't', '8': 'b', '9': 'g', '€': 'e', '£': 'l', '¡': 'i' };
 const squash = s => s.replace(/(.)\1+/g, '$1');            // stretched letters: fuuuck -> fuck, shiiit -> shit

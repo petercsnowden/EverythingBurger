@@ -5,7 +5,7 @@ compatibility_date = "2025-01-01"
 [vars]
 # Which sites may connect, comma separated, exactly as the browser shows them (no trailing slash).
 # Add your real site here. Leave it empty ("") to let any site connect (not recommended once it's live).
-ALLOWED_ORIGINS = "https://shop.everythingburger.studio"
+ALLOWED_ORIGINS = "http://localhost:8123,http://localhost:8080"
 
 [[durable_objects.bindings]]
 name = "ROOMS"
