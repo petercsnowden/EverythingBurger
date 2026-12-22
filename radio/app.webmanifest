@@ -1,0 +1,18 @@
+{
+    "id": "/radio/",
+    "name": "Everything Burger Radio",
+    "short_name": "Radio",
+    "description": "Live stations, and what's on them.",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#ffffff",
+    "theme_color": "#ffffff",
+    "icons": [
+        { "src": "icons/burger.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+        { "src": "icons/burger.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    ],
+    "shortcuts": [
+        { "name": "Car mode", "url": "./?look=car" }
+    ]
+}

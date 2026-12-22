@@ -1,3 +1,4 @@
+import { isApp, leaveForApp } from "./carry.js";      /* first: it may fill in the saved list */
 import { STATIONS } from "./stations.js";
 import { setUpMoreLooks } from "./more-looks.js";
 import { setUpCatalog } from "./catalog.js";
@@ -8,6 +9,8 @@ import { setUpGroove } from "./groove.js";
 import { setUpWatch } from "./watch.js";
 import { setUpGallery } from "./gallery.js";
 import { setUpPaper } from "./paper.js";
+import { setUpCar } from "./car.js";
+import { setUpApp } from "./app.js";
 
 const NOW_EVERY = 12 * 1000;          /* the station that's playing */
 const OTHERS_EVERY = 60 * 1000;       /* the rest, only while the Board is on screen */
@@ -18,7 +21,7 @@ const audio = document.getElementById("audio");
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const store = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
-    set(key, value) { try { localStorage.setItem(key, value); } catch { /* fine */ } }
+    set(key, value) { try { localStorage.setItem(key, value); leaveForApp(); } catch { /* fine */ } }
 };
 
 /* Stations the listener added come after the built-in ones, and built-in ones they
@@ -590,9 +593,11 @@ const ACTS = { toggle, next: () => step(1), prev: () => step(-1) };
 $$("[data-act]").forEach((b) => b.addEventListener("click", ACTS[b.dataset.act]));
 
 function setLook(look) {
+    if (look !== "car") {
+        store.set("eb_radio_look", look);     /* car mode is only for now */
+    }
     root.dataset.look = look;
-    store.set("eb_radio_look", look);
-    $$(".looks button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.look === look)));
+    $$(".looks [data-look]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.look === look)));
     document.querySelector("meta[name=theme-color]").content = getComputedStyle(root).getPropertyValue("--bg").trim();
     window.scrollTo(0, 0);
     moveDial(false);
@@ -602,7 +607,15 @@ function setLook(look) {
     document.getElementById("looks").hidePopover?.();
     tick();
 }
-$$(".looks button").forEach((b) => b.addEventListener("click", () => setLook(b.dataset.look)));
+$$(".looks [data-look]").forEach((b) => b.addEventListener("click", () => setLook(b.dataset.look)));
+document.getElementById("car-open").addEventListener("click", () => setLook("car"));
+document.getElementById("car-exit").addEventListener("click", () => {
+    const before = store.get("eb_radio_look");
+    setLook(document.querySelector(`.looks [data-look="${CSS.escape(before || "")}"]`) ? before : "dial");
+});
+if (isApp) {
+    document.getElementById("app-open").textContent = "About the app";
+}
 
 document.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest("dialog, input")) {
@@ -630,7 +643,7 @@ const parts = {
 };
 const more = setUpMoreLooks(parts);
 const music = setUpMusic(parts, ["clay", "groove", "watch", "paper"]);
-const moving = [setUpClay, setUpGroove, setUpWatch, setUpGallery, setUpPaper].map((setUp) => setUp(parts, music));
+const moving = [setUpClay, setUpGroove, setUpWatch, setUpGallery, setUpPaper, setUpCar].map((setUp) => setUp(parts, music));
 const songs = setUpSongs({
     store,
     station: current,
@@ -649,6 +662,7 @@ const catalog = setUpCatalog({
         }
     }
 });
+setUpApp({ store, say: songs.say, playing: () => wanted });
 buildBoard();
 buildDial();
 listenToDial();

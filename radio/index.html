@@ -13,18 +13,23 @@
             location.replace("https://shop.everythingburger.studio/radio/" + location.search + location.hash);
         }
     </script>
+    <link rel="manifest" href="app.webmanifest">
+    <link rel="icon" type="image/png" href="icons/burger.png">
+    <link rel="apple-touch-icon" href="icons/burger.png">
+    <meta name="apple-mobile-web-app-title" content="Radio">
     <link rel="stylesheet" href="radio.css">
     <link rel="stylesheet" href="more-looks.css">
     <link rel="stylesheet" href="catalog.css">
     <link rel="stylesheet" href="songs.css">
     <link rel="stylesheet" href="clay.css">
     <link rel="stylesheet" href="quiet-looks.css">
+    <link rel="stylesheet" href="app.css">
     <script>
         /* Before first paint, so the page never flashes the wrong look. */
         (function () {
             var look = new URLSearchParams(location.search).get("look");
             try { look = look || localStorage.getItem("eb_radio_look"); } catch (e) { /* fine */ }
-            document.documentElement.dataset.look = /^(dial|board|dash|pals|receipt|stretch|bounce|clay|groove|watch|gallery|paper)$/.test(look) ? look : "dial";
+            document.documentElement.dataset.look = /^(dial|board|dash|pals|receipt|stretch|bounce|clay|groove|watch|gallery|paper|car)$/.test(look) ? look : "dial";
         })();
     </script>
 </head>
@@ -194,10 +199,27 @@
         </div>
     </main>
 
+    <!-- CAR MODE -->
+    <main class="look car" data-for="car">
+        <header class="car-head">
+            <p id="car-station"></p>
+            <button id="car-save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3 4.6 13a4.9 4.9 0 0 1 0-7 4.9 4.9 0 0 1 6.9 0l.5.5.5-.5a4.9 4.9 0 0 1 6.9 0 4.9 4.9 0 0 1 0 7z"/></svg></button>
+            <button id="car-exit">Exit</button>
+        </header>
+        <section class="car-now" id="car-now">
+            <h1 id="car-title" data-bind="title"></h1>
+            <p data-bind="artist"></p>
+        </section>
+        <button class="car-play" data-act="toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span class="sr" data-bind="action"></span></button>
+        <button class="car-step" id="car-prev" data-act="prev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12H4M11 4.500 3.500 12l7.500 7.500"/></svg><span></span></button>
+        <button class="car-step" id="car-next" data-act="next"><span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h18M13 4.500 20.500 12 13 19.500"/></svg></button>
+    </main>
+
     <footer class="bar">
     <button class="bar-add" id="catalog-open" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>Add</button>
     <button class="bar-save" id="song-save" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3 4.6 13a4.9 4.9 0 0 1 0-7 4.9 4.9 0 0 1 6.9 0l.5.5.5-.5a4.9 4.9 0 0 1 6.9 0 4.9 4.9 0 0 1 0 7z"/></svg><span>Save</span></button>
     <button class="bar-songs" id="songs-open" aria-haspopup="dialog">Songs</button>
+    <button class="bar-car" id="car-open">Car</button>
     <!-- To keep only some looks, delete the others' buttons here. -->
     <button class="bar-looks" popovertarget="looks">Looks</button>
     <nav class="looks" id="looks" popover aria-label="Look">
@@ -213,6 +235,7 @@
         <button data-look="watch">Watch</button>
         <button data-look="gallery">Gallery</button>
         <button data-look="paper">Paper</button>
+        <button class="looks-app" id="app-open">Get the app</button>
     </nav>
     </footer>
 
@@ -241,6 +264,53 @@
             <section id="songs-recent-box"><h3>Just played</h3><ul id="songs-recent"></ul></section>
             <section><h3 id="songs-heading">Saved</h3><ul id="songs-saved"></ul></section>
             <p class="catalog-note" id="songs-note"></p>
+        </div>
+    </dialog>
+
+    <dialog class="catalog app-sheet" id="app" aria-labelledby="app-title">
+        <header class="catalog-head">
+            <h2 id="app-title" tabindex="-1" autofocus>Get the app</h2>
+            <button class="catalog-close" id="app-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button>
+        </header>
+        <div class="catalog-body">
+            <div class="app-kind app-apple">
+                <div class="app-top"><img src="icons/burger.png" alt=""><p>Its own icon and a full screen, with no App Store.</p></div>
+                <ol>
+                    <li>Tap Share in your browser <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M8.3 7 12 3.4 15.7 7M8 10H5.5v10.5h13V10H16"/></svg></li>
+                    <li>Choose Add to Home Screen <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.8h14A1.2 1.2 0 0 1 20.200 5v14a1.2 1.2 0 0 1-1.2 1.2H5A1.200 1.2 0 0 1 3.800 19V5A1.200 1.2 0 0 1 5 3.800zM12 8v8M8 12h8"/></svg></li>
+                    <li>Leave “Open as Web App” on, and tap Add</li>
+                </ol>
+                <p class="app-soft" id="app-along"></p>
+            </div>
+            <div class="app-kind app-install">
+                <div class="app-top"><img src="icons/burger.png" alt=""><p>Its own icon and a full screen, with no app store. Your stations are already in it.</p></div>
+                <button class="app-big" id="app-install">Install</button>
+            </div>
+            <div class="app-kind app-android">
+                <div class="app-top"><img src="icons/burger.png" alt=""><p>Its own icon and a full screen, with no app store. Your stations are already in it.</p></div>
+                <ol><li>Open your browser's menu</li><li>Choose Install or Add to Home screen</li></ol>
+            </div>
+            <div class="app-kind app-desk">
+                <div class="app-top"><img src="icons/burger.png" alt=""><p>Open <strong>shop.everythingburger.studio/radio</strong> on your phone, then choose Looks, then Get the app.</p></div>
+            </div>
+            <div class="app-kind app-have">
+                <p>If the sound stops when your phone locks, delete this icon and add it again with “Open as Web App” turned off. It will open in Safari instead.</p>
+            </div>
+            <section class="app-move">
+                <h3>Your stations on another phone</h3>
+                <p class="app-soft">A link carries your added stations and saved songs. Nothing is removed from either phone.</p>
+                <div class="app-row"><button id="app-copy">Copy link</button><button id="app-paste">Paste link</button></div>
+                <p id="app-said" role="status"></p>
+                <div id="app-paste-box" hidden><input id="app-link" type="text" aria-label="Radio link" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+            </section>
+        </div>
+    </dialog>
+
+    <dialog class="catalog app-sheet" id="bring" aria-labelledby="bring-title">
+        <div class="bring-body">
+            <h2 id="bring-title" tabindex="-1" autofocus></h2>
+            <p class="app-soft" id="bring-list"></p>
+            <div class="app-row"><button id="bring-no">Not now</button><button class="app-yes" id="bring-yes">Add</button></div>
         </div>
     </dialog>
 
