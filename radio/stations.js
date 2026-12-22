@@ -9,6 +9,8 @@
  *   place   city or network
  *   stream  the direct https:// audio address (.mp3 / .aac, not a web page)
  *   site    optional website; the station's name links to it
+ *   at      optional spot on the globes: { place, lat, lon, zone }; without it, the
+ *           globes go by `place`
  *   art     optional square picture; without one, a tile is drawn from `dial`
  *   color   optional "#rrggbb" for the Pals, Receipt, Stretch and Bounce looks;
  *           without one, each station gets the next color in line
@@ -30,6 +32,7 @@ export const STATIONS = [
         name: "WYXR 91.7 FM",
         dial: "91.7",
         place: "Memphis",
+        at: { place: "Memphis", lat: 35.1, lon: -90, zone: "America/Chicago" },
         site: "https://wyxr.org/",
         stream: "https://crosstown.streamguys1.com/live-website-aac",
         nowPlaying: { type: "wyxr" }
@@ -39,6 +42,7 @@ export const STATIONS = [
         name: "NPR Program Stream",
         dial: "NPR",
         place: "National",
+        at: { place: "Washington", lat: 38.9, lon: -77, zone: "America/New_York" },
         site: "https://www.npr.org/",
         stream: "https://npr-ice.streamguys1.com/live.mp3",
         nowPlaying: {

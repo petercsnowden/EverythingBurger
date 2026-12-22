@@ -23,13 +23,14 @@
     <link rel="stylesheet" href="songs.css">
     <link rel="stylesheet" href="clay.css">
     <link rel="stylesheet" href="quiet-looks.css">
+    <link rel="stylesheet" href="play-looks.css">
     <link rel="stylesheet" href="app.css">
     <script>
         /* Before first paint, so the page never flashes the wrong look. */
         (function () {
             var look = new URLSearchParams(location.search).get("look");
             try { look = look || localStorage.getItem("eb_radio_look"); } catch (e) { /* fine */ }
-            document.documentElement.dataset.look = /^(dial|board|dash|pals|receipt|stretch|bounce|clay|groove|watch|gallery|paper|car)$/.test(look) ? look : "dial";
+            document.documentElement.dataset.look = /^(dial|board|dash|pals|receipt|stretch|bounce|clay|groove|watch|gallery|paper|glow|tuft|crossword|doodle|car)$/.test(look) ? look : "dial";
         })();
     </script>
 </head>
@@ -199,6 +200,78 @@
         </div>
     </main>
 
+    <!-- LOOK 13: GLOW -->
+    <main class="look globe glow" data-for="glow">
+        <canvas role="img" aria-label="A glowing globe with radio stations on it. Drag it to turn it, or tap a station."></canvas>
+        <div class="globe-room"></div>
+        <section class="globe-words">
+            <h1 data-bind="title"></h1>
+            <p class="globe-artist" data-bind="artist"></p>
+            <p class="globe-place"></p>
+        </section>
+        <p class="globe-away" aria-hidden="true">Somewhere<span>Landing on the nearest station</span></p>
+        <div class="globe-keys">
+            <button class="globe-spin">Spin</button>
+            <button class="globe-play" data-act="toggle"><span data-bind="action"></span></button>
+            <button class="globe-keep" hidden>Add</button>
+        </div>
+    </main>
+
+    <!-- LOOK 14: TUFTS -->
+    <main class="look globe tuft" data-for="tuft">
+        <canvas role="img" aria-label="A globe tufted in wool, with radio stations on it. Drag it to turn it, or tap a station."></canvas>
+        <div class="globe-room"></div>
+        <section class="globe-words">
+            <h1 data-bind="title"></h1>
+            <p class="globe-artist" data-bind="artist"></p>
+            <p class="globe-place"></p>
+        </section>
+        <p class="globe-away" aria-hidden="true">Somewhere<span>Landing on the nearest station</span></p>
+        <div class="globe-keys">
+            <button class="globe-spin">Spin</button>
+            <button class="globe-play" data-act="toggle"><span data-bind="action"></span></button>
+            <button class="globe-keep" hidden>Add</button>
+        </div>
+    </main>
+
+    <!-- LOOK 15: CROSSWORD -->
+    <main class="look cross" data-for="crossword">
+        <div class="cross-room" id="cross-room" aria-hidden="true"></div>
+        <div class="cross-clues">
+            <section class="cross-now">
+                <p class="cross-at" id="cross-title-at" aria-hidden="true"></p>
+                <h1 id="cross-title" data-bind="title"></h1>
+                <p class="cross-at" id="cross-artist-at" aria-hidden="true"></p>
+                <p class="cross-artist" id="cross-artist" data-bind="artist"></p>
+            </section>
+            <section class="cross-clue" id="cross-clue"></section>
+        </div>
+        <div class="cross-foot">
+            <p><a data-site data-bind="station"></a></p>
+            <button class="cross-play" data-act="toggle"><span data-bind="action"></span></button>
+        </div>
+        <div class="cross-keys" id="cross-keys" role="group" aria-label="Stations"></div>
+    </main>
+
+    <!-- LOOK 16: DOODLE -->
+    <main class="look doodle" data-for="doodle">
+        <canvas id="doodle-canvas" role="img" aria-label="A drawing that dances to the music. Draw on it with a finger."></canvas>
+        <section class="doodle-words">
+            <h1 data-bind="title"></h1>
+            <p data-bind="artist"></p>
+        </section>
+        <div class="doodle-room" id="doodle-room"></div>
+        <div class="doodle-tools">
+            <div id="doodle-pens" role="group" aria-label="Pens"></div>
+            <button id="doodle-undo">Undo</button>
+            <button id="doodle-clear">Clear</button>
+        </div>
+        <div class="doodle-foot">
+            <button class="doodle-play" data-act="toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><span class="sr" data-bind="action"></span></button>
+            <div class="doodle-keys" id="doodle-keys" role="group" aria-label="Stations"></div>
+        </div>
+    </main>
+
     <!-- CAR MODE -->
     <main class="look car" data-for="car">
         <header class="car-head">
@@ -236,6 +309,10 @@
         <button data-look="receipt">Receipt</button>
         <button data-look="stretch">Stretch</button>
         <button data-look="bounce">Bounce</button>
+        <button data-look="glow">Glow</button>
+        <button data-look="tuft">Tufts</button>
+        <button data-look="crossword">Crossword</button>
+        <button data-look="doodle">Doodle</button>
         <button class="looks-app" id="app-open">Get the app</button>
     </nav>
     </footer>

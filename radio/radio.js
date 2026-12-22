@@ -203,8 +203,8 @@ function connect() {
 const reported = new Set();
 function play() {
     catalog.hush();
-    const { id, added } = current();
-    if (added && !reported.has(id)) {
+    const { id, added, guest } = current();
+    if ((added || guest) && !reported.has(id)) {
         reported.add(id);
         fetch("/api/radio/played?station=" + encodeURIComponent(id)).catch(() => {});
     }
@@ -240,6 +240,13 @@ function tune(to) {
     }
     index = next;
     store.set("eb_radio_station", current().id);
+    const left = STATIONS.findIndex((s) => s.guest && s !== current());
+    if (left >= 0) {
+        STATIONS.splice(left, 1);         /* a guest is always last, so nothing else moves */
+    }
+    if (left >= 0) {
+        redraw();
+    }
     if (wanted) {
         play();
     } else {
@@ -260,11 +267,51 @@ function choose(i) {
     }
 }
 
+/* ---------------------------------------------------------------- guests
+ *
+ * A station found on a globe can be listened to without adding it. It sits at the
+ * end of the list while it's on, isn't saved, and goes when another is chosen. */
+
+function visit(station, sound) {
+    const at = STATIONS.findIndex((s) => s.id === station.id);
+    if (at === index) {
+        if (sound && !wanted) {
+            play();
+        }
+        return;
+    }
+    wanted = wanted || Boolean(sound);
+    if (at >= 0) {
+        tune(at);
+        return;
+    }
+    const last = STATIONS.findIndex((s) => s.guest);
+    if (last >= 0) {
+        STATIONS.splice(last, 1);
+    }
+    STATIONS.push({ ...station, slot: freeSlot(), guest: true, nowPlaying: { type: "icy" } });
+    index = STATIONS.length - 1;
+    redraw();                             /* first: the lists need a place for it */
+    if (wanted) {
+        play();
+    } else {
+        ask(current(), true);
+    }
+}
+
+function keep() {
+    const station = current();
+    if (station.guest) {
+        addStation(station);
+        songs.say(`Added ${station.name} to your stations`);
+    }
+}
+
 /* ---------------------------------------------------------------- the listener's own stations */
 
 function saveStations() {
     store.set("eb_radio_added", JSON.stringify(STATIONS.filter((s) => s.added)
-        .map(({ id, name, dial, place, stream, site, hls, slot }) => ({ id, name, dial, place, stream, site, hls, slot }))));
+        .map(({ id, name, dial, place, country, stream, site, hls, slot }) => ({ id, name, dial, place, country, stream, site, hls, slot }))));
     store.set("eb_radio_removed", JSON.stringify(BUILT_IN.filter((s) => !STATIONS.includes(s)).map((s) => s.id)));
 }
 
@@ -278,8 +325,19 @@ function redraw() {
 }
 
 function addStation(station, at = STATIONS.length) {
-    if (STATIONS.some((s) => s.id === station.id)) {
+    const here = STATIONS.find((s) => s.id === station.id);
+    if (here) {
+        if (here.guest) {
+            here.guest = false;
+            here.added = true;
+            saveStations();
+            store.set("eb_radio_station", current().id);
+            redraw();
+        }
         return;
+    }
+    if (current().guest) {
+        at = Math.min(at, STATIONS.length - 1);
     }
     const playing = current();
     const own = BUILT_IN.find((s) => s.id === station.id);
@@ -299,7 +357,7 @@ function removeStation(id, quietly) {
         return;
     }
     const station = STATIONS[at];
-    if (STATIONS.length === 1) {
+    if (!station.guest && STATIONS.filter((s) => !s.guest).length === 1) {
         songs.say(quietly ? "" : "That's your only station. Add another before removing it.");
         return;
     }
@@ -316,7 +374,7 @@ function removeStation(id, quietly) {
     store.set("eb_radio_station", current().id);
     redraw();
     ask(current(), true);
-    if (!quietly) {
+    if (!quietly && !station.guest) {
         const undo = el("button", "", "Undo");
         undo.addEventListener("click", () => {
             addStation(station, at);
@@ -634,10 +692,11 @@ const parts = {
     index: () => index,
     playing: () => wanted,
     status: () => STATUS[state],
-    data: (station) => info.get(station.id)?.data || {}
+    data: (station) => info.get(station.id)?.data || {},
+    visit, keep
 };
 const more = setUpMoreLooks(parts);
-const music = setUpMusic(parts, ["clay", "groove", "watch", "paper"]);
+const music = setUpMusic(parts, ["clay", "groove", "watch", "paper", "glow", "tuft", "doodle"]);
 /* Looks that move are only loaded when they have a button in the Looks menu. */
 const isOn = (look) => Boolean(document.querySelector(`.looks [data-look="${look}"]`));
 const MOVING = {
@@ -645,7 +704,11 @@ const MOVING = {
     groove: () => import("./groove.js").then((m) => m.setUpGroove),
     watch: () => import("./watch.js").then((m) => m.setUpWatch),
     gallery: () => import("./gallery.js").then((m) => m.setUpGallery),
-    paper: () => import("./paper.js").then((m) => m.setUpPaper)
+    paper: () => import("./paper.js").then((m) => m.setUpPaper),
+    glow: () => import("./globe.js").then((m) => m.setUpGlow),
+    tuft: () => import("./globe.js").then((m) => m.setUpTuft),
+    crossword: () => import("./crossword.js").then((m) => m.setUpCrossword),
+    doodle: () => import("./doodle.js").then((m) => m.setUpDoodle)
 };
 const moving = [setUpCar, ...await Promise.all(Object.keys(MOVING).filter(isOn).map((look) => MOVING[look]()))].map((setUp) => setUp(parts, music));
 /* A phone may remember, or a link may ask for, a look that's been turned off. */

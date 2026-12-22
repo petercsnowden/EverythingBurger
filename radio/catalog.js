@@ -112,7 +112,7 @@ export function setUpCatalog(radio) {
     /* ------------------------------------------------ rows */
 
     const ICONS = "<svg class=\"play-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M8 5v14l11-7z\"/></svg><svg class=\"stop-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 7h10v10H7z\"/></svg>";
-    const isAdded = (id) => STATIONS.some((s) => s.id === id);
+    const isAdded = (id) => STATIONS.some((s) => s.id === id && !s.guest);
 
     function row(station) {
         const play = el("button", "catalog-hear");
@@ -128,6 +128,7 @@ export function setUpCatalog(radio) {
                     name: station.name,
                     dial: shortLabel(station.name, STATIONS.map((s) => s.dial)),
                     place: station.place || placeOf(station),
+                    country: station.country,
                     stream: station.stream,
                     site: station.site,
                     hls: station.hls
@@ -222,7 +223,7 @@ export function setUpCatalog(radio) {
     /* ------------------------------------------------ opening and closing */
 
     byId("catalog-open").addEventListener("click", () => {
-        mine.querySelector("ul").replaceChildren(...STATIONS.map(row), ...radio.BUILT_IN.filter((s) => !STATIONS.includes(s)).map(row));
+        mine.querySelector("ul").replaceChildren(...STATIONS.filter((s) => !s.guest).map(row), ...radio.BUILT_IN.filter((s) => !STATIONS.includes(s)).map(row));
         input.value = "";
         resume = false;
         panel.showModal();
