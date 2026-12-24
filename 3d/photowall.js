@@ -211,6 +211,7 @@ export function createPhotoWall({ THREE, scene, camera, renderer, root, mp, onZo
         update, pick, send,
         open: openZoom, close: closeZoom,
         get zoomed() { return zoomed; },
+        get onNote() { return note; },                          // (the album button reports the result through this: it was missing, so the button never came back)
         set onNote(fn) { onNote = fn; },
         get count() { return photos.size; },
         get slots() { return slots; },

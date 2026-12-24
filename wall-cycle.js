@@ -6,7 +6,7 @@
 (function () {
     var SERVER = window.EB_MULTIPLAYER || 'https://everything-burger-multiplayer.petercsnowden.workers.dev';
     var LEFT = '8.5vw', TOP = '146vw', WIDTH = '30vw', Z = 45;     // (sits over the squiggle: above the explosion and the tree creature, under the cube)
-    var LINK = 'https://shop.everythingburger.studio/3d/museum.html';      // where a click goes
+    var LINK = 'https://shop.everythingburger.studio/3d/3d.html';      // where a click goes
     var HOW_MANY = 2;
 
     var hero = document.querySelector('.hero'); if (!hero) return;
@@ -24,7 +24,7 @@
 
     var box = document.createElement('a');
     box.className = 'wall-cycle'; box.href = LINK; box.hidden = true;
-    box.setAttribute('aria-label', 'Photos from the 3D museum wall. Click to visit the museum.');
+    box.setAttribute('aria-label', 'Photos from the 3D museum wall. Click to visit the 3D experience.');
     hero.appendChild(box);
 
     fetch(SERVER + '/wall').then(function (r) { return r.ok ? r.json() : []; }).then(function (list) {

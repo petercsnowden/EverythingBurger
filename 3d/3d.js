@@ -2184,8 +2184,11 @@ $('album-wall')?.addEventListener('click', async e => {            // send this 
     const b = e.currentTarget; b.blur();
     if (!albumCurrent || !wall || b.disabled) return;
     b.disabled = true; b.textContent = 'Hanging it up…';
-    const r = await wall.send(albumCurrent.blob);
-    wall.onNote(r.ok ? 'Hung on the wall!' : r.why === 'big' ? 'That photo is too big' : 'Not connected');
+    let msg = 'Could not hang that one';
+    try { const r = await wall.send(albumCurrent.blob); msg = r.ok ? 'Hung on the wall!' : r.why === 'big' ? 'That photo is too big' : 'Not connected'; }
+    catch (err) { console.warn('hanging a photo failed', err); }
+    clearTimeout(b._t); b.textContent = msg;                                     // (always put the button back, whatever happened: it used to stay on "Hanging it up…" until a refresh)
+    b._t = setTimeout(() => { b.textContent = 'Hang on the wall'; b.disabled = false; }, 2400);
 });
 $('album-dl').addEventListener('click', e => { if (albumCurrent) downloadBlob(albumCurrent.blob, albumCurrent.id); e.currentTarget.blur(); });
 $('album-del').addEventListener('click', async e => { e.currentTarget.blur(); if (!albumCurrent) return; await albumDelete(albumCurrent.id); albumBack(); renderAlbum(); });

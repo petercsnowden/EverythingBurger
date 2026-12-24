@@ -1,11 +1,19 @@
 /* Saving songs and opening them in a streaming service. Songs are kept on this
- * device. Services open at a search for the song, except Apple Music, where the
- * exact song is often known. */
+ * device. Services open at a search for the song. Apple Music's app ignores
+ * searches and opens at its front page, so phones and tablets go to the song's
+ * own page: the exact one if it's known, otherwise the first one a web search of
+ * Apple Music finds (DuckDuckGo's "!ducky" goes straight there). */
 
 const enc = encodeURIComponent;
+const handheld = matchMedia("(pointer: coarse)").matches || /iPhone|iPad|Android/.test(navigator.userAgent);
+/* Search engines read signs like - and " as orders. */
+const words = (q) => q.replace(/[^\p{L}\p{N}\p{M}'’]+/gu, " ").trim();
+const apple = (q) => (handheld
+    ? "https://duckduckgo.com/?q=" + enc("!ducky site:music.apple.com/us " + words(q))
+    : "https://music.apple.com/us/search?term=" + enc(q));
 const SERVICES = {
     spotify: ["Spotify", (q) => "https://open.spotify.com/search/" + enc(q)],
-    apple: ["Apple Music", (q, song) => song.apple || "https://music.apple.com/us/search?term=" + enc(q)],
+    apple: ["Apple Music", (q, song) => song.apple || apple(q)],
     ytmusic: ["YouTube Music", (q) => "https://music.youtube.com/search?q=" + enc(q)],
     youtube: ["YouTube", (q) => "https://www.youtube.com/results?search_query=" + enc(q)],
     tidal: ["TIDAL", (q) => "https://tidal.com/search?q=" + enc(q)],
