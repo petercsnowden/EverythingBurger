@@ -215,9 +215,17 @@
     document.querySelector("[data-product-title]").textContent = item.title;
     document.querySelector("[data-product-desc]").textContent = item.description || "";
 
+    /* Page title and description for browser tabs and search results. */
+    document.title = item.title + " | Everything Burger";
+    var metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) {
+        metaDesc.setAttribute("content", item.title + " by Peter C. Snowden, an original Everything Burger design.");
+    }
+
     function renderPrice(overrides) {
         if (priceEl) {
-            priceEl.textContent = formatPrice(variantFor(overrides).price);
+            var price = variantFor(overrides).price;
+            priceEl.textContent = price > 0 ? formatPrice(price) : "soon";
         }
     }
 
@@ -328,7 +336,7 @@
         cursorTip.hide();
     }, { passive: true });
 
-    
+
     function createOptionGroup(config) {
         var fieldEl = config.fieldEl;
         var listEl = config.listEl;
@@ -347,7 +355,7 @@
             return typeof config.isDisabled === "function" && config.isDisabled(option);
         }
 
-        
+
         function resolveSelection(option) {
             return typeof config.resolve === "function" ? config.resolve(option) : null;
         }
@@ -366,7 +374,7 @@
                 entry.btn.classList.toggle("is-active", isActive);
                 entry.btn.setAttribute("aria-pressed", isActive ? "true" : "false");
 
-             
+
                 entry.btn.setAttribute("aria-disabled", blocked ? "true" : "false");
                 entry.btn.classList.toggle("is-unavailable", disabled);
                 entry.btn.classList.toggle("is-blocked", blocked);
@@ -439,7 +447,7 @@
         return { refresh: refresh };
     }
 
-    
+
     function materialFor(colorId) {
         if (isAvailable(colorId, selection.material)) {
             return selection.material;
@@ -663,6 +671,17 @@
     });
 
     refreshOptionGroups();
+
+    /* Items with no price yet can't be bought. */
+    if (variantFor().price <= 0) {
+        var addBtn = document.querySelector("[data-add-btn]");
+        if (addBtn) {
+            addBtn.disabled = true;
+            addBtn.textContent = "coming soon";
+            addBtn.style.opacity = "0.5";
+            addBtn.style.cursor = "not-allowed";
+        }
+    }
 
     layout.hidden = false;
     wireDescClearance();

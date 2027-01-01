@@ -94,6 +94,13 @@
     }
 
     function addItem(id, size, qty, options) {
+        /* Items with no price yet (coming soon) can't be added. */
+        var shop = window.SHOP_DATA;
+        var found = shop && shop.getItem ? shop.getItem(id) : null;
+        if (found && shop.resolveVariant(found, options || {}).price <= 0) {
+            return false;
+        }
+
         options = options || {};
         qty = Math.max(1, parseInt(qty, 10) || 1);
         var lines = readRaw();

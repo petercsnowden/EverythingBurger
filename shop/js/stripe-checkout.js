@@ -88,7 +88,7 @@
             });
         }).catch(function (err) {
             if (err && err.name === "TypeError") {
-                throw new Error("Could not reach the checkout server. Start the shop with npm start.");
+                throw new Error("We couldn't reach checkout just now. Please check your connection and try again, or email petercsnowden@gmail.com.");
             }
             throw err;
         });
