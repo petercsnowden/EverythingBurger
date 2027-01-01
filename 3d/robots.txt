@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /shop/cart/
+
+Sitemap: https://everything-burger.petercsnowden.workers.dev/sitemap.xml
